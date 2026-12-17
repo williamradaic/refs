@@ -605,3 +605,34 @@ header { position: relative; }
 .imp-warn { color: var(--warn); }
 .imp-bad { color: var(--bad); }
 .danger-act { color: var(--bad); }
+
+/* --- the detail pane: a fixed header, then four tabs ------------------------------ */
+/* The paper's keys under its citation: citekey y · bibtex b · pdf ⏎. */
+#detail .keyline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 2ch; margin: 4px 0 2px; }
+#detail .keyline > span { white-space: nowrap; }
+#detail .keyline kbd, #detail .recline kbd, #detail .banner kbd { margin: 0 0 0 .6ch; }
+.act.plain { color: var(--fg); }
+.faint { color: var(--faint); }
+.dtabs {
+  display: flex; gap: 1.5ch; margin: 12px 0 2px; white-space: nowrap; overflow: hidden;
+  border-bottom: 1px solid var(--line);
+}
+.dtab {
+  background: none; border: 0; padding: 0 0 3px; font: inherit; cursor: pointer;
+  color: var(--dim); border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.dtab:hover { color: var(--fg); }
+.dtab.on { color: var(--accent); border-bottom-color: var(--accent); }
+.dtab .k { color: var(--faint); }
+.dtab.on .k { color: inherit; }
+.dtab .n { color: var(--dim); }
+.dtab .n.has { color: var(--accent); }
+.dtab .n.bad { color: var(--bad); }
+.dpanel { display: none; }
+.dpanel.on { display: block; }
+/* The overview's last line: the record in brief. */
+.recline { color: var(--dim); margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--line); }
+/* Something on the record wants a decision. */
+.banner { padding: 3px 1ch; margin: 8px 0 0; font-size: 12px; }
+.banner.bad { border: 1px solid var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, transparent); }
+.banner .act { margin-left: 1ch; }

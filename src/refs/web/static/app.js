@@ -1017,6 +1017,32 @@ function appendBibTarget(item) {
   return null;
 }
 
+// The detail pane's open tab (1 overview, 2 note, 3 highlights, 4 record),
+// kept from paper to paper and across reloads.
+let detailTab = Number(localStorage.getItem("refs-detail-tab")) || 1;
+function showTab(n) {
+  const panes = $("detail").querySelectorAll(".dpanel");
+  if (![...panes].some((p) => Number(p.dataset.panel) === n)) return false;
+  detailTab = n;
+  try { localStorage.setItem("refs-detail-tab", String(n)); } catch {}
+  for (const p of panes) p.classList.toggle("on", Number(p.dataset.panel) === n);
+  for (const b of $("detail").querySelectorAll(".dtab")) {
+    const at = Number(b.dataset.tab) === n;
+    b.classList.toggle("on", at);
+    b.setAttribute("aria-selected", String(at));
+  }
+  return true;
+}
+// n: the note tab, with the cursor in the note.
+function focusNote() {
+  showTab(2);
+  $("note")?.focus();
+}
+$("detail").addEventListener("click", (event) => {
+  const el = event.target.closest("[data-tab]");
+  if (el) { event.preventDefault(); showTab(Number(el.dataset.tab)); }
+});
+
 async function drawDetail() {
   detailAbort?.abort();
   detailAbort = null;
@@ -1050,28 +1076,46 @@ async function drawDetail() {
   const where = [item.venue, item.year, issue, meta.pages].filter(Boolean).join(" · ");
   const status = item.status ?? "classified";
 
-  let html = item.why ? `<p class="why">✦ ${esc(item.why)}</p>` : "";
-  html += `<h1>${esc(item.title ?? "untitled")}</h1>`;
-  if (authors) html += `<p class="who">${esc(authors)}</p>`;
-  if (where) html += `<p class="where">${esc(where)}</p>`;
+  // The pane is a fixed header (what the paper is, its keys, your reading) and
+  // four tabs below it: 1 overview, 2 note, 3 highlights, 4 record. All four
+  // are drawn at once and only the chosen one is shown, so switching is
+  // instant and every box and button keeps its place in the page.
+  let head = item.why ? `<p class="why">✦ ${esc(item.why)}</p>` : "";
+  head += `<h1>${esc(item.title ?? "untitled")}</h1>`;
+  if (authors) head += `<p class="who">${esc(authors)}</p>`;
+  if (where) head += `<p class="where">${esc(where)}</p>`;
+  const firstPath = item.locations[0]?.path;
+  const keyBits = [];
+  if (item.citekey) keyBits.push(`<button class="act plain" data-act="citekey" title="copy the citekey">${
+    esc(preferredCitekey(item).key)}</button><kbd>y</kbd>`);
+  if (bibtex) keyBits.push(`<button class="act" data-act="bibtex">bibtex</button><kbd>b</kbd>`);
+  keyBits.push(firstPath
+    ? `<a class="act" href="/file?path=${encodeURIComponent(firstPath)}" target="_blank">pdf</a><kbd>⏎</kbd>`
+    : `<span class="faint">no pdf</span>`);
+  head += `<p class="keyline">${keyBits.map((b) => `<span>${b}</span>`).join("")}</p>`;
+  if (work) head += readingStripHtml(item, work);
+  // A record that wants a decision says so above the tabs, whichever is open.
+  if (status === "needs-review") {
+    head += `<div class="banner bad">! needs review · the PDF's metadata and the best registry match disagree
+      <button class="act" data-tab="4">see the record <kbd>4</kbd></button></div>`;
+  }
 
-  // 1. Reading status pills, reading log & queue intent right at the top.
-  if (work) html += readingStripHtml(item, work);
+  const tab = { 1: "", 2: "", 3: "", 4: "" };
+  let html = "";            // the section being built; filed into a tab as it ends
 
-  // 2. Collections & Tags (project-first).
+  // 1 overview: where it belongs, what it is about, its files, and one line of record.
   if (item.work_id) html += collectionsHtml(item);
   html += tagsSectionHtml(work, item);
-
-  // 3. Obsidian Notes (+ backlinks) & PDF Highlights.
-  if (work && noteData) html += noteHtml(work, noteData, backlinks);
-  if (work?.user?.notes) html += `<div class="label">From Zotero</div><p class="notes">${esc(work.user.notes)}</p>`;
-  if (work) html += highlightsHtml(work, hlItems, noteData?.available);
-
-  // 4. Summary.
   const about = work?.description ?? item.description;
   if (about) html += `<div class="label">About</div><p>${esc(about)}</p>`;
+  if (work?.user?.notes) html += `<div class="label">From Zotero</div><p class="notes">${esc(work.user.notes)}</p>`;
 
-  // 5. Files: compact single-copy library row; full multi-copy breakdown when shared/duplicated.
+  // 2 note and 3 highlights.
+  if (work && noteData) tab[2] = noteHtml(work, noteData, backlinks);
+  if (work) tab[3] = highlightsHtml(work, hlItems, noteData?.available)
+    || `<p class="where">No highlights or comments in ${item.locations.length ? "the PDF" : "a PDF"} yet.</p>`;
+
+  // Files: compact single-copy library row; full multi-copy breakdown when shared/duplicated.
   if (!item.status && item.locations.length) {
     html += `<p class="where" style="margin-top:8px">This PDF is on disk but has not been read yet.</p>
       <div class="acts"><button class="act" data-identify="${esc(item.locations[0].path)}">identify it now</button></div>`;
@@ -1109,8 +1153,17 @@ async function drawDetail() {
     }
   }
 
-  // 6. Record metadata + lifecycle actions (edit, confirm, copy link, merge, remove).
-  html += `<div class="label">Record</div><dl class="meta">`;
+  // The overview ends with the record in one line: its status and source, when
+  // it came in, and the way to the rest.
+  const source = meta.source ? (meta.source === "pdf" ? "read from the pdf" : `via ${meta.source}`) : "";
+  const quiet = status === "verified" || status === "confirmed";
+  html += `<p class="recline"><span class="st ${status}">${quiet ? "" : `${GLYPH[status] ?? "·"} `}</span>${
+    esc([status, source, item.added && `added ${item.added}`].filter(Boolean).join(" · "))}
+    · <button class="act" data-tab="4">full record <kbd>4</kbd></button></p>`;
+  tab[1] = html;
+
+  // 4 record: metadata and lifecycle actions (edit, confirm, copy link, merge, remove), then BibTeX.
+  html = `<div class="label">Record</div><dl class="meta">`;
   html += `<dt>status</dt><dd><span class="st ${status}">${GLYPH[status] ?? "·"}</span> ${esc(status)}${
     meta.source ? ` <span class="badge">· ${esc(meta.source === "pdf" ? "read from the pdf" : "from " + meta.source)}</span>` : ""}</dd>`;
   if (item.citekey) html += `<dt>citekey</dt><dd>${esc(item.citekey)}</dd>`;
@@ -1157,6 +1210,21 @@ async function drawDetail() {
       ${bibTarget ? `<button class="act" data-append-bib="${esc(bibTarget.name)}">append to #${esc(bibTarget.name)} .bib</button>` : ""}
     </div>`;
   }
+  tab[4] = html;
+
+  // The tab bar: each label with its key and, where it helps, a count.
+  const hasNote = Boolean(noteData?.body?.trim());
+  const labels = {
+    1: "overview",
+    2: `note${hasNote ? ` <span class="n has">✎</span>` : ""}`,
+    3: `highlights${hlItems.length ? ` <span class="n has">${hlItems.length}</span>` : ""}`,
+    4: `record${status === "needs-review" ? ` <span class="n bad">!</span>` : ""}`,
+  };
+  const usable = [1, 2, 3, 4].filter((n) => tab[n]);
+  const on = usable.includes(detailTab) ? detailTab : 1;
+  html = head + `<nav class="dtabs" role="tablist">${usable.map((n) =>
+    `<button class="dtab${n === on ? " on" : ""}" role="tab" data-tab="${n}" aria-selected="${n === on}"><span class="k">${n}</span> ${labels[n]}</button>`).join("")}</nav>`;
+  html += usable.map((n) => `<section class="dpanel${n === on ? " on" : ""}" data-panel="${n}" role="tabpanel">${tab[n]}</section>`).join("");
   $("detail").innerHTML = html;
   $("detail").dataset.bibtex = bibtex;
   currentWork = work;
@@ -2757,7 +2825,7 @@ function rowMenu(row) {
     has && { label: "file to…", key: "F", run: after(() => openPicker([path], "move", marks ? $("batchpicker") : null)) },
     has && { label: "copy to…", key: "C", run: after(() => openPicker([path], "copy", marks ? $("batchpicker") : null)) },
     SEP,
-    w && !marks && { label: "write a note", key: "n", run: after(() => $("note")?.focus()) },
+    w && !marks && { label: "write a note", key: "n", run: after(focusNote) },
     w && !marks && { label: "edit the record", run: after(showEditor) },
     has && (w || item.status) && { label: "re-read PDF", run: after(() => {
       const hasOverrides = Boolean(currentWork?.id === w && currentWork?.user?.overrides && Object.keys(currentWork.user.overrides).length);
@@ -3076,7 +3144,7 @@ document.addEventListener("click", (event) => {
 // you write, and the few global ones on the review and settings pages. Every
 // key here is one the handler below already knows.
 const KEYSETS = {
-  list:  [["j k", "move"], ["/", "search"], ["⏎", "open"], ["q Q", "queue"], ["r", "status"], ["n", "note"],
+  list:  [["j k", "move"], ["/", "search"], ["⏎", "open"], ["q Q", "queue"], ["r", "status"], ["n", "note"], ["1–4", "tabs"],
           ["y", "citekey"], ["b", "bibtex"], ["a", "add"], [".", "menu"], ["?", "help"]],
   ticked: [["#", "add to collection"], ["F", "file to"], ["C", "copy to"], ["x", "tick"],
            ["⌘A", "tick all"], ["esc", "clear ticks"], [".", "menu"]],
@@ -3129,6 +3197,7 @@ selecting many
   r                    cycle reading status (unread → reading → skimmed → read)
   q / Q                toggle queue / queue with a 1-line reason
   n                    write a note (saved to Obsidian; esc leaves the box)
+  1 2 3 4              the paper's tabs: overview, note, highlights, record
   a                    add a paper (URL, DOI, arXiv id, NBER number); shift+Enter also queues it
   m                    show course material too
   R                    rescan Dropbox
@@ -3234,7 +3303,8 @@ document.addEventListener("keydown", async (event) => {
     const box = $("qnote");
     if (box) { box.focus(); box.select(); }
   }
-  else if (key === "n" && $("note")) { event.preventDefault(); $("note").focus(); }
+  else if (key === "n" && $("note")) { event.preventDefault(); focusNote(); }
+  else if (/^[1-4]$/.test(key) && $("detail").querySelector(".dtabs")) showTab(Number(key));
   else if (key === "m") {
     state.scope = state.scope === "all" ? "library" : "all";
     say(state.scope === "all" ? "showing course material too" : "papers only");
