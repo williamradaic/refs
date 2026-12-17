@@ -3178,7 +3178,9 @@ document.addEventListener("keydown", async (event) => {
     loadSidebar(); search();
   }
   else if (key === "t") {
-    const dark = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() === "#101211";
+    // Dark is on when the background is not the light one (whether the theme
+    // came from the system or from an earlier press of t).
+    const dark = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() !== "#f5f3ec";
     document.documentElement.dataset.theme = dark ? "light" : "dark";
     try { localStorage.setItem("refs-theme", document.documentElement.dataset.theme); } catch {}
   }
