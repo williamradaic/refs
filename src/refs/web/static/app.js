@@ -351,7 +351,11 @@ function collectionSection(kind, list) {
   const parts = {};                                   // parent name -> its parts
   for (const c of list) if (c.name.includes("/")) (parts[c.name.slice(0, c.name.lastIndexOf("/"))] ??= []).push(c);
   const open = state.showHidden[kind];
-  const withParts = (c) => [c, ...(parts[c.name] ?? []).sort(byPlace).filter((p) => open || !tucked(p, kind)).flatMap(withParts)];
+  // A course's parts (its topics) are listed only while you are on that course;
+  // a project's always are.
+  const partsShown = (c) => kind !== "course" || topName(c.name) === topName(state.collection ?? "");
+  const withParts = (c) => [c, ...(partsShown(c) ? parts[c.name] ?? [] : []).sort(byPlace)
+    .filter((p) => open || !tucked(p, kind)).flatMap(withParts)];
   const tops = sectionTops(kind, list);
   const entry = (c, top) => {
     const depth = c.name.split("/").length - 1;
@@ -396,7 +400,12 @@ function collectionSection(kind, list) {
 }
 const byPlace = (a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.name.localeCompare(b.name);
 
+let sideCourse = null;               // the course whose parts the sidebar lists
 function markSidebar() {
+  // Moving to another course (or off one) changes which parts are listed.
+  const course = state.collection && state.collectionInfo?.[topName(state.collection)]?.kind === "course"
+    ? topName(state.collection) : null;
+  if (course !== sideCourse) { sideCourse = course; drawSidebar(); return; }
   for (const el of $("side").querySelectorAll(".nav")) {
     const on = el.dataset.collection ? el.dataset.collection === state.collection
       : el.dataset.context ? el.dataset.context === state.context
