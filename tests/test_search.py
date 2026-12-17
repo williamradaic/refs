@@ -79,6 +79,13 @@ def test_meaning_finds_a_paper_with_no_word_in_common(lib, lenient):
     assert index.search(lib.conn, words, semantic=False) == []          # keywords alone: nothing
     found = index.search(lib.conn, words, semantic=True)
     assert titles(found)[0] == "Split Apart: Differentiation and Coordination"
+    assert found[0]["match"] == "meaning"          # the page marks it as found by meaning
+
+
+def test_each_result_says_how_it_was_found(lib):
+    found = index.search(lib.conn, ["berry"], semantic=True)
+    assert [r["match"] for r in found] == ["words"]
+    assert "match" not in index.search(lib.conn, [], {"kind": "paper"})[0]   # no words typed: no match to tell
 
 
 def test_a_lookup_stays_a_keyword_search(lib, lenient):

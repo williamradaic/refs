@@ -417,7 +417,8 @@ def create_app(watch: bool = False) -> FastAPI:
         if view == "queue" and not terms:          # up-next first, then oldest queued first
             found = sorted(found, key=lambda i: (user(i).get("queue_priority") != "next",
                                                  user(i).get("queued") or ""))
-        items = [shape(item, all_works, note_keys) | {"why": item.get("why")} for item in found[:800]]
+        items = [shape(item, all_works, note_keys) | {"why": item.get("why"), "match": item.get("match")}
+                 for item in found[:800]]
         return {"items": items, "asked": outcome.asked, "message": outcome.message}
 
     def inbox_waiting(conn, all_works: dict | None = None) -> int | None:

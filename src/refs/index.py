@@ -707,6 +707,9 @@ def search(
         ).fetchall()
         if report is not None:
             report["keyword_hits"] = len(rows)
+        # How each result was found, for the page: by your words, by meaning, or both.
+        by_words = {embed.unit_of(r) for r in rows}
+        by_meaning: set[str] = set()
 
         # Meaning, for queries of several words or ones the words alone miss;
         # never for a query of names and identifiers only ("blp", "chetty
@@ -728,6 +731,7 @@ def search(
                         ranked = [(u, s) for u, s in ranked
                                   if s >= max(SEMANTIC_FLOOR, top - SEMANTIC_BAND)]
                     ranked = ranked[:SEMANTIC_DEPTH]
+                    by_meaning = {unit for unit, _ in ranked}
                     # Reciprocal rank fusion: each list contributes 1 / (K + rank).
                     # A keyword hit gets a hair more, so a tie goes to the exact match.
                     score: dict[str, float] = {}
@@ -837,6 +841,10 @@ def search(
             earlier["marked_pages"] = max(earlier.get("marked_pages", 0), item.get("marked_pages", 0))
             continue
         item["hashes"] = [item["hash"]]
+        if terms:
+            unit = embed.unit_of(row)
+            item["match"] = ("both" if unit in by_words and unit in by_meaning
+                             else "meaning" if unit in by_meaning else "words")
         if item["work_id"]:
             seen_works[item["work_id"]] = item
         results.append(item)

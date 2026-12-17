@@ -668,3 +668,7 @@ header { position: relative; }
 .tri-opt kbd { margin: 0 .6ch; }
 .tri-opt kbd:first-child { margin-left: 0; }
 .trichoices .where { margin-top: 6px; }
+
+/* How a search result matched (the ≈ column): quiet, except Haiku's picks. */
+.mt { color: var(--faint); text-align: center; }
+.mt.ai { color: var(--accent); }

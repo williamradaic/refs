@@ -88,7 +88,8 @@ const COLUMNS = {
                const text = i.title ?? i.locations[0]?.path.split("/").pop() ?? "";
                const showQueueHint = (state.view === "queue" || state.collectionFilter === "queued") && (i.queue_note || i.queue_for);
                const hint = showQueueHint
-                 ? `<span class="qhint">— ${esc([i.queue_note, i.queue_for && `#${i.queue_for}`].filter(Boolean).join(" · "))}</span>` : "";
+                 ? `<span class="qhint">— ${esc([i.queue_note, i.queue_for && `#${i.queue_for}`].filter(Boolean).join(" · "))}</span>`
+                 : i.why ? `<span class="qhint">✦ ${esc(i.why)}</span>` : "";
                return `<span class="ti left">${esc(text)}${hint}</span>`; } },
   abbr:    { label: "journal", width: 9,  cls: "ab", sort: (i) => (i.abbr ?? i.venue_label ?? last).toLowerCase(),
              text: (i) => i.abbr ?? i.venue_label ?? "" },
@@ -103,6 +104,20 @@ const COLUMNS = {
   in_refs: { label: "in refs", name: "added to refs", width: 10, cls: "da", sort: (i) => i.in_refs_at ?? -Infinity,
              text: (i) => i.in_refs ?? "" },
 };
+// How a search result was found: = your words, ≈ meaning, ✦ Haiku's pick.
+// Only listed while you search with words (visibleColumns); sorting by it is
+// the search's own ranking.
+COLUMNS.mt = { label: "≈", name: "how it matched", width: 1, fixed: true, align: "center",
+  sort: (i) => state.raw?.indexOf(i) ?? 0,
+  cell: (i) => {
+    const [glyph, tip] = i.why ? ["✦", `Haiku: ${i.why}`]
+      : i.match === "meaning" ? ["≈", "found by meaning: none of your words is in it"]
+      : i.match === "both" ? ["=", "matched your words, and by meaning"]
+      : i.match === "words" ? ["=", "matched your words"] : ["", ""];
+    return `<span class="mt${i.why ? " ai" : ""}" title="${esc(tip)}">${glyph}</span>`; } };
+// Words typed in the search bar (not just filters such as #220a or year:2019):
+// then the list is ranked by match, not sorted.
+const searchWords = () => state.query.split(/\s+/).some((w) => w && !w.includes(":") && !w.startsWith("#") && w !== "?");
 COLUMNS.st.name = "status"; COLUMNS.abbr.name = "journal (abbreviated when known)";
 COLUMNS.rd.name = "queue / reading"; COLUMNS.nt.name = "notes & highlights";
 const DEFAULT_LAYOUT = { order: ["rd", "st", "nt", "authors", "year", "title", "abbr", "venue", "read_at", "added", "in_refs", "modified"],
@@ -144,7 +159,8 @@ function applyLayout() {
   if (layout.side) root.setProperty("--side-w", `${layout.side}px`);
   if (layout.detail) root.setProperty("--detail-w", `${layout.detail}px`);
 }
-const visibleColumns = () => layout.order.filter((id) => !layout.hidden.includes(id));
+const visibleColumns = () => [...(searchWords() ? ["mt"] : []),
+  ...layout.order.filter((id) => id !== "mt" && !layout.hidden.includes(id))];
 let layout = loadLayout();
 
 // --- sidebar -------------------------------------------------------------------
@@ -573,6 +589,9 @@ async function search(keepId = null, ask = "off") {
   searchAbort?.abort();
   searchAbort = null;
   if (!TRIAGE_VIEWS.has(state.view)) state.triage = null;      // leaving triage: next time it opens at the top
+  if (state.query !== state.lastQuery) {                       // a new search: ranked again, ≈ shown or not
+    state.lastQuery = state.query; state.sortedSearch = false; applyLayout();
+  }
   if (REVIEW_VIEWS[state.view] && !state.context && !state.tag && !state.collection) {
     pushHash(state, null);
     return REVIEW_VIEWS[state.view](token);
@@ -646,7 +665,7 @@ function groupOf(item) {
 
 function sortItems() {
   const raw = state.raw ?? [];
-  const chosen = state.asked ? null : layout.sort;
+  const chosen = state.asked || (searchWords() && !state.sortedSearch) ? null : layout.sort;
   if (chosen) {
     const key = COLUMNS[chosen.col].sort, direction = chosen.dir === "desc" ? -1 : 1;
     const decorated = raw.map((item, idx) => ({ item, k: key(item), idx }));
@@ -695,7 +714,9 @@ function renderHead() {
 
 function renderList() {
   const items = state.items;
-  $("count").textContent = `${items.length} ${state.scope === "all" ? "items" : "works"}`;
+  const ranked = searchWords() && !(layout.sort && state.sortedSearch);
+  $("count").textContent = `${items.length} ${state.scope === "all" ? "items" : "works"}${
+    state.asked ? " · ✦ ranked by Haiku" : ranked ? " · ranked by match" : ""}`;
   const ws = renderCollectionBar(state);
   if (!items.length) {
     const drop = state.collection && !state.query && state.collectionFilter === "all"
@@ -763,6 +784,7 @@ $("list").addEventListener("click", (event) => {
 
 // Sort the list by a column ({col, dir}), or null for the default order.
 function setSort(sort) {
+  if (searchWords()) state.sortedSearch = Boolean(sort);   // a column chosen during a search wins over the ranking
   layout.sort = sort;
   saveLayout();
   const keep = state.items[state.selected]?.id;
@@ -3473,6 +3495,9 @@ search filters
   author:smith   year:2019   course:101   project:thesis
   tag:theory    kind:book   status:needs-review   topic:demand
   read:read     read:skimmed   read:reading   read:unread   queued:yes
+
+  with words typed, the list is ranked by match (a column click sorts instead):
+  =  matched your words    ≈  found by meaning    ✦  Haiku's pick, its reason under the title
 
 reading
 
