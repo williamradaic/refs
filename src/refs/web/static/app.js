@@ -377,6 +377,7 @@ function markSidebar() {
       : !state.context && !state.tag && !state.collection && el.dataset.view === state.view;
     el.classList.toggle("on", on);
   }
+  drawKeys();
 }
 
 $("side").addEventListener("click", (event) => {
@@ -867,6 +868,7 @@ function paintMarks() {
     row.classList.toggle("mk", state.marked.has(state.items[Number(row.dataset.i)]?.id));
   }
   renderDetail();
+  drawKeys();
 }
 function clearMarks() { state.marked.clear(); paintMarks(); }
 
@@ -3035,6 +3037,33 @@ document.addEventListener("click", (event) => {
   event.stopPropagation();          // the page's own click handlers (which close the columns menu) stay out
   runMenu(Number(row.dataset.n));
 }, true);
+
+// --- the bottom line's keys ---------------------------------------------------------------
+// The footer lists the keys that work where you are, not one fixed set: the
+// list's everyday keys, the batch keys while rows are ticked, the note's while
+// you write, and the few global ones on the review and settings pages. Every
+// key here is one the handler below already knows.
+const KEYSETS = {
+  list:  [["j k", "move"], ["/", "search"], ["⏎", "open"], ["q Q", "queue"], ["r", "status"], ["n", "note"],
+          ["y", "citekey"], ["b", "bibtex"], ["a", "add"], [".", "menu"], ["?", "help"]],
+  ticked: [["#", "add to collection"], ["F", "file to"], ["C", "copy to"], ["x", "tick"],
+           ["⌘A", "tick all"], ["esc", "clear ticks"], [".", "menu"]],
+  note:  [["esc", "save and leave"], ["⌘S", "save"]],
+  page:  [["/", "search"], ["a", "add"], [",", "settings"], ["w", "watcher"], ["?", "help"]],
+};
+function drawKeys() {
+  const el = $("keys");
+  if (!el) return;
+  const set = document.activeElement?.id === "note" ? "note"
+    : REVIEW_VIEWS[state.view] && !state.context && !state.tag && !state.collection ? "page"
+    : state.marked.size ? "ticked" : "list";
+  if (el.dataset.set === set) return;
+  el.dataset.set = set;
+  el.innerHTML = KEYSETS[set].map(([keys, what]) =>
+    keys.split(" ").map((k) => `<kbd>${esc(k)}</kbd>`).join("") + ` ${esc(what)}`).join(" ");
+}
+document.addEventListener("focusin", (event) => { if (event.target.id === "note") drawKeys(); });
+document.addEventListener("focusout", (event) => { if (event.target.id === "note") setTimeout(drawKeys); });
 
 // --- keyboard ---------------------------------------------------------------------------
 
