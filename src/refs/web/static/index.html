@@ -14,14 +14,22 @@
   <header>
     <!-- Home: all papers, nothing typed (app.js goHome). -->
     <a class="brand" id="brand" href="/" title="all papers">refs</a>
+    <!-- The menu bar: every action in one place, each with its key (app.js BAR).
+         F10 opens it; ←/→ move between menus. -->
+    <nav class="menubar" id="menubar" aria-label="Menu bar">
+      <button class="mb" data-menu="File" aria-label="File"><u>F</u>ile</button><button class="mb" data-menu="Edit" aria-label="Edit"><u>E</u>dit</button><button
+        class="mb" data-menu="View" aria-label="View"><u>V</u>iew</button><button class="mb" data-menu="Paper" aria-label="Paper"><u>P</u>aper</button><button
+        class="mb" data-menu="Go" aria-label="Go"><u>G</u>o</button><button class="mb" data-menu="Triage" aria-label="Triage"><u>T</u>riage</button><button
+        class="mb" data-menu="Help" aria-label="Help"><u>H</u>elp</button>
+    </nav>
     <span class="prompt" id="prompt">/</span>
     <input id="q" autocomplete="off" spellcheck="false"
            placeholder="search   #220a   author:smith   tag:theory   year:2019">
     <span class="menuwrap">
-      <button class="act" id="colbutton" title="show or hide columns">columns</button>
+      <!-- Opened from View › Columns… or a column heading's menu. -->
+      <button class="act" id="colbutton" hidden>columns</button>
       <div class="menu" id="colmenu" hidden></div>
     </span>
-    <button class="act" id="addbutton" title="add a paper: paste a link or drop a PDF (key: a)">+ add</button>
     <span class="count" id="count"></span>
     <!-- The folder watcher: what it is doing now; click (or w) for details. -->
     <span class="menuwrap">

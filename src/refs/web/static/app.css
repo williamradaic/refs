@@ -636,3 +636,13 @@ header { position: relative; }
 .banner { padding: 3px 1ch; margin: 8px 0 0; font-size: 12px; }
 .banner.bad { border: 1px solid var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, transparent); }
 .banner .act { margin-left: 1ch; }
+
+/* --- the menu bar ------------------------------------------------------------------- */
+.menubar { display: flex; margin: 0 1ch 0 0; }
+.mb {
+  background: none; border: 0; font: inherit; color: var(--fg); cursor: default;
+  padding: 0 1ch;
+}
+.mb u { text-decoration-color: var(--accent); text-underline-offset: 2px; }
+.mb:hover, .mb.ctxon { background: var(--fg); color: var(--bg); outline: 0; }
+@media (max-width: 1100px) { .menubar .mb { padding: 0 .6ch; } }

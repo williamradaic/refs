@@ -237,7 +237,7 @@ function drawSidebar() {
   html += review("downloads", "downloads", data.presets.downloads);
   html += review("inbox", "inbox", data.presets.inbox);
   if (data.presets.unprocessed) html += nav("not identified", data.presets.unprocessed, `data-view="unprocessed"`);
-  add("review", "Review", html || `<div class="nav more"><span>nothing to decide</span><span class="n"></span></div>`);
+  add("review", "Triage", html || `<div class="nav more"><span>nothing to decide</span><span class="n"></span></div>`);
 
   // Collections (collection.py): projects, then courses.
   add("project", "Projects", collectionSection("project", data.collections ?? []));
@@ -1759,7 +1759,6 @@ async function follow(start, label, { verb = "adding", keepId = null } = {}) {
 
 // --- adding by drop or paste ---------------------------------------------------------
 
-$("addbutton").addEventListener("click", () => setAdding(true));
 
 // The brand, top left: back to all papers, with the search box emptied (the
 // row selection for a batch stays). A ⌘-click still opens a new tab.
@@ -2734,12 +2733,14 @@ $("detail").addEventListener("click", (event) => {
 // text, or where nothing has a menu, the browser's own menu appears.
 
 const SEP = { sep: true };
-const ctx = { el: null, items: [], at: -1, anchor: null };
+const ctx = { el: null, items: [], at: -1, anchor: null, bar: null };   // bar: the menu-bar menu that is open
+const barClosed = { name: null, at: 0 };   // so a click on an open menu's title closes it rather than reopening
 
 function closeMenu() {
   ctx.el?.remove();
   ctx.anchor?.classList.remove("ctxon");
-  Object.assign(ctx, { el: null, items: [], at: -1, anchor: null });
+  if (ctx.bar) Object.assign(barClosed, { name: ctx.bar, at: performance.now() });
+  Object.assign(ctx, { el: null, items: [], at: -1, anchor: null, bar: null });
 }
 
 // items: { label, key, run, off (true or the reason), danger } or SEP;
@@ -3122,7 +3123,12 @@ function rowMenuFromKeys() {
 window.addEventListener("keydown", (event) => {
   if (!ctx.el) return;
   const moves = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 };
-  if (event.key in moves) moveMenu(moves[event.key]);
+  const sideways = { ArrowLeft: -1, h: -1, ArrowRight: 1, l: 1 };
+  if (ctx.bar && event.key in sideways) {
+    const names = Object.keys(BAR);
+    openBar(names[(names.indexOf(ctx.bar) + sideways[event.key] + names.length) % names.length], true);
+  }
+  else if (event.key in moves) moveMenu(moves[event.key]);
   else if (event.key === "Enter" || event.key === " ") runMenu(ctx.at);
   else if (event.key === "Escape") closeMenu();
   else { closeMenu(); return; }
@@ -3146,6 +3152,113 @@ document.addEventListener("click", (event) => {
   event.stopPropagation();          // the page's own click handlers (which close the columns menu) stay out
   runMenu(Number(row.dataset.n));
 }, true);
+
+// --- the menu bar ---------------------------------------------------------------------------
+// Every action has one home here, and the home shows its key. An item that
+// has a key runs by pressing it (pressKey), so a menu and its key can never
+// do different things; Paper is the same menu as right-click and ".".
+
+const pressKey = (key, extra = {}) => document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...extra }));
+// Dark is on when the background is not the light one (whether the theme came
+// from the system or from t).
+const isDark = () => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() !== "#f5f3ec";
+const ticked = (on, label) => `${on ? "☑" : "☐"} ${label}`;
+// A sidebar view (Go, Triage), as a click on its sidebar entry would choose it.
+const goView = (view) => () => {
+  Object.assign(state, { context: null, tag: null, collection: null, collectionFilter: "all", view });
+  markSidebar(); search();
+};
+const viewItem = (view, label, count) => ({
+  label: `${state.view === view && !state.collection && !state.context && !state.tag ? "•" : " "} ${label}${
+    count != null ? `  (${count})` : ""}`, run: goView(view) });
+
+const BAR = {
+  File: () => [
+    { label: "Add a paper…", key: "a", run: () => pressKey("a") },
+    { label: "Batch import…", run: goView("import") },
+    SEP,
+    { label: "Scan the folders now", key: "R", run: () => pressKey("R") },
+    { label: "Folder watcher", key: "w", run: () => pressKey("w") },
+    SEP,
+    { label: "Bookmarklet…", run: () => window.open("/bookmarklet", "_blank") },
+    { label: "Settings…", key: ",", run: () => pressKey(",") },
+  ],
+  Edit: () => [
+    { label: "Search", key: "/", run: () => pressKey("/") },
+    SEP,
+    { label: "Tick this row", key: "x", off: !state.items.length, run: () => pressKey("x") },
+    { label: "Tick every row", key: "⌘A", off: !state.items.length, run: () => pressKey("a", { metaKey: true }) },
+    { label: "Clear the ticks", key: "esc", off: !state.marked.size, run: clearMarks },
+    SEP,
+    { label: "Undo the last filing", key: "u", off: !state.lastFiled && "nothing to undo", run: () => pressKey("u") },
+  ],
+  View: () => {
+    const tabs = Boolean($("detail").querySelector(".dtabs"));
+    return [
+      { label: "Columns…", run: () => { renderColumnMenu(); $("colmenu").hidden = false; } },
+      { label: ticked(state.scope === "all", "Show course material"), key: "m", run: () => pressKey("m") },
+      SEP,
+      ...["overview", "note", "highlights", "record"].map((name, n) => ({
+        label: `${tabs && detailTab === n + 1 ? "•" : " "} Detail: ${name}`, key: String(n + 1), off: !tabs,
+        run: () => showTab(n + 1) })),
+      SEP,
+      { label: ticked(isDark(), "Dark theme"), key: "t", run: () => pressKey("t") },
+      { label: "Sidebar sections…", run: goView("sidebar") },
+    ];
+  },
+  Paper: () => {
+    const row = $("list").querySelector(".row.sel");
+    const menu = state.marked.size ? batchMenu() : row ? rowMenu(row) : null;
+    return menu ? { title: menu.title, items: menu.items } : [{ label: "no paper is highlighted", off: true }];
+  },
+  Go: () => {
+    const p = state.sidebar?.presets ?? {};
+    return [
+      viewItem("all", "All papers", p.all), viewItem("queue", "Queue", p.queue),
+      viewItem("unread", "Unread", p.unread), viewItem("reading", "Reading", p.reading),
+      p.skimmed != null && viewItem("skimmed", "Skimmed", p.skimmed), viewItem("read", "Read", p.read),
+      viewItem("wanted", "No pdf yet", p.wanted),
+      SEP,
+      { label: "First row", key: "g", off: !state.items.length, run: () => pressKey("g") },
+      { label: "Last row", key: "G", off: !state.items.length, run: () => pressKey("G") },
+    ];
+  },
+  Triage: () => {
+    const p = state.sidebar?.presets ?? {};
+    return [
+      viewItem("review", "Needs review", p.review), viewItem("updates", "Published since", p.updates ?? 0),
+      viewItem("renames", "Renames", p.renames), viewItem("copies", "Copies", p.copies),
+      viewItem("downloads", "Downloads", p.downloads), viewItem("inbox", "Inbox", p.inbox),
+      p.unprocessed ? viewItem("unprocessed", "Not identified", p.unprocessed) : null,
+    ];
+  },
+  Help: () => [
+    { label: "Keys and search filters", key: "?", run: () => pressKey("?") },
+    { label: "Bookmarklet…", run: () => window.open("/bookmarklet", "_blank") },
+  ],
+};
+
+// Open one of the bar's menus under its title.
+function openBar(name, keyboard = false) {
+  const button = $("menubar").querySelector(`[data-menu="${name}"]`);
+  const made = BAR[name]();
+  const { title = null, items } = Array.isArray(made) ? { items: made } : made;
+  const box = button.getBoundingClientRect();
+  if (openMenu(box.left, box.bottom + 2, title, items, button, keyboard)) ctx.bar = name;
+}
+$("menubar").addEventListener("click", (event) => {
+  const name = event.target.closest(".mb")?.dataset.menu;
+  if (!name) return;
+  event.stopPropagation();
+  // The mousedown that began this click closed the menu if it was open: leave it closed.
+  if (barClosed.name === name && performance.now() - barClosed.at < 400) return;
+  openBar(name);
+});
+// With a menu open, pointing at another title opens that one instead.
+$("menubar").addEventListener("mouseover", (event) => {
+  const name = event.target.closest(".mb")?.dataset.menu;
+  if (name && ctx.bar && ctx.bar !== name) openBar(name);
+});
 
 // --- the bottom line's keys ---------------------------------------------------------------
 // The footer lists the keys that work where you are, not one fixed set: the
@@ -3182,6 +3295,7 @@ const HELP = `keys
   g / G                top / bottom
   /                    search          esc   clear
   .  or  ⇧F10          this paper's menu (or the selection's): everything you can do with it
+  F10                  the menu bar (←/→ between menus, ↑/↓ and ⏎ inside one)
   right-click          a menu for whatever is under the pointer: a paper, a course or project,
                        a term, a column header, a file, a tag
   enter  or  o         open the pdf in a new tab
@@ -3278,6 +3392,7 @@ document.addEventListener("keydown", async (event) => {
   else if (key === "a") { event.preventDefault(); setAdding(true); }
   else if (key === "Enter" || key === "o") act("open");
   else if (key === "." || (key === "F10" && event.shiftKey)) { event.preventDefault(); rowMenuFromKeys(); }
+  else if (key === "F10") { event.preventDefault(); openBar("File", true); }
   else if (key === "p") act("preview");
   else if (key === "f") act("reveal");
   else if (key === "F" || key === "C") {
@@ -3326,10 +3441,7 @@ document.addEventListener("keydown", async (event) => {
     loadSidebar(); search();
   }
   else if (key === "t") {
-    // Dark is on when the background is not the light one (whether the theme
-    // came from the system or from an earlier press of t).
-    const dark = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() !== "#f5f3ec";
-    document.documentElement.dataset.theme = dark ? "light" : "dark";
+    document.documentElement.dataset.theme = isDark() ? "light" : "dark";
     try { localStorage.setItem("refs-theme", document.documentElement.dataset.theme); } catch {}
   }
   else if (key === "?") { $("helptext").textContent = HELP; $("help").showModal(); }
