@@ -66,8 +66,11 @@ const COLUMNS = {
                return `<span class="rd"></span>`; } },
   st:      { label: "■",       width: 1,  fixed: true, align: "center",
              sort: (i) => STATUS_RANK[i.status] ?? 8,
+             // A record in good order (verified, confirmed) gets no mark: the column
+             // shows only what wants a look. The tooltip still names the status.
              cell: (i) => { const st = i.status ?? "classified";
-               return `<span class="st ${st}" title="${st}">${GLYPH[st] ?? "·"}</span>`; } },
+               const quiet = st === "verified" || st === "confirmed";
+               return `<span class="st ${st}" title="${st}">${quiet ? "" : GLYPH[st] ?? "·"}</span>`; } },
   nt:      { label: "✎",       width: 2,  fixed: true, align: "center",
              sort: (i) => (i.has_note ? "0" : i.marks ? "1" : "2"),
              cell: (i) => {
@@ -87,8 +90,8 @@ const COLUMNS = {
                const hint = showQueueHint
                  ? `<span class="qhint">— ${esc([i.queue_note, i.queue_for && `#${i.queue_for}`].filter(Boolean).join(" · "))}</span>` : "";
                return `<span class="ti left">${esc(text)}${hint}</span>`; } },
-  abbr:    { label: "jrnl",    width: 9,  cls: "ab", sort: (i) => (i.abbr ?? last).toLowerCase(),
-             text: (i) => i.abbr ?? "" },
+  abbr:    { label: "journal", width: 9,  cls: "ab", sort: (i) => (i.abbr ?? i.venue_label ?? last).toLowerCase(),
+             text: (i) => i.abbr ?? i.venue_label ?? "" },
   venue:   { label: "publication", name: "publication", width: 22, cls: "ve",
              sort: (i) => (i.venue_label ?? last).toLowerCase(), text: (i) => i.venue_label ?? "" },
   read_at: { label: "read",    name: "last read", width: 10, cls: "da",
@@ -100,10 +103,13 @@ const COLUMNS = {
   in_refs: { label: "in refs", name: "added to refs", width: 10, cls: "da", sort: (i) => i.in_refs_at ?? -Infinity,
              text: (i) => i.in_refs ?? "" },
 };
-COLUMNS.st.name = "status"; COLUMNS.abbr.name = "journal abbreviation";
+COLUMNS.st.name = "status"; COLUMNS.abbr.name = "journal (abbreviated when known)";
 COLUMNS.rd.name = "queue / reading"; COLUMNS.nt.name = "notes & highlights";
 const DEFAULT_LAYOUT = { order: ["rd", "st", "nt", "authors", "year", "title", "abbr", "venue", "read_at", "added", "in_refs", "modified"],
-  hidden: ["read_at"], widths: {}, sort: null, side: null, detail: null };
+  hidden: ["venue", "read_at", "in_refs", "modified"], widths: {}, sort: null, side: null, detail: null, v: 2 };
+// Columns hidden by default since layout version 2. A layout saved before it
+// takes them on once; any the user shows again afterwards stay shown.
+const HIDDEN_SINCE_V2 = ["venue", "in_refs", "modified"];
 
 // Column order, widths, sort and pane sizes are remembered in this browser.
 function loadLayout() {
@@ -119,7 +125,9 @@ function loadLayout() {
         const before = DEFAULT_LAYOUT.order.slice(0, at).reverse().find((x) => order.includes(x));
         order.splice(before ? order.indexOf(before) + 1 : 0, 0, id);
       });
-      return { ...DEFAULT_LAYOUT, ...saved, order, hidden: saved.hidden ?? [] };
+      const hidden = saved.hidden ?? [];
+      if ((saved.v ?? 1) < 2) hidden.push(...HIDDEN_SINCE_V2.filter((id) => !hidden.includes(id)));
+      return { ...DEFAULT_LAYOUT, ...saved, order, hidden, v: 2 };
     }
   } catch {}
   return structuredClone(DEFAULT_LAYOUT);
@@ -130,7 +138,7 @@ function saveLayout() {
 function applyLayout() {
   const root = document.documentElement.style;
   root.setProperty("--cols", visibleColumns().map((id) => COLUMNS[id].width === null
-    ? "minmax(14ch, 1fr)"
+    ? "minmax(30ch, 1fr)"
     // A fixed column ignores any width saved for it earlier.
     : `${COLUMNS[id].fixed ? COLUMNS[id].width : layout.widths[id] ?? COLUMNS[id].width}ch`).join(" "));
   if (layout.side) root.setProperty("--side-w", `${layout.side}px`);
