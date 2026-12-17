@@ -31,6 +31,7 @@ def _targets() -> dict[str, Path]:
 def status() -> list[tuple[str, Path, str]]:
     """(agent, folder, state) for each agent present: "current", "old", "linked" or "missing"."""
     out = []
+    source_bytes: bytes | None = None
     for name, folder in _targets().items():
         dest = folder / "refs"
         if dest.is_symlink():
@@ -38,7 +39,9 @@ def status() -> list[tuple[str, Path, str]]:
         elif not (dest / "SKILL.md").is_file():
             state = "missing"
         else:
-            state = "current" if (dest / "SKILL.md").read_bytes() == SOURCE.read_bytes() else "old"
+            if source_bytes is None:
+                source_bytes = SOURCE.read_bytes()
+            state = "current" if (dest / "SKILL.md").read_bytes() == source_bytes else "old"
         out.append((name, dest, state))
     return out
 
@@ -50,8 +53,10 @@ def install() -> list[str]:
         if state == "linked":
             lines.append(f"{name}: {dest} is a link (to {dest.resolve()}); left as it is")
             continue
+        if state == "current":
+            lines.append(f"{name}: already current {dest / 'SKILL.md'}")
+            continue
         dest.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(SOURCE, dest / "SKILL.md")
-        lines.append(f"{name}: {'updated' if state == 'old' else 'installed' if state == 'missing' else 'already current'} "
-                     f"{dest / 'SKILL.md'}")
+        lines.append(f"{name}: {'updated' if state == 'old' else 'installed'} {dest / 'SKILL.md'}")
     return lines

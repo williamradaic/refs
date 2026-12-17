@@ -15,16 +15,56 @@ when you later drop it into the dump.
 
 from __future__ import annotations
 
+import atexit
+import os
 import re
 import secrets
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import httpx
+from . import extract
 
-from . import extract, resolve
+if TYPE_CHECKING:
+    import httpx
 
-HEADERS = {"User-Agent": resolve.USER_AGENT}
+USER_AGENT = "refs/0.1 (personal reference manager)"
+HEADERS = {"User-Agent": USER_AGENT}
+_ARXIV_URL_RE = re.compile(r"arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})", re.I)
+_ARXIV_BARE_RE = re.compile(r"(?:arxiv:)?(\d{4}\.\d{4,5})(?:v\d+)?", re.I)
+_NBER_BARE_RE = re.compile(r"w(\d{4,5})", re.I)
+_PDF_URL_RE = re.compile(r"\.pdf($|[?#])", re.I)
+_META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.I)
+_META_ATTR_RE = re.compile(r'([\w:.-]+)\s*=\s*(["\'])(.*?)\2', re.S)
+
+_http_lock = threading.Lock()
+_http_client: "httpx.Client | None" = None
+
+
+def _client() -> "httpx.Client":
+    global _http_client
+    if _http_client is not None:
+        return _http_client
+    with _http_lock:
+        if _http_client is None:
+            import httpx
+            _http_client = httpx.Client(headers=HEADERS, follow_redirects=True)
+        return _http_client
+
+
+def _close_client() -> None:
+    global _http_client
+    with _http_lock:
+        if _http_client is not None:
+            try:
+                _http_client.close()
+            except Exception:
+                pass
+            _http_client = None
+
+
+atexit.register(_close_client)
 
 
 @dataclass
@@ -55,16 +95,15 @@ def parse(thing: str) -> Target:
     target = Target()
     is_url = thing.lower().startswith(("http://", "https://"))
 
-    if m := re.search(r"arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})", thing, re.I) or \
-            re.fullmatch(r"(?:arxiv:)?(\d{4}\.\d{4,5})(?:v\d+)?", thing, re.I):
+    if m := _ARXIV_URL_RE.search(thing) or _ARXIV_BARE_RE.fullmatch(thing):
         target.ids["arxiv"] = m.group(1)
-    elif m := NBER_RE.search(thing) or re.fullmatch(r"w(\d{4,5})", thing, re.I):
+    elif m := NBER_RE.search(thing) or _NBER_BARE_RE.fullmatch(thing):
         target.ids["nber"] = next(g for g in m.groups() if g)
     elif m := extract.DOI_RE.search(thing):
         target.ids["doi"] = extract.clean_doi(m.group(1))
 
     if is_url:
-        if re.search(r"\.pdf($|[?#])", thing, re.I):
+        if _PDF_URL_RE.search(thing):
             target.offer(thing)
         else:
             target.page_url = thing
@@ -92,9 +131,9 @@ def page_meta(html: str) -> dict[str, list[str]]:
     lower-case name → every value. Publishers describe a paper in them (the
     citation_* tags Google Scholar reads)."""
     found: dict[str, list[str]] = {}
-    for tag in re.findall(r"<meta\b[^>]*>", html, re.I):
-        attrs = dict((k.lower(), v) for k, _, v in
-                     re.findall(r'([\w:.-]+)\s*=\s*(["\'])(.*?)\2', tag, re.S))
+    for m in _META_TAG_RE.finditer(html):
+        tag = m.group(0)
+        attrs = {am.group(1).lower(): am.group(3) for am in _META_ATTR_RE.finditer(tag)}
         name, content = attrs.get("name") or attrs.get("property"), attrs.get("content")
         if name and content:
             found.setdefault(name.lower(), []).append(content.strip())
@@ -114,10 +153,20 @@ def discover(target: Target, *, fetch_page: bool = True) -> Target:
     if nber := target.ids.get("nber"):
         target.offer(f"https://www.nber.org/system/files/working_papers/w{nber}/w{nber}.pdf")
 
-    # A web page: read its <meta> tags.
+    # A web page: stream just the <head> (up to 128 KB) to read its <meta> tags.
     if target.page_url and fetch_page and not target.pdf_urls:
+        import httpx
+        html = ""
         try:
-            html = httpx.get(target.page_url, headers=HEADERS, timeout=15, follow_redirects=True).text
+            with _client().stream("GET", target.page_url, timeout=15) as response:
+                chunks: list[str] = []
+                total = 0
+                for piece in response.iter_text():
+                    chunks.append(piece)
+                    total += len(piece)
+                    if "</head>" in piece.lower() or total >= 131_072:
+                        break
+                html = "".join(chunks)
         except httpx.HTTPError:
             html = ""
         meta = page_meta(html)
@@ -134,6 +183,8 @@ def discover(target: Target, *, fetch_page: bool = True) -> Target:
 def open_copies(doi: str) -> list[str]:
     """Open-access copies of a DOI that OpenAlex knows (an author's site, a
     repository): the fallback when the publisher's own link is paywalled."""
+    import httpx
+    from . import resolve
     try:
         response = resolve._get(f"https://api.openalex.org/works/doi:{doi}")
     except (httpx.HTTPError, resolve.Unavailable):
@@ -148,14 +199,31 @@ def open_copies(doi: str) -> list[str]:
 
 def download(url: str, folder: Path) -> Path | None:
     """Download a PDF into `folder`. None unless the response really is a PDF."""
+    import httpx
     try:
-        response = httpx.get(url, headers=HEADERS, timeout=60, follow_redirects=True)
+        with _client().stream("GET", url, timeout=60) as response:
+            if response.status_code != 200:
+                return None
+            it = response.iter_bytes(chunk_size=65536)
+            first = next(it, b"")
+            # Paywalls and login pages answer with HTML: every real PDF starts with "%PDF".
+            if not first.startswith(b"%PDF"):
+                return None
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"added-{secrets.token_hex(4)}.pdf"
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            try:
+                with tmp.open("wb") as handle:
+                    handle.write(first)
+                    for chunk in it:
+                        handle.write(chunk)
+                tmp.replace(path)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            return path
     except httpx.HTTPError:
         return None
-    # Paywalls and login pages answer with HTML: every real PDF starts with "%PDF".
-    if response.status_code != 200 or not response.content.startswith(b"%PDF"):
-        return None
-    return save(response.content, folder)
 
 
 def download_first(urls: list[str], folder: Path) -> Path | None:
@@ -168,10 +236,17 @@ def download_first(urls: list[str], folder: Path) -> Path | None:
 
 
 def save(content: bytes, folder: Path) -> Path:
-    """Write a PDF into `folder` under a temporary name; the file is renamed
-    properly once it has been identified (ingest.py renames "added-" files)."""
+    """Write a PDF atomically into `folder` under a temporary name; the file is
+    renamed properly once it has been identified (ingest.py renames "added-" files)."""
+    folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"added-{secrets.token_hex(4)}.pdf"
-    path.write_bytes(content)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_bytes(content)
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
 
 

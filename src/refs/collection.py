@@ -22,6 +22,7 @@ only adds those details.
 from __future__ import annotations
 
 from functools import lru_cache
+import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +44,8 @@ NO_COLLECTION_AREAS = {"dump", "other"}
 # One part of a name: lowercase letters, digits, dot, underscore, hyphen.
 _PART = r"[a-z0-9][a-z0-9._-]*"
 NAME_RE = re.compile(rf"^{_PART}(/{_PART})*$")
+_CLEAN_RE = re.compile(r"[^a-z0-9._-]+")
+_LEADING_ORDER_RE = re.compile(r"^[\d\s&,.+_-]+")
 
 
 class Invalid(ValueError):
@@ -54,7 +57,7 @@ class Invalid(ValueError):
 @lru_cache(maxsize=4096)
 def clean_name(text: str) -> str:
     """A collection name as stored: "#Econ 220A" -> "econ-220a", "219A / PF" -> "219a/pf"."""
-    parts = [re.sub(r"[^a-z0-9._-]+", "-", part.strip().lower()).strip("-")
+    parts = [_CLEAN_RE.sub("-", part.strip().lower()).strip("-")
              for part in text.strip().lstrip("#").split("/")]
     name = "/".join(parts)
     if not NAME_RE.match(name):
@@ -186,7 +189,7 @@ def topic_part(topic: str | None) -> str | None:
     "application-to-public-economics". Leading numbers (the order) go."""
     if not topic:
         return None
-    text = re.sub(r"^[\d\s&,.+_-]+", "", topic.strip()) or topic
+    text = _LEADING_ORDER_RE.sub("", topic.strip()) or topic
     try:
         return clean_name(text.replace("/", "-"))
     except Invalid:
@@ -247,6 +250,17 @@ def take(work: dict, name: str) -> bool:
     return True
 
 
+def _touch(registry: dict[str, dict], name: str) -> None:
+    """Ensure `name` is registered and bump its `touched` timestamp in memory."""
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if name not in registry:
+        registry[name] = {
+            "kind": guess_kind(name, registry), "term": None, "folder": None,
+            "shared": False, "bib_file": None, "created": now,
+        }
+    registry[name]["touched"] = now
+
+
 def change(cfg: Config, work_ids: list[str], name: str, *, add: bool = True) -> list[str]:
     """Put works into a collection (registering it if new), or take them out.
 
@@ -256,7 +270,7 @@ def change(cfg: Config, work_ids: list[str], name: str, *, add: bool = True) -> 
 
     name = clean_name(name)
     unique_ids = list(dict.fromkeys(work_ids))
-    all_works = works.load_all(cfg) if len(unique_ids) > 20 else None
+    all_works = works.load_all(cfg) if len(unique_ids) > 200 else None
     changed = []
     for work_id in unique_ids:
         work = all_works.get(work_id) if all_works is not None else works.load_one(cfg, work_id)
@@ -289,13 +303,15 @@ def rename(cfg: Config, old: str, new: str) -> int:
     old, new = clean_name(old), clean_name(new)
     renamed = lambda n: new + n[len(old):] if matches(n, old) else n   # noqa: E731
     count = 0
-    for work_id, work in works.load_all(cfg).items():
+    for work_id, work in works.load_all_readonly(cfg).items():
         have = explicit(work)
         after = list(dict.fromkeys(renamed(n) for n in have))
         if after != have:
-            work["user"]["collections"] = after
-            records.write_json(works.works_dir(cfg) / f"{work_id}.json", work)
-            count += 1
+            mutable = works.load_one(cfg, work_id)
+            if mutable is not None:
+                mutable["user"]["collections"] = after
+                records.write_json(works.works_dir(cfg) / f"{work_id}.json", mutable)
+                count += 1
     registry = load(cfg)
     moved = {renamed(n): entry for n, entry in registry.items() if matches(n, old)}
     if moved:
@@ -339,9 +355,13 @@ def arrange(cfg: Config, names: list[str], conn: sqlite3.Connection | None = Non
 def unarrange(cfg: Config, names: list[str]) -> None:
     """Forget the order of these collections (they go back to A–Z)."""
     registry = load(cfg)
+    changed = False
     for name in (clean_name(n) for n in names):
-        registry.get(name, {}).pop("order", None)
-    save(cfg, registry)
+        if "order" in registry.get(name, {}):
+            registry[name].pop("order", None)
+            changed = True
+    if changed:
+        save(cfg, registry)
 
 
 def pin(cfg: Config, names: list[str], pinned: bool = True,
@@ -351,13 +371,17 @@ def pin(cfg: Config, names: list[str], pinned: bool = True,
     registry, derived = load(cfg), derived_details(conn) if conn is not None else {}
     names = list(dict.fromkeys(clean_name(n) for n in names))
     last = max((e.get("pinned") or 0 for e in registry.values()), default=0)
+    changed = False
     for name in names:
         if pinned and not (registry.get(name) or {}).get("pinned"):
             last += 1
             _ensure(cfg, registry, name, derived)["pinned"] = last
-        elif not pinned and name in registry:
+            changed = True
+        elif not pinned and name in registry and "pinned" in registry[name]:
             registry[name].pop("pinned", None)
-    save(cfg, registry)
+            changed = True
+    if changed:
+        save(cfg, registry)
     return names
 
 
@@ -367,12 +391,18 @@ def set_hidden(cfg: Config, names: list[str], hidden: bool = True,
     memberships and search (#name) are untouched. Returns the cleaned names."""
     registry, derived = load(cfg), derived_details(conn) if conn is not None else {}
     names = list(dict.fromkeys(clean_name(n) for n in names))
+    changed = False
     for name in names:
         if hidden:
-            _ensure(cfg, registry, name, derived)["hidden"] = True
-        elif name in registry:
+            entry = _ensure(cfg, registry, name, derived)
+            if not entry.get("hidden"):
+                entry["hidden"] = True
+                changed = True
+        elif name in registry and "hidden" in registry[name]:
             registry[name].pop("hidden", None)
-    save(cfg, registry)
+            changed = True
+    if changed:
+        save(cfg, registry)
     return names
 
 
@@ -384,10 +414,12 @@ def delete(cfg: Config, name: str) -> int:
 
     name = clean_name(name)
     count = 0
-    for work_id, work in works.load_all(cfg).items():
-        if take(work, name):
-            records.write_json(works.works_dir(cfg) / f"{work_id}.json", work)
-            count += 1
+    for work_id, work in works.load_all_readonly(cfg).items():
+        if any(matches(n, name) for n in explicit(work)):
+            mutable = works.load_one(cfg, work_id)
+            if mutable is not None and take(mutable, name):
+                records.write_json(works.works_dir(cfg) / f"{work_id}.json", mutable)
+                count += 1
     registry = load(cfg)
     kept = {n: e for n, e in registry.items() if not matches(n, name)}
     if kept != registry:
@@ -406,18 +438,22 @@ def listing(cfg: Config, conn: sqlite3.Connection, all_works: dict | None = None
     out of the sidebar), `pinned` (its place among the pins) and two dates
     for sorting, `created_at` and `used_at`.
     """
-    import json
-
     from . import works
 
     all_works = works.load_all_readonly(cfg) if all_works is None else all_works
     registry = load(cfg)
     # Members by collection, from the index (explicit and folder-derived alike).
     members: dict[str, set[str]] = {}
-    for row in conn.execute("SELECT work_id, collections FROM files "
+    parsed_cols: dict[str, list[str]] = {}
+    for row in conn.execute("SELECT DISTINCT work_id, collections FROM files "
                             "WHERE work_id IS NOT NULL AND collections IS NOT NULL"):
         wid = row["work_id"]
-        for name in cleaned(json.loads(row["collections"])):     # an index made before names were cleaned
+        raw = row["collections"]
+        cols = parsed_cols.get(raw)
+        if cols is None:
+            cols = cleaned(json.loads(raw)) if raw != "[]" else []
+            parsed_cols[raw] = cols
+        for name in cols:
             members.setdefault(name, set()).add(wid)
     # Works the index has not seen yet (just added) still count by their own field,
     # and we track which collections have at least one explicit member in O(W).
@@ -477,7 +513,7 @@ def derived_details(conn: sqlite3.Connection) -> dict[str, dict]:
     """Kind and term of each folder-derived collection, from the index's paths.
     A course code seen in several terms gets the latest one."""
     found: dict[str, dict] = {}
-    rows = conn.execute("SELECT DISTINCT context, area, term, slug, section, topic, topic_order "
+    rows = conn.execute("SELECT DISTINCT context, area, term, slug "
                         "FROM paths WHERE context IS NOT NULL").fetchall()
     for row in rows:
         ctx = contexts.Context(row["context"], row["area"] or "", row["term"], row["slug"])

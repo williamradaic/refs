@@ -8,12 +8,13 @@ them into full-text and semantic search, and formats them for Obsidian notes.
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import library, reading
+from . import library, reading, storage
 
 if TYPE_CHECKING:
     from .config import Config
@@ -31,13 +32,14 @@ CREATE TABLE IF NOT EXISTS highlights (
     date    TEXT,
     PRIMARY KEY (hash, idx)
 );
-CREATE INDEX IF NOT EXISTS highlights_hash ON highlights(hash);
 CREATE TABLE IF NOT EXISTS highlights_done (
     hash TEXT PRIMARY KEY
 );
 """
 
-_TEXT_MARKUP = {"Highlight", "Underline", "StrikeOut", "Squiggly"}
+_TEXT_MARKUP = frozenset({"Highlight", "Underline", "StrikeOut", "Squiggly"})
+_HYPHEN_RE = re.compile(r"(\w)-\s*\n\s*(\w)")
+_WS_RE = re.compile(r"\s+")
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
@@ -53,11 +55,11 @@ def _hex_color(rgb: list[float] | tuple[float, ...] | None) -> str | None:
 
 def _clean_quote(text: str) -> str:
     # Rejoin end-of-line hyphenation ("estima-\ntion" -> "estimation") and collapse whitespace.
-    text = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", text)
-    return re.sub(r"\s+", " ", text).strip()
+    text = _HYPHEN_RE.sub(r"\1\2", text)
+    return _WS_RE.sub(" ", text).strip()
 
 
-def _quad_text(page, annot, pymupdf) -> str:
+def _quad_text(page, annot, pymupdf, *, textpage=None) -> str:
     """Extract the text covered by a text-markup annotation's quads (or rect)."""
     points = annot.vertices
     rects = []
@@ -73,7 +75,8 @@ def _quad_text(page, annot, pymupdf) -> str:
     for rect in rects:
         if rect.is_empty or rect.is_infinite:
             continue
-        chunk = page.get_text("text", clip=rect)
+        chunk = page.get_text("text", clip=rect, textpage=textpage) if textpage is not None \
+            else page.get_text("text", clip=rect)
         if chunk and chunk.strip():
             parts.append(chunk)
     return _clean_quote(" ".join(parts))
@@ -81,6 +84,11 @@ def _quad_text(page, annot, pymupdf) -> str:
 
 def extract(path: Path, authors: set[str]) -> list[dict]:
     """Extract your highlights and margin comments from one PDF, in reading order."""
+    try:
+        if getattr(os.lstat(path), "st_flags", 0) & storage.SF_DATALESS:
+            return []
+    except OSError:
+        return []
     mupdf = reading._mupdf()
     try:
         doc = mupdf.open(path)
@@ -89,20 +97,30 @@ def extract(path: Path, authors: set[str]) -> list[dict]:
     found: list[tuple[tuple[int, float, float], dict]] = []
     try:
         for page in doc:
-            for a in page.annots() or []:
+            annots = list(page.annots() or ())
+            if not annots:
+                continue
+            textpage = None
+            for a in annots:
                 kind = a.type[1]
                 if kind not in reading.MARKUP:
                     continue
-                author = (a.info.get("title") or "").strip()
+                info = a.info
+                author = (info.get("title") or "").strip()
                 if author.lower() not in authors:
                     continue
-                comment = (a.info.get("content") or "").strip()
-                quote = _quad_text(page, a, mupdf) if kind in _TEXT_MARKUP else ""
+                comment = (info.get("content") or "").strip()
+                if kind in _TEXT_MARKUP:
+                    if textpage is None:
+                        textpage = page.get_textpage()
+                    quote = _quad_text(page, a, mupdf, textpage=textpage)
+                else:
+                    quote = ""
                 if not quote and not comment:
                     continue
                 colors = a.colors or {}
                 color = _hex_color(colors.get("stroke") or colors.get("fill"))
-                when = reading.pdf_date(a.info.get("modDate")) or reading.pdf_date(a.info.get("creationDate"))
+                when = reading.pdf_date(info.get("modDate")) or reading.pdf_date(info.get("creationDate"))
                 rect = a.rect
                 found.append((
                     (page.number, round(rect.y0, 1), round(rect.x0, 1)),
@@ -126,8 +144,11 @@ def extract(path: Path, authors: set[str]) -> list[dict]:
 
 def store(conn: sqlite3.Connection, file_hash: str, items: list[dict]) -> None:
     """Save extracted highlights for `file_hash` and mark it done."""
-    ensure_schema(conn)
-    conn.execute("DELETE FROM highlights WHERE hash=?", (file_hash,))
+    try:
+        conn.execute("DELETE FROM highlights WHERE hash=?", (file_hash,))
+    except sqlite3.OperationalError:
+        ensure_schema(conn)
+        conn.execute("DELETE FROM highlights WHERE hash=?", (file_hash,))
     if items:
         conn.executemany(
             "INSERT INTO highlights (hash, idx, page, kind, color, quote, comment, author, date) "
@@ -140,8 +161,11 @@ def store(conn: sqlite3.Connection, file_hash: str, items: list[dict]) -> None:
 
 def sync_for_hash(cfg: Config, conn: sqlite3.Connection, file_hash: str, rel_path: str) -> list[dict]:
     """Ensure highlights for `file_hash` are extracted and cached; return them."""
-    ensure_schema(conn)
-    done = conn.execute("SELECT 1 FROM highlights_done WHERE hash=?", (file_hash,)).fetchone()
+    try:
+        done = conn.execute("SELECT 1 FROM highlights_done WHERE hash=?", (file_hash,)).fetchone()
+    except sqlite3.OperationalError:
+        ensure_schema(conn)
+        done = None
     if done is None:
         authors = {name.strip().lower() for name in cfg.annotation_authors}
         items = extract(cfg.absolute(rel_path), authors)
@@ -157,7 +181,6 @@ def sync_for_hash(cfg: Config, conn: sqlite3.Connection, file_hash: str, rel_pat
 
 def for_work(cfg: Config, conn: sqlite3.Connection, work_id: str) -> list[dict]:
     """Return your highlights and comments from the work's best marked PDF."""
-    ensure_schema(conn)
     rows = conn.execute(
         "SELECT p.path, f.hash, f.marks FROM paths p JOIN files f ON f.hash = p.hash "
         "WHERE f.work_id = ? ORDER BY f.marks DESC, p.path", (work_id,),
@@ -177,16 +200,20 @@ def for_work(cfg: Config, conn: sqlite3.Connection, work_id: str) -> list[dict]:
 def all_text_by_hash(conn: sqlite3.Connection) -> dict[str, str]:
     """Combined quotes and comments per file hash, for FTS5 and semantic search."""
     try:
-        rows = conn.execute(
+        cursor = conn.execute(
             "SELECT hash, quote, comment FROM highlights ORDER BY hash, idx"
-        ).fetchall()
+        )
     except sqlite3.OperationalError:
         return {}
     buckets: dict[str, list[str]] = {}
-    for row in rows:
-        parts = [p for p in (row["quote"], row["comment"]) if p]
-        if parts:
-            buckets.setdefault(row["hash"], []).append(" ".join(parts))
+    for row in cursor:
+        quote, comment = row["quote"], row["comment"]
+        if quote and comment:
+            buckets.setdefault(row["hash"], []).append(f"{quote} {comment}")
+        elif quote:
+            buckets.setdefault(row["hash"], []).append(quote)
+        elif comment:
+            buckets.setdefault(row["hash"], []).append(comment)
     return {h: "\n".join(lines) for h, lines in buckets.items()}
 
 

@@ -10,14 +10,19 @@ from __future__ import annotations
 
 from functools import lru_cache
 import html
-import json
 import re
-from pathlib import Path
 
 _REPOSITORY_RE = re.compile(
     r"repec|research papers in economics|ssrn|arxiv|research archive|ebooks|zenodo|"
     r"munich personal|econstor|doaj|figshare|\bosf\b|\bhal\b|scholarworks|digital commons",
     re.IGNORECASE)
+# Preprint/working-paper markers shared by resolve.py and updates.py.
+PREPRINT_DOI_PREFIXES = ("10.2139/ssrn", "10.3386/", "10.48550/", "10.1920/wp", "10.31235/", "10.21203/")
+PREPRINT_VENUE_RE = re.compile(r"ssrn|working paper|discussion paper|arxiv|repec|preprint", re.I)
+_NON_ALNUM_SPACE_RE = re.compile(r"[^a-z0-9 ]+")
+_THE_PREFIX_RE = re.compile(r"^the ")
+_WS_RE = re.compile(r"\s+")
+_AMP_RE = re.compile(r"&amp(?!;)")
 
 # Short names, in the forms used in ~/Zotero/journals_abbrev.json where that
 # file has an opinion. Keys are normalised (see _norm).
@@ -68,17 +73,8 @@ _ABBREVIATIONS = {
 @lru_cache(maxsize=1024)
 def _norm(name: str) -> str:
     name = html.unescape(name).lower().replace("&", " and ")
-    name = re.sub(r"[^a-z0-9 ]+", " ", name)
-    return re.sub(r"\s+", " ", re.sub(r"^the ", "", name.strip())).strip()
-
-
-def _load_user_abbreviations() -> dict[str, str]:
-    """Your own list from Zotero, if present, wins over the built-in one."""
-    path = Path.home() / "Zotero" / "journals_abbrev.json"
-    try:
-        return {_norm(k): v for k, v in json.loads(path.read_text()).items()}
-    except (OSError, ValueError):
-        return {}
+    name = _NON_ALNUM_SPACE_RE.sub(" ", name)
+    return _WS_RE.sub(" ", _THE_PREFIX_RE.sub("", name.strip())).strip()
 
 
 def is_repository(venue: str | None) -> bool:
@@ -89,7 +85,7 @@ def clean(venue: str | None) -> str | None:
     """A venue fit to display and cite: entities decoded, repositories dropped."""
     if not venue:
         return None
-    venue = re.sub(r"&amp(?!;)", "&", html.unescape(venue)).strip()   # "Philosophy &amp Public"
+    venue = _AMP_RE.sub("&", html.unescape(venue)).strip()   # "Philosophy &amp Public"
     return None if is_repository(venue) else venue
 
 

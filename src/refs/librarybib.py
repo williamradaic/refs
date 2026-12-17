@@ -18,6 +18,8 @@ another Mac whose Dropbox is mounted elsewhere.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import threading
 import time
@@ -51,7 +53,8 @@ def _library_copy(cfg: Config, locations: list[str]) -> str | None:
     if not locations:
         return None
     dump = cfg.dump.strip("/") + "/"
-    return next((p for p in sorted(locations) if p.startswith(dump)), sorted(locations)[0])
+    ordered = sorted(locations)
+    return next((p for p in ordered if p.startswith(dump)), ordered[0])
 
 
 def render(cfg: Config, conn: sqlite3.Connection) -> str:
@@ -59,27 +62,37 @@ def render(cfg: Config, conn: sqlite3.Connection) -> str:
     all_works = works.load_all_readonly(cfg)
     # Each work's PDFs on disk and its collections, from the index.
     located: dict[str, list[str]] = {}
-    member_of: dict[str, list[str]] = {}
+    member_of: dict[str, dict[str, None]] = {}
     for row in conn.execute("SELECT f.work_id, p.path FROM files f JOIN paths p ON p.hash = f.hash "
                             "WHERE f.work_id IS NOT NULL"):
         located.setdefault(row["work_id"], []).append(row["path"])
-    import json
-    for row in conn.execute("SELECT work_id, collections FROM files "
+    for row in conn.execute("SELECT DISTINCT work_id, collections FROM files "
                             "WHERE work_id IS NOT NULL AND collections IS NOT NULL"):
-        names = member_of.setdefault(row["work_id"], [])
-        names += [n for n in collection.cleaned(json.loads(row["collections"])) if n not in names]
+        names = member_of.setdefault(row["work_id"], {})
+        for n in collection.cleaned(json.loads(row["collections"])):
+            names[n] = None
 
     here = path(cfg).parent
+    # Compute relative prefix from state_dir to dropbox_root once instead of per work.
+    rel_root = os.path.relpath(cfg.dropbox_root, here)
+    rel_prefix = "" if rel_root == "." else rel_root.rstrip("/") + "/"
     entries = []
     for work in sorted(all_works.values(), key=lambda w: w["citekey"]):
         if "meta" not in work:
             continue
         extra = []
         if (pdf := _library_copy(cfg, located.get(work["id"], []))) is not None:
-            relative = os.path.relpath(cfg.absolute(pdf), here)
+            relative = f"{rel_prefix}{pdf}" if rel_prefix else pdf
             extra.append(("file", f":{_escape_jabref(relative)}:PDF"))
         # Index first; explicit memberships of a work the index has not seen yet too.
-        names = list(dict.fromkeys([*member_of.get(work["id"], []), *collection.explicit(work)]))
+        indexed = member_of.get(work["id"])
+        explicit = collection.explicit(work)
+        if indexed and explicit:
+            names = list(dict.fromkeys([*indexed, *explicit]))
+        elif indexed:
+            names = list(indexed)
+        else:
+            names = explicit
         if names:
             extra.append(("keywords", ", ".join(names)))
         entries.append(bib.entry(work, extra))
@@ -106,31 +119,41 @@ def write(cfg: Config, conn: sqlite3.Connection | None = None) -> bool:
     except FileNotFoundError:
         pass
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".tmp")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(target)
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        temporary.write_text(text, encoding="utf-8")
+        temporary.replace(target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     return True
 
 
-def fingerprint(cfg: Config) -> tuple:
-    """Something that changes whenever a work file or the registry does: each
-    file's name, size and modification time. Cheap (no file is read)."""
-    found = []
-    for folder in (works.works_dir(cfg),):
-        try:
-            with os.scandir(folder) as entries:
-                for entry in entries:
-                    if entry.name.endswith(".json"):
+def fingerprint(cfg: Config) -> bytes:
+    """Something that changes whenever a work file or the registry does: a digest
+    of each file's name, size and modification time. Cheap (no file is read)."""
+    found: list[tuple[str, int, int]] = []
+    try:
+        with os.scandir(works.works_dir(cfg)) as entries:
+            for entry in entries:
+                if entry.name.endswith(".json"):
+                    try:
                         info = entry.stat()
-                        found.append((entry.name, info.st_size, info.st_mtime_ns))
-        except FileNotFoundError:
-            pass
+                    except OSError:
+                        continue
+                    found.append((entry.name, info.st_size, info.st_mtime_ns))
+    except FileNotFoundError:
+        pass
     try:
         info = collection.registry_path(cfg).stat()
         found.append(("collections.json", info.st_size, info.st_mtime_ns))
     except FileNotFoundError:
         pass
-    return tuple(sorted(found))
+    found.sort()
+    h = hashlib.blake2b(digest_size=16)
+    for name, size, mtime_ns in found:
+        h.update(f"{name}\0{size}\0{mtime_ns}\n".encode())
+    return h.digest()
 
 
 class Exporter:
@@ -150,7 +173,8 @@ class Exporter:
         self._log = log or (lambda message: None)
         self._wake = threading.Event()
         self._halt = threading.Event()
-        self._seen: tuple | None = None
+        self._thread: threading.Thread | None = None
+        self._seen: bytes | None = None
         self.last_written: float | None = None
         self.error: str | None = None
 
@@ -158,11 +182,16 @@ class Exporter:
         self._wake.set()
 
     def start(self) -> None:
-        threading.Thread(target=self._loop, name="refs-librarybib", daemon=True).start()
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._loop, name="refs-librarybib", daemon=True)
+        self._thread.start()
 
     def stop(self) -> None:
         self._halt.set()
         self._wake.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
 
     def run_once(self, force: bool = False) -> bool:
         """Write library.bib if the works or collections changed (or `force`)."""

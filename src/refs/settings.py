@@ -18,16 +18,16 @@ the defaults as fixed and stores only your additions.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
+import threading
 import unicodedata
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-import tomlkit
-
-from . import config, keys
+from . import config
 
 HEADER = """\
 # refs settings. Only the keys set here override the defaults in
@@ -139,11 +139,7 @@ class SettingError(ValueError):
 
 # --- Showing ----------------------------------------------------------------------
 
-def _home(path: Path | str) -> str:
-    """"/Users/jane/Dropbox" -> "~/Dropbox", shorter and the same on every Mac."""
-    text = str(path)
-    home = str(Path.home())
-    return "~" + text[len(home):] if text == home or text.startswith(home + "/") else text
+_home = config.short_home
 
 
 def _value(cfg: config.Config, key: str):
@@ -179,9 +175,9 @@ def current(cfg: config.Config | None = None, path: Path | None = None) -> dict:
 
 def api_key_status() -> str:
     """"set" (in the Keychain), "environment" (ANTHROPIC_API_KEY) or "missing"."""
-    import os
     if os.environ.get("ANTHROPIC_API_KEY"):
         return "environment"
+    from . import keys
     return "set" if keys.get_api_key() else "missing"
 
 
@@ -307,6 +303,7 @@ def _without_builtin(key: str, values: list[str]) -> list[str]:
 def _toml(value):
     """A value as tomlkit writes it: lists one item per line, like the file's own."""
     if isinstance(value, list):
+        import tomlkit
         array = tomlkit.array()
         array.extend(value)
         return array.multiline(len(value) > 1)
@@ -317,6 +314,8 @@ def save(changes: dict, path: Path | None = None) -> config.Config:
     """Check `changes` ({key: new value}), write them into config.toml and
     return the settings as refs will now load them. Raises SettingError, and
     writes nothing, if any change cannot work."""
+    import tomlkit
+
     path = path or config.config_path()
     before = config.load(path)
 
@@ -349,23 +348,23 @@ def save(changes: dict, path: Path | None = None) -> config.Config:
         document[key] = _toml(value)
     new_text = tomlkit.dumps(document)
 
-    # The whole file, loaded exactly as refs will load it (layout names, rules).
-    check = path.with_name(f".{path.name}.check")
-    check.parent.mkdir(parents=True, exist_ok=True)
-    check.write_text(new_text, encoding="utf-8")
+    # The whole file, loaded in memory exactly as refs will load it (layout names, rules).
     try:
-        after = config.load(check)
+        after = config.from_toml_text(new_text)
     except SystemExit as error:
         raise SettingError(None, str(error).removeprefix("config.toml: ")) from None
-    finally:
-        check.unlink(missing_ok=True)
 
     # Keep the previous version, then swap the new file in (never half-written).
+    path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_file():
         shutil.copy2(path, path.with_name(path.name + ".bak"))
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(new_text, encoding="utf-8")
-    temporary.replace(path)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        temporary.write_text(new_text, encoding="utf-8")
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
     # A new quick-add folder is created, so adding a paper never fails on it.
     if "dump" in clean:
@@ -395,19 +394,25 @@ def annotation_authors(cfg: config.Config, conn) -> list[dict]:
     """Every author name on highlights and notes in the library's PDFs, with
     how many files and marks carry it, most files first. Reuses the index's
     cached per-file mark counts and only opens PDFs not yet counted."""
-    from . import reading
+    from . import reading, storage
 
     files: Counter[str] = Counter()
     marks: Counter[str] = Counter()
-    rows = conn.execute(
+    cursor = conn.execute(
         "SELECT f.marks_by, MIN(p.path) AS path FROM paths p "
         "LEFT JOIN files f ON f.hash = p.hash GROUP BY p.hash"
-    ).fetchall()
-    for row in rows:
+    )
+    for row in cursor:
         if row["marks_by"] is not None:
             found = json.loads(row["marks_by"])
         else:
-            found = reading.marks_by_author(cfg.absolute(row["path"]))
+            full = cfg.absolute(row["path"])
+            try:
+                if getattr(os.lstat(full), "st_flags", 0) & storage.SF_DATALESS:
+                    continue
+            except OSError:
+                continue
+            found = reading.marks_by_author(full)
         for name, count in found.items():
             files[name] += 1
             marks[name] += count

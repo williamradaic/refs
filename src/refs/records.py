@@ -22,6 +22,11 @@ _JSON_CACHE_MAX = 8192
 _json_cache: dict[str, tuple[tuple[int, int, int], str]] = {}
 _json_cache_lock = threading.Lock()
 
+# Stat-validated cache of parsed read dicts for read-only callers:
+# reads_dir -> {filename: ((ino, size, mtime_ns), read_dict)}
+_reads_ro_cache: dict[str, dict[str, tuple[tuple[int, int, int], dict]]] = {}
+_reads_ro_lock = threading.Lock()
+
 
 def reads_dir(cfg: Config) -> Path:
     return cfg.absolute(cfg.state_dir) / "reads"
@@ -122,6 +127,52 @@ def load_all_reads(cfg: Config) -> dict[str, dict]:
     return out
 
 
+def load_all_reads_readonly(cfg: Config) -> dict[str, dict]:
+    """Every read record, keyed by file hash, for callers that only read the dicts.
+
+    Stat-validates every file in reads/ via a single os.scandir and reuses the
+    already-parsed dicts for unchanged files (zero disk reads and zero JSON
+    re-parsing when nothing changed). Callers MUST NOT mutate returned dicts.
+    """
+    if load_all_reads is not _ORIGINAL_LOAD_ALL_READS:
+        return load_all_reads(cfg)
+    folder = reads_dir(cfg)
+    if not folder.is_dir():
+        return {}
+    dir_key = str(folder)
+    with _reads_ro_lock:
+        prev = _reads_ro_cache.get(dir_key, {})
+    fresh: dict[str, tuple[tuple[int, int, int], dict]] = {}
+    out: dict[str, dict] = {}
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".json") or entry.name.startswith("."):
+                    continue
+                try:
+                    st = entry.stat()
+                except OSError:
+                    continue
+                sig = (st.st_ino, st.st_size, st.st_mtime_ns)
+                cached = prev.get(entry.name)
+                if cached is not None and cached[0] == sig:
+                    read = cached[1]
+                else:
+                    read = read_json(Path(entry.path), _stat=st)
+                    if not read:
+                        continue
+                fresh[entry.name] = (sig, read)
+                out[entry.name[:-5]] = read
+    except FileNotFoundError:
+        pass
+    with _reads_ro_lock:
+        _reads_ro_cache[dir_key] = fresh
+    return out
+
+
+_ORIGINAL_LOAD_ALL_READS = load_all_reads
+
+
 def final_metadata(read: dict) -> dict:
     """The metadata the library shows for a read record, and where it came from.
 
@@ -148,7 +199,7 @@ def final_metadata(read: dict) -> dict:
 def known_topics(cfg: Config) -> list[str]:
     """Topics already used in the library, most frequent first."""
     counts: dict[str, int] = {}
-    for read in load_all_reads(cfg).values():
+    for read in load_all_reads_readonly(cfg).values():
         for topic in (read.get("reading") or {}).get("topics") or []:
             key = topic.lower()
             counts[key] = counts.get(key, 0) + 1

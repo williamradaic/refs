@@ -16,10 +16,39 @@ from __future__ import annotations
 
 import glob
 import os
+import threading
 from pathlib import Path
 
 from . import bib
 from .config import Config
+
+# Stat-validated cache of parsed .bib entries: path -> ((ino, size, mtime_ns), list[dict])
+_bib_cache: dict[str, tuple[tuple[int, int, int], list[dict]]] = {}
+_bib_cache_lock = threading.Lock()
+
+
+def _read_entries_cached(path: Path) -> list[dict] | None:
+    key = str(path)
+    try:
+        st = path.stat()
+    except OSError:
+        with _bib_cache_lock:
+            _bib_cache.pop(key, None)
+        return None
+    sig = (st.st_ino, st.st_size, st.st_mtime_ns)
+    with _bib_cache_lock:
+        cached = _bib_cache.get(key)
+    if cached is not None and cached[0] == sig:
+        return cached[1]
+    try:
+        entries = bib.read_entries(path.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return None
+    with _bib_cache_lock:
+        if len(_bib_cache) > 1024:
+            _bib_cache.clear()
+        _bib_cache[key] = (sig, entries)
+    return entries
 
 
 def bib_paths(cfg: Config) -> list[Path]:
@@ -55,12 +84,14 @@ def label(cfg: Config, path: Path) -> str:
         return str(path)
 
 
-def learn(cfg: Config, works: dict[str, dict]) -> dict:
-    """Set `bib_keys` ({key: .bib file}) on every work some .bib file cites.
+def compute(cfg: Config, works: dict[str, dict]) -> tuple[dict[str, dict[str, str]], dict]:
+    """Compute `bib_keys` ({key: .bib file}) for every work cited in a project .bib
+    file without mutating `works`. Returns (learned_by_wid, summary)."""
+    paths = bib_paths(cfg)
+    summary = {"files": 0, "entries": 0, "matched": 0}
+    if not paths:
+        return {}, summary
 
-    Changes `works` in place; the caller writes the works that changed.
-    Returns a summary: files read, entries, entries matched.
-    """
     by_doi: dict[str, set[str]] = {}
     by_title: dict[str, set[str]] = {}
     for wid, work in works.items():
@@ -71,12 +102,11 @@ def learn(cfg: Config, works: dict[str, dict]) -> dict:
             by_title.setdefault(title, set()).add(wid)
 
     learned: dict[str, dict[str, str]] = {}
-    summary = {"files": 0, "entries": 0, "matched": 0}
-    for path in bib_paths(cfg):
-        try:
-            entries = bib.read_entries(path.read_text(encoding="utf-8", errors="replace"))
-        except OSError:
+    for path in paths:
+        entries = _read_entries_cached(path)
+        if entries is None:
             continue
+        file_label = label(cfg, path)
         summary["files"] += 1
         summary["entries"] += len(entries)
         for entry in entries:
@@ -87,12 +117,23 @@ def learn(cfg: Config, works: dict[str, dict]) -> dict:
             [wid] = candidates
             summary["matched"] += 1
             if entry["key"] != works[wid].get("citekey"):
-                learned.setdefault(wid, {}).setdefault(entry["key"], label(cfg, path))
+                learned.setdefault(wid, {}).setdefault(entry["key"], file_label)
 
+    sorted_learned = {wid: dict(sorted(keys.items())) for wid, keys in learned.items()}
+    return sorted_learned, summary
+
+
+def learn(cfg: Config, works: dict[str, dict]) -> dict:
+    """Set `bib_keys` ({key: .bib file}) on every work some .bib file cites.
+
+    Changes `works` in place; the caller writes the works that changed.
+    Returns a summary: files read, entries, entries matched.
+    """
+    learned, summary = compute(cfg, works)
     for wid, work in works.items():
-        keys = learned.get(wid, {})
+        keys = learned.get(wid)
         if keys:
-            work["bib_keys"] = dict(sorted(keys.items()))
+            work["bib_keys"] = keys
         else:
             work.pop("bib_keys", None)
     return summary

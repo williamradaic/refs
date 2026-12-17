@@ -28,12 +28,9 @@ def _domain() -> str:
     return f"gui/{os.getuid()}"          # "this user's login session", in launchd terms
 
 
-def definition() -> dict:
-    """What launchd is told: which program to run, and how to keep it running."""
-    program = shutil.which("refs") or sys.argv[0]
+def _static_settings() -> dict:
     return {
         "Label": LABEL,
-        "ProgramArguments": [str(Path(program).resolve()), "serve", "--port", str(PORT)],
         "RunAtLoad": True,               # start at login (and right after install)
         "KeepAlive": True,               # restart if it exits
         # Not "Background": macOS would then run the whole server on the slow
@@ -46,14 +43,29 @@ def definition() -> dict:
     }
 
 
+def definition() -> dict:
+    """What launchd is told: which program to run, and how to keep it running."""
+    program = shutil.which("refs") or sys.argv[0]
+    base = _static_settings()
+    return {
+        "Label": base["Label"],
+        "ProgramArguments": [str(Path(program).resolve()), "serve", "--port", str(PORT)],
+        **{k: v for k, v in base.items() if k != "Label"},
+    }
+
+
 def port_in_use() -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(1.0)
         return probe.connect_ex(("127.0.0.1", PORT)) == 0
 
 
 def is_loaded() -> bool:
-    return subprocess.run(["launchctl", "print", f"{_domain()}/{LABEL}"],
-                          capture_output=True).returncode == 0
+    try:
+        return subprocess.run(["launchctl", "print", f"{_domain()}/{LABEL}"],
+                              capture_output=True, timeout=15).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
 
 
 def install() -> str:
@@ -68,20 +80,22 @@ def install() -> str:
         plistlib.dump(definition(), handle)
     # Right after a bootout (a reinstall), launchd can still be stopping the old
     # copy and refuses the new one ("Bootstrap failed: 5"). Give it a few seconds.
+    done = None
     for attempt in range(10):
         done = subprocess.run(["launchctl", "bootstrap", _domain(), str(PLIST)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, timeout=15)
         if done.returncode == 0:
             break
         time.sleep(0.5)
-    if done.returncode != 0:
-        return f"launchd refused the service: {done.stderr.strip()}"
+    if done is None or done.returncode != 0:
+        return f"launchd refused the service: {done.stderr.strip() if done else 'failed'}"
     return (f"Installed. refs now starts at login and is running at "
             f"http://refs.localhost:{PORT}\nLog: {LOG}")
 
 
 def uninstall() -> str:
-    subprocess.run(["launchctl", "bootout", f"{_domain()}/{LABEL}"], capture_output=True)
+    subprocess.run(["launchctl", "bootout", f"{_domain()}/{LABEL}"],
+                   capture_output=True, timeout=15)
     PLIST.unlink(missing_ok=True)
     return "Removed. refs no longer starts at login and has been stopped."
 
@@ -95,9 +109,7 @@ def outdated() -> bool:
             installed = plistlib.load(handle)
     except (OSError, plistlib.InvalidFileException):
         return False
-    wanted = definition()
-    return any(installed.get(key) != value for key, value in wanted.items()
-               if key != "ProgramArguments")
+    return any(installed.get(key) != value for key, value in _static_settings().items())
 
 
 def restart() -> str:

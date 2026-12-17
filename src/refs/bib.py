@@ -67,7 +67,7 @@ def _entry_type(meta: dict) -> str:
         return "book"
     if record_type == "journal-article" and not meta.get("is_working_paper"):
         return "article"
-    if record_type in {"book", "monograph", "edited-book", "reference-book"} or kind == "book":
+    if record_type in {"book", "monograph", "edited-book", "reference-book"}:
         return "book"
     if record_type == "book-chapter" or kind == "chapter":
         return "incollection"
@@ -111,7 +111,7 @@ def entry(work: dict, extra: list[tuple[str, str]] | None = None) -> str:
                 and not (name == "publisher" and kind == "article"):
             fields.append((name, _tex(meta[key])))
     if meta.get("pages") and kind in {"article", "incollection"}:
-        fields.append(("pages", re.sub(r"\s*[-–]+\s*", "--", meta["pages"])))
+        fields.append(("pages", _PAGES_DASH_RE.sub("--", meta["pages"])))
     if doi:
         fields.append(("doi", doi))            # verbatim: biblatex prints DOIs as-is
     fields += extra or []
@@ -129,29 +129,35 @@ def entry(work: dict, extra: list[tuple[str, str]] | None = None) -> str:
 _ENTRY = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,", re.IGNORECASE)
 # A field value in braces (one level of nested braces allowed) or in quotes.
 _VALUE = r"\s*=\s*(\{(?:[^{}]|\{[^{}]*\})*\}|\"[^\"]*\")"
+_DOI_FIELD_RE = re.compile(rf"\bdoi{_VALUE}", re.IGNORECASE)
+_TITLE_FIELD_RE = re.compile(rf"\btitle{_VALUE}", re.IGNORECASE)
+_PAGES_DASH_RE = re.compile(r"\s*[-–]+\s*")
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]")
 
 
 def _norm_title(title: str) -> str:
     """Lowercase letters and digits only: "{The} Case for {AI}" == "the case for ai"."""
-    return re.sub(r"[^a-z0-9]", "", title.lower())
+    return _NON_ALNUM_RE.sub("", title.lower())
 
 
 def read_entries(text: str) -> list[dict]:
     """The entries of a .bib file: key, DOI and title of each (as far as present)."""
     entries = []
     starts = list(_ENTRY.finditer(text))
+    n_starts = len(starts)
+    text_len = len(text)
     for n, match in enumerate(starts):
         if match.group(1).lower() in {"string", "comment", "preamble"}:
             continue
-        body = text[match.end():starts[n + 1].start() if n + 1 < len(starts) else len(text)]
-        found = {}
-        for field in ("doi", "title"):
-            value = re.search(rf"\b{field}{_VALUE}", body, re.IGNORECASE)
-            if value:
-                found[field] = value.group(1)[1:-1].replace("{", "").replace("}", "").strip()
-        entries.append({"key": match.group(2), "doi": (found.get("doi") or "").lower()
-                        .removeprefix("https://doi.org/") or None,
-                        "title": _norm_title(found.get("title") or "") or None})
+        start = match.end()
+        end = starts[n + 1].start() if n + 1 < n_starts else text_len
+        doi_m = _DOI_FIELD_RE.search(text, start, end)
+        title_m = _TITLE_FIELD_RE.search(text, start, end)
+        doi = (doi_m.group(1)[1:-1].replace("{", "").replace("}", "").strip().lower()
+               .removeprefix("https://doi.org/") if doi_m else "") or None
+        title = (_norm_title(title_m.group(1)[1:-1].replace("{", "").replace("}", "").strip())
+                 if title_m else "") or None
+        entries.append({"key": match.group(2), "doi": doi, "title": title})
     return entries
 
 
@@ -163,8 +169,9 @@ def already_in(work: dict, entries: list[dict]) -> str | None:
     meta = work.get("meta") or {}
     doi = (meta.get("doi") or "").lower()
     title = _norm_title(meta.get("title") or "")
+    citekey = work["citekey"]
     for existing in entries:
-        if existing["key"] == work["citekey"] or (doi and existing["doi"] == doi) \
+        if existing["key"] == citekey or (doi and existing["doi"] == doi) \
                 or (title and existing["title"] == title):
             return existing["key"]
     return None
@@ -179,15 +186,34 @@ def append(path, works: list[dict]) -> tuple[list[dict], list[tuple[dict, str]]]
     path = Path(path)
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     entries = read_entries(text)
+    # O(E + W) index lookup instead of O(W * (E + W)) linear scan.
+    by_key: dict[str, str] = {}
+    by_doi: dict[str, str] = {}
+    by_title: dict[str, str] = {}
+    for e in entries:
+        k = e["key"]
+        by_key.setdefault(k, k)
+        if e["doi"]:
+            by_doi.setdefault(e["doi"], k)
+        if e["title"]:
+            by_title.setdefault(e["title"], k)
+
     added, present = [], []
     for work in works:
-        key = already_in(work, entries)
+        meta = work.get("meta") or {}
+        ck = work["citekey"]
+        doi = (meta.get("doi") or "").lower() or None
+        title = _norm_title(meta.get("title") or "") or None
+        key = by_key.get(ck) or (by_doi.get(doi) if doi else None) or (by_title.get(title) if title else None)
         if key:
             present.append((work, key))
             continue
         added.append(work)
-        entries.append({"key": work["citekey"], "doi": (work["meta"].get("doi") or "").lower() or None,
-                        "title": _norm_title(work["meta"].get("title") or "") or None})
+        by_key.setdefault(ck, ck)
+        if doi:
+            by_doi.setdefault(doi, ck)
+        if title:
+            by_title.setdefault(title, ck)
     if added:
         block = "\n\n".join(entry(w) for w in added) + "\n"
         # Finish the file's last line if needed, then one blank line before the new entries.

@@ -13,6 +13,7 @@ rebuilt with `refs scan`. Tables:
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -20,7 +21,7 @@ import sqlite3
 import threading
 from pathlib import PurePosixPath
 
-from . import collection, contexts, embed, highlights, naming, notes, query, reading, records, works
+from . import budget, collection, contexts, embed, highlights, naming, notes, query, reading, records, works
 from .config import Config
 
 # Bump when the tables change. An older index is simply dropped and rebuilt.
@@ -55,7 +56,8 @@ CREATE TABLE IF NOT EXISTS files (
     collections TEXT,               -- JSON list: the work's collections, yours and the
                                     --   ones its folders stand for (collection.py)
     marks_by    TEXT,               -- JSON {author: marks}: everyone's marks in this file,
-    marks_latest TEXT               --   and the newest one's date (annotations.py)
+    marks_latest TEXT,              --   and the newest one's date (annotations.py)
+    is_working_paper INTEGER        -- 1 when this file's read record is a working paper
 );
 
 CREATE TABLE IF NOT EXISTS paths (
@@ -63,6 +65,7 @@ CREATE TABLE IF NOT EXISTS paths (
     hash        TEXT NOT NULL REFERENCES files(hash),
     inode       INTEGER,
     mtime       REAL,
+    birthtime   REAL,
     size        INTEGER,
     last_seen   TEXT,
     context     TEXT,               -- e.g. coursework/2026-fall/220a
@@ -87,6 +90,15 @@ CREATE TABLE IF NOT EXISTS events (
     hash     TEXT
 );
 
+CREATE TABLE IF NOT EXISTS asks (
+    key     TEXT PRIMARY KEY,       -- fingerprint of model, query and shortlist
+    created TEXT NOT NULL,          -- UTC, ISO format
+    query   TEXT NOT NULL,
+    answer  TEXT NOT NULL,          -- JSON list of [item id, why]
+    cost    REAL NOT NULL           -- dollars, at list price
+);
+CREATE INDEX IF NOT EXISTS asks_created ON asks(created);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
     hash UNINDEXED, title, authors, aliases, filename, context, venue, tags, description, notes,
     tokenize = 'unicode61 remove_diacritics 2'
@@ -103,8 +115,14 @@ _verified_lock = threading.Lock()
 
 def connect(cfg: Config) -> sqlite3.Connection:
     """Open (and if needed create) the index."""
-    cfg.index_db.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(cfg.index_db, timeout=30)
+    db_path = cfg.index_db
+    db_key: tuple[str, int, int] | None = None
+    try:
+        st = db_path.stat()
+        db_key = (str(db_path), st.st_dev, st.st_ino)
+    except OSError:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=30)
     conn.row_factory = sqlite3.Row            # rows behave like dictionaries
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA temp_store = MEMORY")
@@ -112,12 +130,6 @@ def connect(cfg: Config) -> sqlite3.Connection:
 
     # Fast path: this DB file was already verified and its SQLite schema_version
     # cookie has not changed, so skip WAL setup and metadata queries.
-    db_key: tuple[str, int, int] | None = None
-    try:
-        st = cfg.index_db.stat()
-        db_key = (str(cfg.index_db.resolve()), st.st_dev, st.st_ino)
-    except OSError:
-        pass
     cookie = conn.execute("PRAGMA schema_version").fetchone()[0]
     if db_key is not None:
         with _verified_lock:
@@ -157,12 +169,18 @@ def connect(cfg: Config) -> sqlite3.Connection:
     conn.executescript(SCHEMA)
     # Columns added since schema 3 are added in place, for the same reason:
     # `files` holds every hash, and rebuilding it would mean hashing every PDF.
-    have = {r["name"] for r in conn.execute("PRAGMA table_info(files)")}
+    have_files = {r["name"] for r in conn.execute("PRAGMA table_info(files)")}
     for column, kind in ADDED_COLUMNS:
-        if column not in have:
+        if column not in have_files:
             conn.execute(f"ALTER TABLE files ADD COLUMN {column} {kind}")
+    have_paths = {r["name"] for r in conn.execute("PRAGMA table_info(paths)")}
+    for column, kind in ADDED_PATH_COLUMNS:
+        if column not in have_paths:
+            conn.execute(f"ALTER TABLE paths ADD COLUMN {column} {kind}")
     embed.ensure_schema(conn)
     highlights.ensure_schema(conn)
+    budget.ensure_schema(conn)
+    conn.execute("DROP INDEX IF EXISTS highlights_hash")
     conn.execute(
         "INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),)
     )
@@ -170,9 +188,9 @@ def connect(cfg: Config) -> sqlite3.Connection:
         refresh_derived(cfg, conn)
     conn.commit()
     try:
-        st = cfg.index_db.stat()
+        st = db_path.stat()
         with _verified_lock:
-            _verified_dbs[(str(cfg.index_db.resolve()), st.st_dev, st.st_ino)] = (
+            _verified_dbs[(str(db_path), st.st_dev, st.st_ino)] = (
                 conn.execute("PRAGMA schema_version").fetchone()[0]
             )
     except OSError:
@@ -180,14 +198,17 @@ def connect(cfg: Config) -> sqlite3.Connection:
     return conn
 
 
-# Columns of `files` newer than the table itself (added by connect()).
+# Columns newer than the base schema 3 tables (added in place by connect()).
 ADDED_COLUMNS = [("pages", "INTEGER"), ("marked_pages", "INTEGER"), ("marks", "INTEGER"),
                  ("read_status", "TEXT"), ("queued", "TEXT"), ("collections", "TEXT"),
-                 ("marks_by", "TEXT"), ("marks_latest", "TEXT")]
+                 ("marks_by", "TEXT"), ("marks_latest", "TEXT"), ("is_working_paper", "INTEGER")]
+ADDED_PATH_COLUMNS = [("birthtime", "REAL")]
 
 # What connect() creates, so it can tell, by reading only, that there is nothing to do.
-_TABLES = {"meta", "files", "paths", "events", "search", "vectors", "highlights", "highlights_done"}
-_INDEXES = {"paths_hash", "paths_context", "files_work_id", "files_status"}
+_TABLES = {"meta", "files", "paths", "events", "search", "vectors",
+           "highlights", "highlights_done", "asks", "spending"}
+_INDEXES = {"paths_hash", "paths_context", "files_work_id", "files_status",
+            "asks_created", "spending_kind_created"}
 
 
 def _schema_current(conn: sqlite3.Connection) -> bool:
@@ -200,8 +221,11 @@ def _schema_current(conn: sqlite3.Connection) -> bool:
         return False
     if "notes" not in {r["name"] for r in conn.execute("PRAGMA table_info(search)")}:
         return False
-    have = {r["name"] for r in conn.execute("PRAGMA table_info(files)")}
-    return all(column in have for column, _ in ADDED_COLUMNS)
+    have_files = {r["name"] for r in conn.execute("PRAGMA table_info(files)")}
+    if not all(column in have_files for column, _ in ADDED_COLUMNS):
+        return False
+    have_paths = {r["name"] for r in conn.execute("PRAGMA table_info(paths)")}
+    return all(column in have_paths for column, _ in ADDED_PATH_COLUMNS)
 
 
 def count_marks(cfg: Config, conn: sqlite3.Connection, local_paths: dict[str, str]) -> int:
@@ -216,21 +240,21 @@ def count_marks(cfg: Config, conn: sqlite3.Connection, local_paths: dict[str, st
     # again, once.
     todo = {h for (h,) in conn.execute(
         "SELECT hash FROM files WHERE marked_pages IS NULL OR marks_by IS NULL")}
+    if not todo:
+        return 0
     authors = {name.strip().lower() for name in cfg.annotation_authors}
     counted = 0
     for rel, file_hash in local_paths.items():
         if file_hash not in todo:
             continue
         todo.discard(file_hash)                  # one path per content is enough
-        found = reading.survey(cfg.absolute(rel), authors)
+        # Single PyMuPDF open: count marks and extract highlights in one pass.
+        found = reading.survey(cfg.absolute(rel), authors, extract_highlights=True)
         conn.execute("UPDATE files SET pages=?, marked_pages=?, marks=?, marks_by=?, marks_latest=? "
                      "WHERE hash=?",
                      (found["pages"], found["marked_pages"], found["marks"],
                       json.dumps(found["by_author"], ensure_ascii=False), found["latest"], file_hash))
-        if found["marks"] > 0:
-            highlights.store(conn, file_hash, highlights.extract(cfg.absolute(rel), authors))
-        else:
-            highlights.store(conn, file_hash, [])
+        highlights.store(conn, file_hash, found["highlights"] if found["marks"] > 0 else [])
         counted += 1
     return counted
 
@@ -267,17 +291,23 @@ def _detect_reading(cfg: Config, conn: sqlite3.Connection, all_works: dict) -> l
 
     finished = []
     wdir = works.works_dir(cfg)
-    for work_id, work in all_works.items():
+    for work_id, work in list(all_works.items()):
         evidence = best.get(work_id)
         if evidence is None:
             continue
-        prev_auto = work.get("read_auto")
-        prev_auto_copy = dict(prev_auto) if prev_auto is not None else None
-        prev_queued = work["user"].get("queued")
+        status = reading.detect(evidence[0], evidence[1])
+        if status is None:
+            continue
+        before = work.get("read_auto") or {}
+        old = before.get("status")
+        if old and (reading.RANK[status] < reading.RANK[old]
+                    or (status == old and evidence[1] <= before.get("pages", 0))):
+            continue
+        work = copy.deepcopy(work)
+        all_works[work_id] = work
         if reading.apply_detection(work, evidence):
             finished.append(work)
-        if work.get("read_auto") != prev_auto_copy or work["user"].get("queued") != prev_queued:
-            records.write_json(wdir / f"{work_id}.json", work)
+        records.write_json(wdir / f"{work_id}.json", work)
 
     if all_works:
         conn.executemany(
@@ -301,15 +331,21 @@ _SLIDES_RE = re.compile(
 )
 
 
+def _stem(path: str) -> str:
+    name = path.rsplit("/", 1)[-1]
+    dot = name.rfind(".")
+    return name[:dot] if dot > 0 else name
+
+
 def guess_kind(rel: str, ctx: contexts.Context, guess: naming.NameGuess,
                material_dirs: list[str] | set[str] | frozenset[str] = ()) -> str:
     """First, cheap guess at what a PDF is, from its name and folder alone.
 
     Phase 2 replaces this with a classification that actually reads the PDF.
     """
-    path = PurePosixPath(rel)
-    name = path.name.lower()
-    folders = "/".join(path.parts[:-1]).lower()
+    folders_raw, _, name_raw = rel.rpartition("/")
+    name = name_raw.lower()
+    folders = folders_raw.lower()
     title_words = len((guess.title or "").split())
 
     # A bare NBER/SSRN/arXiv id, or a name in the house convention with a real
@@ -349,26 +385,28 @@ def guess_kind(rel: str, ctx: contexts.Context, guess: naming.NameGuess,
 _STYLE_RANK = {"convention": 0, "jstor": 1, "loose": 2, "id": 3, "none": 4}
 
 
-def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
-    """Recompute everything that follows from paths alone.
-
-    Run after every scan. Contexts, name guesses, provisional kinds and the
-    search index are all functions of the current paths, so they are rebuilt
-    wholesale. With a few thousand files this takes well under a second.
-    Returns the works that left the queue because they were detected as read.
-    """
+def _refresh_derived_with_aux(
+    cfg: Config, conn: sqlite3.Connection,
+) -> tuple[list[dict], dict[str, str], dict[str, str]]:
+    """Core refresh_derived returning `(finished, note_text, hl_text)` so scan()
+    can hand the already-loaded notes and highlights straight to embed.refresh()."""
     by_hash: dict[str, list[tuple[str, contexts.Context]]] = {}
 
-    # 1. Context columns for every path.
+    # 1. Context columns for every path (update only rows whose derived context changed).
     layout = contexts.layout_for(cfg)
     path_updates = []
-    for row in conn.execute("SELECT path, hash FROM paths").fetchall():
+    for row in conn.execute(
+        "SELECT path, hash, context, area, term, slug, section, topic, topic_order FROM paths"
+    ).fetchall():
         rel_path = row["path"]
         ctx = layout.derive(rel_path)
-        path_updates.append((
-            ctx.key, ctx.area, ctx.term, ctx.slug, ctx.section, ctx.topic,
-            ctx.topic_order, rel_path,
-        ))
+        if (row["context"] != ctx.key or row["area"] != ctx.area or row["term"] != ctx.term
+                or row["slug"] != ctx.slug or row["section"] != ctx.section
+                or row["topic"] != ctx.topic or row["topic_order"] != ctx.topic_order):
+            path_updates.append((
+                ctx.key, ctx.area, ctx.term, ctx.slug, ctx.section, ctx.topic,
+                ctx.topic_order, rel_path,
+            ))
         by_hash.setdefault(row["hash"], []).append((rel_path, ctx))
     if path_updates:
         conn.executemany(
@@ -380,9 +418,7 @@ def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
     # 2. Per file: metadata from its read record if the pipeline has processed it,
     #    otherwise the most informative file name among its paths.
     supersedes = dict(conn.execute("SELECT hash, supersedes FROM files").fetchall())
-    file_to_work = works.sync(cfg)          # also writes new or changed work files
-    all_works = works.load_all(cfg)
-    all_reads = records.load_all_reads(cfg)
+    file_to_work, all_works, all_reads = works.sync_with_state(cfg)
     note_text = notes.bodies(cfg)           # your reading notes, by citekey
     hl_text = highlights.all_text_by_hash(conn)
     material_dirs = frozenset(d.lower() for d in cfg.material_dirs)
@@ -418,7 +454,7 @@ def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
     file_updates = []
     search_rows = []
     for file_hash, located in by_hash.items():
-        guesses = [(naming.parse_filename(PurePosixPath(p).name), p, ctx) for p, ctx in located]
+        guesses = [(naming.parse_filename(p.rsplit("/", 1)[-1]), p, ctx) for p, ctx in located]
         if len(guesses) > 1:
             guesses.sort(key=lambda item: _STYLE_RANK[item[0].style])
         best, best_path, best_ctx = guesses[0]
@@ -433,6 +469,7 @@ def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
         title, authors, year = best.title, best.authors, best.year
         kind, kind_source = guess_kind(best_path, kind_ctx, best, material_dirs), "path"
         status = venue = doi = description = None
+        is_wp = 0
         tags: list[str] = []
 
         # An edited file (annotated, say) has a new hash but is the same document:
@@ -451,6 +488,7 @@ def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
                 venue, doi = meta["venue"], meta["doi"]
                 kind, kind_source = printed["kind"], "read"
                 description = printed.get("description")
+                is_wp = 1 if printed.get("is_working_paper") else 0
                 tags = [*printed.get("fields", []), *printed.get("methods", []), *printed.get("topics", [])]
 
         # A file that belongs to a work shows the work's metadata: a working
@@ -480,7 +518,7 @@ def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
             title, json.dumps(authors, ensure_ascii=False), year, json.dumps(ids), kind,
             kind_source, status, venue, doi, description,
             json.dumps(tags, ensure_ascii=False), work_id, citekey,
-            json.dumps(cols, ensure_ascii=False), file_hash,
+            json.dumps(cols, ensure_ascii=False), is_wp, file_hash,
         ))
 
         # 3. One search row per file. `aliases` holds author initials, so that
@@ -491,8 +529,8 @@ def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
             title or "",
             " ".join(authors),
             " ".join(filter(None, [initials, citekey, *ids.values()])),
-            " ".join([*(PurePosixPath(p).stem for p, _ in located),
-                      *(PurePosixPath(n).stem for n in former_names)]),
+            " ".join([*(_stem(p) for p, _ in located),
+                      *(_stem(n) for n in former_names)]),
             " ".join([*(f"{ctx.key} {ctx.topic or ''} {ctx.section or ''}" for _, ctx in located),
                       *cols]),
             venue or "",
@@ -504,8 +542,8 @@ def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
     if file_updates:
         conn.executemany(
             "UPDATE files SET g_title=?, g_authors=?, g_year=?, g_ids=?, kind=?, kind_source=?, "
-            "status=?, venue=?, doi=?, description=?, tags=?, work_id=?, citekey=?, collections=? "
-            "WHERE hash=?",
+            "status=?, venue=?, doi=?, description=?, tags=?, work_id=?, citekey=?, collections=?, "
+            "is_working_paper=? WHERE hash=?",
             file_updates,
         )
     if search_rows:
@@ -529,14 +567,16 @@ def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
             continue
         meta, user = work["meta"], work["user"]
         authors = [a["family"] for a in meta.get("authors") or [] if a.get("family")]
-        tags = list(dict.fromkeys([*work.get("tags", []), *user.get("tags", [])]))
+        hidden_tags = {t.lower() for t in (user.get("hidden_tags") or [])}
+        auto_tags = [t for t in work.get("tags", []) if t.lower() not in hidden_tags]
+        tags = list(dict.fromkeys([*auto_tags, *user.get("tags", [])]))
         cols = explicit_by_work.get(work_id, [])
         stub_files.append((
             f"work:{work_id}", 0, work["created"], work_id, work["citekey"], meta.get("kind"),
             "work", meta.get("title"), json.dumps(authors, ensure_ascii=False), meta.get("year"),
             "{}", "no-file", meta.get("venue"), meta.get("doi"), work.get("description"),
             json.dumps(tags, ensure_ascii=False), reading.effective(work)[0], user.get("queued"),
-            json.dumps(cols, ensure_ascii=False),
+            json.dumps(cols, ensure_ascii=False), 1 if meta.get("is_working_paper") else 0,
         ))
         initials = "".join(a[0] for a in authors if a) if len(authors) >= 2 else ""
         stub_search.append((
@@ -551,7 +591,8 @@ def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
         conn.executemany(
             "INSERT INTO files (hash, size, first_seen, work_id, citekey, kind, kind_source, "
             "g_title, g_authors, g_year, g_ids, status, venue, doi, description, tags, "
-            "read_status, queued, collections) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "read_status, queued, collections, is_working_paper) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             stub_files,
         )
         conn.executemany(
@@ -559,14 +600,148 @@ def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
             "description, notes) VALUES (?,?,?,?,?,?,?,?,?,?)",
             stub_search,
         )
+    return finished, note_text, hl_text
+
+
+def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
+    """Recompute everything that follows from paths alone.
+
+    Run after every scan. Contexts, name guesses, provisional kinds and the
+    search index are all functions of the current paths, so they are rebuilt
+    wholesale. With a few thousand files this takes well under a second.
+    Returns the works that left the queue because they were detected as read.
+    """
+    finished, _, _ = _refresh_derived_with_aux(cfg, conn)
     return finished
 
 
+def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
+    """Re-derive metadata for a single work from its read records + user edits,
+    write it to disk, and update only its rows in `files` and `search`.
+
+    Avoids walking Dropbox and rebuilding the whole FTS5 table on /edit,
+    /confirm, /doi, and published-update applies.
+    """
+    candidates = [r for h in (work.get("files") or [])
+                  if (r := records.load_read(cfg, h)) is not None
+                  and (r.get("reading") or {}).get("kind") in records.LIBRARY_KINDS]
+    if candidates:
+        if len(candidates) == 1:
+            best = candidates[0]
+            best_meta = works._meta_from(best)
+        else:
+            scored = [(works._STATUS_RANK.get(r["status"], 9), (m := works._meta_from(r))["is_working_paper"], r, m)
+                      for r in candidates]
+            _, _, best, best_meta = min(scored, key=lambda item: (item[0], item[1]))
+        work["meta"] = best_meta
+        reading_rec = best.get("reading") or {}
+        work["description"] = reading_rec.get("description")
+        hidden = {t.lower() for t in (work["user"].get("hidden_tags") or [])}
+        raw_tags = [*reading_rec.get("fields", []), *reading_rec.get("methods", []),
+                    *reading_rec.get("topics", [])]
+        work["tags"] = [t for t in raw_tags if t.lower() not in hidden]
+    if "meta" in work:
+        works.apply_user_edits(work)
+    records.write_json(works.works_dir(cfg) / f"{work['id']}.json", work)
+
+    work_id = work["id"]
+    meta = work.get("meta") or {}
+    user = work.get("user") or {}
+    citekey = work.get("citekey")
+    title = meta.get("title")
+    year = meta.get("year")
+    authors = [a["family"] for a in meta.get("authors") or [] if a.get("family")]
+    venue, doi, status = meta.get("venue"), meta.get("doi"), meta.get("status")
+    kind = meta.get("kind")
+    description = work.get("description")
+    hidden_tags = {t.lower() for t in (user.get("hidden_tags") or [])}
+    auto_tags = [t for t in (work.get("tags") or []) if t.lower() not in hidden_tags]
+    user_tags = user.get("tags") or []
+    tags = list(dict.fromkeys([*auto_tags, *user_tags]))
+    former_names = user.get("former_names") or []
+    initials = "".join(a[0] for a in authors if a) if len(authors) >= 2 else ""
+    note_body = notes.read(cfg, work)["body"].strip() if citekey and notes.enabled(cfg) else ""
+    read_status = reading.effective(work)[0]
+    queued = user.get("queued")
+
+    rows = conn.execute(
+        "SELECT hash, g_ids, collections FROM files WHERE work_id=?", (work_id,)
+    ).fetchall()
+    for row in rows:
+        file_hash = row["hash"]
+        is_stub = file_hash == f"work:{work_id}"
+        cols = json.loads(row["collections"] or "[]")
+        ids = json.loads(row["g_ids"] or "{}")
+        if not is_stub:
+            ids = {k: v for k, v in ids.items() if not k.startswith("alias")}
+            ids.update({f"alias{n}": a for n, a in enumerate(
+                [*work.get("aliases", []), *work.get("bib_keys", {})])})
+        conn.execute(
+            "UPDATE files SET g_title=?, g_authors=?, g_year=?, g_ids=?, kind=?, status=?, "
+            "venue=?, doi=?, description=?, tags=?, citekey=?, read_status=?, queued=?, "
+            "is_working_paper=? WHERE hash=?",
+            (title, json.dumps(authors, ensure_ascii=False), year, json.dumps(ids), kind,
+             "no-file" if is_stub else status, venue, doi, description,
+             json.dumps(tags, ensure_ascii=False), citekey, read_status, queued,
+             1 if meta.get("is_working_paper") else 0, file_hash),
+        )
+        locs = conn.execute(
+            "SELECT path, context, topic, section FROM paths WHERE hash=?", (file_hash,)
+        ).fetchall() if not is_stub else []
+        hl_rows = conn.execute(
+            "SELECT quote, comment FROM highlights WHERE hash=? ORDER BY idx", (file_hash,)
+        ).fetchall() if not is_stub else []
+        hl_joined = "\n".join(
+            " ".join(p for p in (r["quote"], r["comment"]) if p)
+            for r in hl_rows if r["quote"] or r["comment"]
+        )
+        conn.execute("DELETE FROM search WHERE hash=?", (file_hash,))
+        conn.execute(
+            "INSERT INTO search (hash, title, authors, aliases, filename, context, venue, tags, "
+            "description, notes) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                file_hash,
+                title or "",
+                " ".join(authors),
+                " ".join(filter(None, [initials, citekey, *work.get("aliases", []),
+                                       *work.get("bib_keys", {}), *ids.values()])),
+                "" if is_stub else " ".join([*(PurePosixPath(r["path"]).stem for r in locs),
+                                             *(PurePosixPath(n).stem for n in former_names)]),
+                " ".join([*(f"{r['context'] or ''} {r['topic'] or ''} {r['section'] or ''}" for r in locs),
+                          *cols]),
+                venue or "",
+                " ".join(tags),
+                description or "",
+                "\n".join(filter(None, [note_body, hl_joined])),
+            ),
+        )
+    conn.commit()
+    return work
+
+
 def update_tags(conn: sqlite3.Connection, work: dict) -> list[str]:
-    """Copy a work's effective tags (model + personal) into the index at once."""
-    tags = list(dict.fromkeys([*(work.get("tags") or []), *(work.get("user", {}).get("tags") or [])]))
-    conn.execute("UPDATE files SET tags=? WHERE work_id=?",
-                 (json.dumps(tags, ensure_ascii=False), work["id"]))
+    """Copy a work's effective tags (model + personal, minus hidden) into the index at once."""
+    user = work.get("user") or {}
+    hidden = {t.lower() for t in (user.get("hidden_tags") or [])}
+    auto = [t for t in (work.get("tags") or []) if t.lower() not in hidden]
+    tags = list(dict.fromkeys([*auto, *(user.get("tags") or [])]))
+    tags_json = json.dumps(tags, ensure_ascii=False)
+    conn.execute("UPDATE files SET tags=? WHERE work_id=?", (tags_json, work["id"]))
+    # Keep FTS5 tags column in sync for this work's rows.
+    rows = conn.execute(
+        "SELECT hash, title, authors, aliases, filename, context, venue, description, notes "
+        "FROM search WHERE hash IN (SELECT hash FROM files WHERE work_id=?)",
+        (work["id"],),
+    ).fetchall()
+    tags_str = " ".join(tags)
+    for row in rows:
+        conn.execute("DELETE FROM search WHERE hash=?", (row["hash"],))
+        conn.execute(
+            "INSERT INTO search (hash, title, authors, aliases, filename, context, venue, tags, "
+            "description, notes) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (row["hash"], row["title"], row["authors"], row["aliases"], row["filename"],
+             row["context"], row["venue"], tags_str, row["description"], row["notes"]),
+        )
     conn.commit()
     return tags
 
@@ -599,32 +774,38 @@ FILE_FILTERS = {"kind", "year", "author", "status", "tag", "read", "queued", "co
 
 def _file_dict(row: sqlite3.Row, locations: list[sqlite3.Row]) -> dict:
     """Shape one file and its locations for display or JSON output."""
+    raw_authors = row["g_authors"]
+    raw_ids = row["g_ids"]
+    raw_tags = row["tags"]
+    raw_cols = row["collections"]
     return {
         "hash": row["hash"],
         "work_id": row["work_id"],
         "citekey": row["citekey"],
         "title": row["g_title"],
-        "authors": json.loads(row["g_authors"] or "[]"),
+        "authors": [] if not raw_authors or raw_authors == "[]" else json.loads(raw_authors),
         "year": row["g_year"],
-        "ids": json.loads(row["g_ids"] or "{}"),
+        "ids": {} if not raw_ids or raw_ids == "{}" else json.loads(raw_ids),
         "kind": row["kind"],
         "kind_source": row["kind_source"],
         "status": row["status"],
         "venue": row["venue"],
         "doi": row["doi"],
         "description": row["description"],
-        "tags": json.loads(row["tags"] or "[]"),
+        "tags": [] if not raw_tags or raw_tags == "[]" else json.loads(raw_tags),
         "read_status": row["read_status"],
         "queued": row["queued"],
         "marks": row["marks"] or 0,
         "marked_pages": row["marked_pages"] or 0,
         "first_seen": row["first_seen"],      # when refs first indexed this content
-        "collections": json.loads(row["collections"] or "[]"),
+        "collections": [] if not raw_cols or raw_cols == "[]" else json.loads(raw_cols),
+        "is_working_paper": bool(row["is_working_paper"]),
         "locations": [
             {
                 "path": loc["path"], "context": loc["context"], "area": loc["area"],
                 "term": loc["term"], "slug": loc["slug"], "section": loc["section"],
                 "topic": loc["topic"], "topic_order": loc["topic_order"],
+                "mtime": loc["mtime"], "birthtime": loc["birthtime"],
             }
             for loc in locations
         ],
@@ -641,12 +822,29 @@ SEMANTIC_BAND = 0.12
 SEMANTIC_DEPTH = 60          # never more semantic matches than this
 RRF_K = 60                   # reciprocal rank fusion: score = sum of 1 / (K + rank)
 
+# Cache of lowercase author surnames per DB state:
+# db_path -> ((data_version, conn_id, total_changes), frozenset[str])
+_surnames_cache: dict[str, tuple[tuple[int, int, int], set[str]]] = {}
+_surnames_lock = threading.Lock()
+
 
 def surnames(conn: sqlite3.Connection) -> set[str]:
     """Every author surname in the library, lowercase (to tell names from words)."""
+    db = conn.execute("PRAGMA database_list").fetchone()["file"]
+    if db:
+        dv = conn.execute("PRAGMA data_version").fetchone()[0]
+        sig = (dv, id(conn), conn.total_changes)
+        with _surnames_lock:
+            cached = _surnames_cache.get(db)
+        if cached is not None and cached[0] == sig:
+            return cached[1]
     names: set[str] = set()
-    for row in conn.execute("SELECT g_authors FROM files WHERE g_authors IS NOT NULL"):
-        names.update(n.lower() for n in json.loads(row["g_authors"]) if n)
+    for (raw,) in conn.execute("SELECT g_authors FROM files WHERE g_authors IS NOT NULL"):
+        if raw and raw != "[]":
+            names.update(n.lower() for n in json.loads(raw) if n)
+    if db:
+        with _surnames_lock:
+            _surnames_cache[db] = (sig, names)
     return names
 
 
@@ -666,7 +864,7 @@ def _match_expression(terms: list[str], any_word: bool = False) -> str:
 def search(
     conn: sqlite3.Connection, terms: list[str], filters: dict[str, str] | None = None,
     limit: int | None = 50, *, semantic: bool = False, wide: bool = False,
-    report: dict | None = None,
+    report: dict | None = None, _cache: dict | None = None,
 ) -> list[dict]:
     """Find files by free text and/or `key:value` filters.
 
@@ -691,7 +889,21 @@ def search(
     if report is not None:
         report.update(keyword_hits=0, top_similarity=None, margin=None, semantic_used=False)
 
-    # Candidate files, best text match first (or all files when there is no text).
+    # Pre-parse filter arguments once instead of inside the per-row loop.
+    filter_items = list(filters.items())
+    collection_filters = [(key, wanted.split(",")) for key, wanted in filter_items
+                          if key in {"collection", "course", "project"}]
+    path_filters = [(key, wanted, key in {"context", "topic"}) for key, wanted in filter_items
+                    if key in PATH_FILTERS]
+    tag_wanted = filters["tag"].replace("-", " ") if "tag" in filters else None
+    queued_wanted = filters["queued"] in {"yes", "true", "1"} if "queued" in filters else None
+    kind_wanted = filters.get("kind")
+    year_wanted = filters.get("year")
+    author_wanted = filters.get("author")
+    status_wanted = filters.get("status")
+    read_wanted = filters.get("read")
+
+    # Candidate files, best text match first (or SQL-filtered files when there is no text).
     if terms:
         rows = conn.execute(
             "SELECT f.* FROM search JOIN files f ON f.hash = search.hash "
@@ -718,10 +930,20 @@ def search(
         # the field outweigh the topic ("IO paper on ice cream" then finds IO
         # syllabi); the keyword side already matches the expansion.
         if semantic and (wide or len(terms) >= 2 or not rows):
-            known_surnames = surnames(conn)
+            if _cache is not None and "surnames" in _cache:
+                known_surnames = _cache["surnames"]
+            else:
+                known_surnames = surnames(conn)
+                if _cache is not None:
+                    _cache["surnames"] = known_surnames
             lookup_only = all(query.is_lookup(t, known_surnames) for t in terms)
             if not lookup_only:
-                ranked = embed.rank(conn, " ".join(terms))
+                if _cache is not None and "ranked" in _cache:
+                    ranked = _cache["ranked"]
+                else:
+                    ranked = embed.rank(conn, " ".join(terms))
+                    if _cache is not None:
+                        _cache["ranked"] = ranked
                 if ranked:
                     top = ranked[0][1]
                     if report is not None:
@@ -756,10 +978,36 @@ def search(
                                 if embed.unit_of(r) in score]
                         rows.sort(key=lambda r: -score[embed.unit_of(r)])
     else:
-        rows = conn.execute("SELECT * FROM files").fetchall()
+        # Push simple exact file filters straight into SQL so filtered views
+        # (needs-review, unread, queued, single year/kind) skip scanning the rest.
+        where: list[str] = []
+        params: list = []
+        if kind_wanted is not None:
+            where.append("kind = ?")
+            params.append(kind_wanted)
+        if year_wanted is not None:
+            if year_wanted.isdigit():
+                where.append("g_year = ?")
+                params.append(int(year_wanted))
+            else:
+                where.append("CAST(COALESCE(g_year, '') AS TEXT) = ?")
+                params.append(year_wanted)
+        if status_wanted is not None:
+            if status_wanted == "unprocessed":
+                where.append("status IS NULL")
+            else:
+                where.append("status = ?")
+                params.append(status_wanted)
+        if read_wanted is not None:
+            where.append("read_status = ?")
+            params.append(read_wanted)
+        if queued_wanted is not None:
+            where.append("queued IS NOT NULL AND queued != ''" if queued_wanted else "(queued IS NULL OR queued = '')")
+        sql = "SELECT * FROM files" + (" WHERE " + " AND ".join(where) if where else "")
+        rows = conn.execute(sql, params).fetchall()
 
     locations: dict[str, list[sqlite3.Row]] = {}
-    if terms and len(rows) <= 250:
+    if rows and len(rows) <= 250:
         hashes = [r["hash"] for r in rows if not r["hash"].startswith("work:")]
         if hashes:
             placeholders = ",".join("?" * len(hashes))
@@ -770,20 +1018,6 @@ def search(
     elif rows:
         for loc in conn.execute("SELECT * FROM paths ORDER BY path"):
             locations.setdefault(loc["hash"], []).append(loc)
-
-    # Pre-parse filter arguments once instead of inside the per-row loop.
-    filter_items = list(filters.items())
-    collection_filters = [(key, wanted.split(",")) for key, wanted in filter_items
-                          if key in {"collection", "course", "project"}]
-    path_filters = [(key, wanted, key in {"context", "topic"}) for key, wanted in filter_items
-                    if key in PATH_FILTERS]
-    tag_wanted = filters["tag"].replace("-", " ") if "tag" in filters else None
-    queued_wanted = filters["queued"] in {"yes", "true", "1"} if "queued" in filters else None
-    kind_wanted = filters.get("kind")
-    year_wanted = filters.get("year")
-    author_wanted = filters.get("author")
-    status_wanted = filters.get("status")
-    read_wanted = filters.get("read")
 
     def passes(row: sqlite3.Row, locs: list[sqlite3.Row]) -> bool:
         if kind_wanted is not None and (row["kind"] or "") != kind_wanted:

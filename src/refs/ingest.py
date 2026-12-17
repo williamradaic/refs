@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Callable, Iterator
 
-from . import budget, llm, pipeline, records, rename, works
+from . import budget, records, rename, works
 from . import scan as scanner
 from .config import Config
 
@@ -52,7 +52,7 @@ def exclusive(cfg: Config) -> Iterator[None]:
     """
     lock_path = cfg.index_db.parent / "ingest.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("w") as handle:
+    with lock_path.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         try:
             yield
@@ -83,6 +83,17 @@ def looks_complete(cfg: Config, rel: str) -> bool:
         return False
 
 
+def _existing_read_hashes(cfg: Config) -> set[str]:
+    """File hashes that have a .json read record on disk (single scandir, no JSON parsing)."""
+    folder = records.reads_dir(cfg)
+    try:
+        with os.scandir(folder) as entries:
+            return {e.name[:-5] for e in entries
+                    if e.name.endswith(".json") and not e.name.startswith(".")}
+    except OSError:
+        return set()
+
+
 def unread_files(cfg: Config, conn: sqlite3.Connection, *, dump_only: bool = False) -> list[tuple[str, str]]:
     """Indexed files the pipeline has never seen, as (path, hash) pairs.
 
@@ -91,24 +102,36 @@ def unread_files(cfg: Config, conn: sqlite3.Connection, *, dump_only: bool = Fal
     retried here: `refs process` retries those on request, so a persistent
     failure is not paid for on every change.
     """
-    rows = conn.execute(
-        "SELECT p.path, p.hash, f.supersedes FROM paths p JOIN files f USING(hash) "
-        "WHERE f.status IS NULL ORDER BY p.path").fetchall()
+    dump_prefix = cfg.dump.rstrip("/") + "/"
+    if dump_only:
+        rows = conn.execute(
+            "SELECT p.path, p.hash, f.supersedes FROM paths p JOIN files f USING(hash) "
+            "WHERE f.status IS NULL AND p.path LIKE ? ORDER BY p.path",
+            (dump_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",),
+        ).fetchall()
+        # Filter strictly by prefix (avoiding any LIKE edge cases with special chars).
+        rows = [r for r in rows if r["path"].startswith(dump_prefix)]
+    else:
+        rows = conn.execute(
+            "SELECT p.path, p.hash, f.supersedes FROM paths p JOIN files f USING(hash) "
+            "WHERE f.status IS NULL ORDER BY p.path",
+        ).fetchall()
+    if not rows:
+        return []
+    seen_reads = _existing_read_hashes(cfg)
     chosen: dict[str, str] = {}             # hash -> the path to process it from
     for row in rows:
         file_hash, rel = row["hash"], row["path"]
-        if records.load_read(cfg, file_hash) is not None:
+        if file_hash in seen_reads and records.load_read(cfg, file_hash) is not None:
             continue
-        if row["supersedes"] and records.load_read(cfg, row["supersedes"]) is not None:
+        sup = row["supersedes"]
+        if sup and sup in seen_reads and records.load_read(cfg, sup) is not None:
             continue
         # One file in several places is read once; a copy in the dump is
         # preferred, because only there does the app rename it.
-        if file_hash not in chosen or (in_dump(cfg, rel) and not in_dump(cfg, chosen[file_hash])):
+        if file_hash not in chosen or (rel.startswith(dump_prefix) and not chosen[file_hash].startswith(dump_prefix)):
             chosen[file_hash] = rel
-    pairs = [(rel, h) for h, rel in chosen.items()]
-    if dump_only:
-        pairs = [(rel, h) for rel, h in pairs if in_dump(cfg, rel)]
-    return sorted(pairs)
+    return sorted((rel, h) for h, rel in chosen.items())
 
 
 def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], *,
@@ -134,23 +157,26 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
     results = [Ingested(rel=rel, file_hash=h) for rel, h in files]
     api, no_key = None, False
     spent = 0.0                                 # dollars this run, for budget_left
-    topics = pipeline.known_topics(cfg)
+    topics: list[str] | None = None
+    llm_mod = pipeline_mod = None
 
     # 1. Read and look up each file that has no read record yet.
     for done, item in enumerate(results):
         if progress is not None:
             progress(done, len(results), item.rel)
-        item.read = pipeline.load_read(cfg, item.file_hash)
+        item.read = records.load_read(cfg, item.file_hash)
         if item.read is not None:
             continue
         if check_complete and not looks_complete(cfg, item.rel):
             item.skipped = "the file looks incomplete (still downloading?)"
             _tell(on_result, item)
             continue
-        confidential = pipeline._is_confidential(cfg, item.rel)
+        confidential = cfg.is_confidential(item.rel)
+        if llm_mod is None:
+            from . import llm as llm_mod, pipeline as pipeline_mod
         if api is None and not confidential and not no_key:
             try:
-                api = llm.client()
+                api = llm_mod.client()
             except SystemExit:                  # no API key stored
                 no_key = True
         if api is None and not confidential:
@@ -161,13 +187,15 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
             item.skipped = "this month's reading limit is reached (read_monthly_cap)"
             _tell(on_result, item)
             continue
+        if topics is None:
+            topics = records.known_topics(cfg)
         # The hint only when there is one: the folder watcher's call stays as it was.
-        item.read = pipeline.process_file(cfg, api, item.file_hash, item.rel, topics,
-                                          **({"hint_ids": hint_ids} if hint_ids else {}))
+        item.read = pipeline_mod.process_file(cfg, api, item.file_hash, item.rel, topics,
+                                              **({"hint_ids": hint_ids} if hint_ids else {}))
         item.processed_now = True
         item.issues = list(item.read["issues"])
         if not item.read.get("reused_reading"):
-            cost = llm.cost(item.read.get("usage") or {})
+            cost = llm_mod.cost(item.read.get("usage") or {})
             spent += cost
             budget.record(conn, cost)
         _tell(on_result, item)
@@ -177,14 +205,17 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
 
     # 2. File everything under its work (and attach PDFs that a "wanted" work awaited).
     file_to_work = works.sync(cfg)
-    all_works = works.load_all(cfg)
+    all_works = works.load_all_readonly(cfg)
     for item in results:
         if item.read is None:
             continue
         item.work = all_works.get(file_to_work.get(item.file_hash, ""))
         if item.work and source_url and not item.work["user"].get("source_url"):
-            item.work["user"]["source_url"] = source_url
-            records.write_json(works.works_dir(cfg) / f"{item.work['id']}.json", item.work)
+            # Load a mutable copy before writing so readonly cache stays untouched.
+            mutable = works.load_one(cfg, item.work["id"]) or dict(item.work)
+            mutable["user"]["source_url"] = source_url
+            records.write_json(works.works_dir(cfg) / f"{mutable['id']}.json", mutable)
+            item.work = mutable
 
     # 3. Inside the dump, a verified paper gets its proper name straight away.
     for item in results:
@@ -221,7 +252,7 @@ def headline(item: Ingested) -> str:
         return f"{name}: skipped, {item.skipped}"
     if item.read is None:
         return f"{name}: not read"
-    meta = pipeline.final_metadata(item.read)
+    meta = records.final_metadata(item.read)
     if not meta["title"]:
         kind = (item.read.get("reading") or {}).get("kind") or "unknown"
         return f"{name}: {item.read['status']} ({kind})"
@@ -239,7 +270,9 @@ def reread(cfg: Config, conn: sqlite3.Connection,
     collections, reading history, queue and Obsidian notes are preserved.
     The caller holds `exclusive(cfg)`.
     """
-    topics = pipeline.known_topics(cfg)
+    from . import llm, pipeline
+
+    topics = records.known_topics(cfg)
     api, no_key = None, False
     live_hashes = {row[0] for row in conn.execute("SELECT DISTINCT hash FROM paths")}
     done, failed = [], []
@@ -247,7 +280,7 @@ def reread(cfg: Config, conn: sqlite3.Connection,
     for idx, (work_id, rel, file_hash) in enumerate(targets, 1):
         if progress is not None:
             progress(idx, len(targets), PurePosixPath(rel).name)
-        confidential = pipeline._is_confidential(cfg, rel)
+        confidential = cfg.is_confidential(rel)
         if api is None and not confidential and not no_key:
             try:
                 api = llm.client()
@@ -281,6 +314,6 @@ def reread(cfg: Config, conn: sqlite3.Connection,
         done.append((rel, read["status"], read.get("issues") or []))
 
     if done:
-        works.sync(cfg)
+        # scanner.scan() runs index.refresh_derived(), which runs works.sync().
         scanner.scan(cfg, conn)
     return {"done": len(done), "failed": failed, "results": done}

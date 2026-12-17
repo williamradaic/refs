@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from functools import lru_cache
 from urllib.parse import unquote
 
 YEAR_RE = re.compile(r"^(1[6-9]\d\d|20\d\d)$")
@@ -41,29 +42,44 @@ class NameGuess:
 
 # --- Parsing ----------------------------------------------------------------
 
+_CAMEL_RE = re.compile(r"(?<=[a-z])(?=[A-Z])")
+_NBER_STEM_RE = re.compile(r"w(\d{4,5})", re.IGNORECASE)
+_SSRN_STEM_RE = re.compile(r"ssrn[-_ ]?(\d{5,9})", re.IGNORECASE)
+_ARXIV_STEM_RE = re.compile(r"(\d{4}\.\d{4,5})(v\d+)?")
+_ELSEVIER_STEM_RE = re.compile(r"1-s2\.0-(S?)(\d{4})(\d{3}[\dX])(\d{2})(\d{5})([\dX])-main")
+_JSTOR_STEM_RE = re.compile(r"([A-Z][A-Za-z']+)-([A-Za-z]+)-(\d{4})")
+_BRACKET_STEM_RE = re.compile(r"(.+?)\s*\(([^)]*)\)\s*(.*)")
+_YEAR_INNER_RE = re.compile(r"\b(1[6-9]\d\d|20\d\d)[a-z]?\b")
+_AUTHOR_SPLIT_RE = re.compile(r"[\s,&]+")
+_LOOSE_SPLIT_RE = re.compile(r"[\s_,]+")
+_UNDERSCORES_RE = re.compile(r"[_]+")
+
+
 def _split_camel(text: str) -> str:
     """"CostsBenefitsOwnership" -> "Costs Benefits Ownership"."""
-    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)
+    return _CAMEL_RE.sub(" ", text)
 
 
 def parse_filename(filename: str) -> NameGuess:
     """Guess authors, year and title from a PDF's file name."""
-    stem = unquote(filename)                      # "k%C5%91szegi" -> "kőszegi"
-    stem = re.sub(r"\.pdf$", "", stem, flags=re.IGNORECASE).strip()
+    stem = unquote(filename) if "%" in filename else filename   # "k%C5%91szegi" -> "kőszegi"
+    if stem.lower().endswith(".pdf"):
+        stem = stem[:-4]
+    stem = stem.strip()
 
     # 1. Bare identifiers, the way sites name their downloads.
-    if m := re.fullmatch(r"w(\d{4,5})", stem, flags=re.IGNORECASE):
+    if m := _NBER_STEM_RE.fullmatch(stem):
         return NameGuess(ids={"nber": m.group(1)}, style="id")
-    if m := re.fullmatch(r"ssrn[-_ ]?(\d{5,9})", stem, flags=re.IGNORECASE):
+    if m := _SSRN_STEM_RE.fullmatch(stem):
         return NameGuess(ids={"ssrn": m.group(1)}, style="id")
-    if m := re.fullmatch(r"(\d{4}\.\d{4,5})(v\d+)?", stem):
+    if m := _ARXIV_STEM_RE.fullmatch(stem):
         return NameGuess(ids={"arxiv": m.group(1)}, style="id")
 
     # 1b. Elsevier downloads: "1-s2.0-S0304405X98000270-main" holds the article's
     #     PII. For older articles the DOI is that PII with punctuation restored:
     #     10.1016/S0304-405X(98)00027-0. Newer articles use another DOI form, in
     #     which case the lookup simply finds nothing.
-    if m := re.fullmatch(r"1-s2\.0-(S?)(\d{4})(\d{3}[\dX])(\d{2})(\d{5})([\dX])-main", stem):
+    if m := _ELSEVIER_STEM_RE.fullmatch(stem):
         s_, a, b, yy, item, check_digit = m.groups()
         return NameGuess(ids={"doi": f"10.1016/{s_}{a}-{b}({yy}){item}-{check_digit}".lower()}, style="id")
 
@@ -87,7 +103,7 @@ def parse_filename(filename: str) -> NameGuess:
                 )
 
     # 3. JSTOR downloads: Author-CamelCaseTitle-Year.
-    if m := re.fullmatch(r"([A-Z][A-Za-z']+)-([A-Za-z]+)-(\d{4})", stem):
+    if m := _JSTOR_STEM_RE.fullmatch(stem):
         return NameGuess(
             authors=[m.group(1)], year=int(m.group(3)),
             title=_split_camel(m.group(2)), style="jstor",
@@ -95,10 +111,10 @@ def parse_filename(filename: str) -> NameGuess:
 
     # 3b. Year in brackets: "Saez (2002, JPubE)", "Atkinson and Stiglitz (2015, LPE)",
     #     "Angeletos Werning (AER 2006)". Authors come before the bracket.
-    if m := re.fullmatch(r"(.+?)\s*\(([^)]*)\)\s*(.*)", stem):
-        year_match = re.search(r"\b(1[6-9]\d\d|20\d\d)[a-z]?\b", m.group(2))
+    if "(" in stem and (m := _BRACKET_STEM_RE.fullmatch(stem)):
+        year_match = _YEAR_INNER_RE.search(m.group(2))
         names = [
-            t for t in re.split(r"[\s,&]+", m.group(1))
+            t for t in _AUTHOR_SPLIT_RE.split(m.group(1))
             if t and t.lower() not in NOT_AUTHORS
         ]
         if year_match and names and all(t[0].isupper() for t in names) and len(names) <= 6:
@@ -109,7 +125,7 @@ def parse_filename(filename: str) -> NameGuess:
 
     # 4. Loose names: "Allen et al 2017", "Braghieri_Levy_Makarin_AER_2022",
     #    "KR 2008 Happiness". Capitalised words before the year are authors.
-    tokens = [t for t in re.split(r"[\s_,]+", stem) if t]
+    tokens = [t for t in _LOOSE_SPLIT_RE.split(stem) if t]
     for i, token in enumerate(tokens):
         if YEAR_RE.match(token) and i >= 1:
             before, after = tokens[:i], tokens[i + 1:]
@@ -122,7 +138,7 @@ def parse_filename(filename: str) -> NameGuess:
             break
 
     # 5. Nothing recognisable: the cleaned name is the best available title.
-    return NameGuess(title=re.sub(r"[_]+", " ", stem) or None, style="none")
+    return NameGuess(title=_UNDERSCORES_RE.sub(" ", stem) or None, style="none")
 
 
 # --- Building the canonical name --------------------------------------------
@@ -143,15 +159,11 @@ def slugify(text: str) -> str:
     return _NON_ALNUM_RE.sub("-", text).strip("-")
 
 
-def canonical_name(
-    surnames: list[str], year: int | None, title: str,
-    *, max_words: int = 6, ocr: bool = False,
+@lru_cache(maxsize=4096)
+def _canonical_name_cached(
+    surnames: tuple[str, ...], year: int | None, title: str,
+    max_words: int, ocr: bool,
 ) -> str:
-    """Build `surname[-surname-surname]-year-short-title.pdf`.
-
-    Four or more authors become `first-et-al`. The title is cut at a colon
-    (subtitle dropped), limited to `max_words`, and never ends on a filler word.
-    """
     authors = [slug for name in surnames if (slug := slugify(name))]
     if len(authors) >= 4:
         authors = [authors[0], "et", "al"]
@@ -166,3 +178,15 @@ def canonical_name(
 
     parts = authors + ([str(year)] if year else []) + words + (["ocr"] if ocr else [])
     return "-".join(p for p in parts if p) + ".pdf"
+
+
+def canonical_name(
+    surnames: list[str], year: int | None, title: str,
+    *, max_words: int = 6, ocr: bool = False,
+) -> str:
+    """Build `surname[-surname-surname]-year-short-title.pdf`.
+
+    Four or more authors become `first-et-al`. The title is cut at a colon
+    (subtitle dropped), limited to `max_words`, and never ends on a filler word.
+    """
+    return _canonical_name_cached(tuple(surnames), year, title, max_words, ocr)

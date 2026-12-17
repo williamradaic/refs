@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
@@ -55,15 +55,15 @@ class ScanReport:
 
 
 def _ensure_file(conn: sqlite3.Connection, file_hash: str, size: int, now: str,
-                 supersedes: str | None = None) -> bool:
+                 known_files: set[str], supersedes: str | None = None) -> bool:
     """Make sure `files` has a row for this content. Returns True if it was new."""
-    exists = conn.execute("SELECT 1 FROM files WHERE hash=?", (file_hash,)).fetchone()
-    if exists:
+    if file_hash in known_files:
         return False
     conn.execute(
-        "INSERT INTO files (hash, size, first_seen, supersedes) VALUES (?,?,?,?)",
+        "INSERT OR IGNORE INTO files (hash, size, first_seen, supersedes) VALUES (?,?,?,?)",
         (file_hash, size, now, supersedes),
     )
+    known_files.add(file_hash)
     if supersedes:
         # An edited file (say, annotated in Preview) is the same document: carry
         # over what was known about the previous version.
@@ -79,10 +79,11 @@ def _ensure_file(conn: sqlite3.Connection, file_hash: str, size: int, now: str,
 def _put_path(conn: sqlite3.Connection, disk: storage.DiskFile, file_hash: str, now: str) -> None:
     """Insert or update the row for one location. Context columns are filled later."""
     conn.execute(
-        "INSERT INTO paths (path, hash, inode, mtime, size, last_seen) VALUES (?,?,?,?,?,?) "
+        "INSERT INTO paths (path, hash, inode, mtime, birthtime, size, last_seen) VALUES (?,?,?,?,?,?,?) "
         "ON CONFLICT(path) DO UPDATE SET hash=excluded.hash, inode=excluded.inode, "
-        "mtime=excluded.mtime, size=excluded.size, last_seen=excluded.last_seen",
-        (disk.rel, file_hash, disk.inode, disk.mtime, disk.size, now),
+        "mtime=excluded.mtime, birthtime=excluded.birthtime, size=excluded.size, "
+        "last_seen=excluded.last_seen",
+        (disk.rel, file_hash, disk.inode, disk.mtime, disk.birthtime or disk.mtime, disk.size, now),
     )
 
 
@@ -107,16 +108,20 @@ def scan(cfg: Config, conn: sqlite3.Connection,
 
     # --- Snapshot both sides -------------------------------------------------
     disk = {f.rel: f for f in storage.walk_pdfs(cfg)}
-    known = {row["path"]: row for row in conn.execute("SELECT * FROM paths")}
+    known = {row["path"]: row for row in conn.execute(
+        "SELECT path, hash, inode, mtime, birthtime, size FROM paths"
+    )}
+    known_files = {row[0] for row in conn.execute("SELECT hash FROM files")}
     report.seen = len(disk)
 
     # Paths in the index that are no longer on disk: either deleted, or the
     # "from" side of a move. Indexed two ways so a new path can claim one.
     gone = set(known) - set(disk)
+    live_hashes = {row["hash"] for p, row in known.items() if p not in gone}
     gone_by_inode = {(known[p]["inode"], known[p]["size"], known[p]["mtime"]): p for p in gone}
     # By inode alone, for a file that was moved and then edited (rule 5).
     gone_by_inode_only = {known[p]["inode"]: p for p in gone if known[p]["inode"]}
-    gone_by_hash: dict[str, list[str]] = defaultdict(list)
+    gone_by_hash: dict[str, deque[str]] = defaultdict(deque)
     for p in gone:
         gone_by_hash[known[p]["hash"]].append(p)
     claimed: set[str] = set()   # vanished paths already matched to a new path
@@ -139,6 +144,9 @@ def scan(cfg: Config, conn: sqlite3.Connection,
             progress(hashed, to_hash)
         return digest
 
+    local: dict[str, str] = {}
+    birthtime_backfill: list[tuple[float, str]] = []
+
     # --- Walk the disk -------------------------------------------------------
     for rel, f in disk.items():
         old = known.get(rel)
@@ -147,15 +155,21 @@ def scan(cfg: Config, conn: sqlite3.Connection,
         if old is not None:
             if (old["mtime"] == f.mtime and old["size"] == f.size) or f.online_only:
                 report.unchanged += 1
+                if not f.online_only:
+                    local[rel] = old["hash"]
+                if old["birthtime"] is None and f.birthtime:
+                    birthtime_backfill.append((f.birthtime, rel))
                 continue
             new_hash = content_hash(rel)
             if new_hash != old["hash"]:
-                _ensure_file(conn, new_hash, f.size, now, supersedes=old["hash"])
+                _ensure_file(conn, new_hash, f.size, now, known_files, supersedes=old["hash"])
                 _log(conn, now, "modified", rel, new_hash)
                 report.modified.append(rel)
             else:
                 report.unchanged += 1        # touched, but same content
             _put_path(conn, f, new_hash, now)
+            live_hashes.add(new_hash)
+            local[rel] = new_hash
             continue
 
         # Case B: a path the index has not seen.
@@ -171,8 +185,13 @@ def scan(cfg: Config, conn: sqlite3.Connection,
         else:
             # B2. Otherwise read the content and look the hash up.
             file_hash = content_hash(rel)
-            candidates = [p for p in gone_by_hash.get(file_hash, []) if p not in claimed]
-            old_path = candidates[0] if candidates else None
+            q = gone_by_hash.get(file_hash)
+            old_path = None
+            while q:
+                cand = q.popleft()
+                if cand not in claimed:
+                    old_path = cand
+                    break
 
         if old_path is not None:
             claimed.add(old_path)
@@ -180,6 +199,8 @@ def scan(cfg: Config, conn: sqlite3.Connection,
             _put_path(conn, f, file_hash, now)
             _log(conn, now, "moved", rel, file_hash, old_path)
             report.moved.append((old_path, rel))
+            live_hashes.add(file_hash)
+            local[rel] = file_hash
             continue
 
         # B4. Same inode as a vanished path, new content: moved, then edited
@@ -187,35 +208,37 @@ def scan(cfg: Config, conn: sqlite3.Connection,
         #     like a new paper and its old self like a deletion. The new
         #     content remembers the version it replaced, as an edit in place does.
         old_path = gone_by_inode_only.get(f.inode)
-        if old_path is not None and old_path not in claimed \
-                and conn.execute("SELECT 1 FROM files WHERE hash=?", (file_hash,)).fetchone() is None:
+        if old_path is not None and old_path not in claimed and file_hash not in known_files:
             claimed.add(old_path)
             old_hash = known[old_path]["hash"]
             conn.execute("DELETE FROM paths WHERE path=?", (old_path,))
-            _ensure_file(conn, file_hash, f.size, now, supersedes=old_hash)
+            _ensure_file(conn, file_hash, f.size, now, known_files, supersedes=old_hash)
             _put_path(conn, f, file_hash, now)
             _log(conn, now, "moved", rel, old_hash, old_path)
             _log(conn, now, "modified", rel, file_hash)
             report.moved.append((old_path, rel))
             report.modified.append(rel)
+            live_hashes.add(file_hash)
+            local[rel] = file_hash
             continue
 
         # B3. Not a move. New content, a copy, or known content coming back.
-        is_new_content = _ensure_file(conn, file_hash, f.size, now)
-        other_locations = [
-            row["path"] for row in
-            conn.execute("SELECT path FROM paths WHERE hash=?", (file_hash,))
-            if row["path"] not in gone
-        ]
+        is_new_content = _ensure_file(conn, file_hash, f.size, now, known_files)
+        has_other = (not is_new_content) and (file_hash in live_hashes)
         _put_path(conn, f, file_hash, now)
+        live_hashes.add(file_hash)
+        local[rel] = file_hash
         if is_new_content:
             kind, bucket = "added", report.added
-        elif other_locations:
+        elif has_other:
             kind, bucket = "copy", report.copies
         else:
             kind, bucket = "restored", report.restored
         _log(conn, now, kind, rel, file_hash)
         bucket.append(rel)
+
+    if birthtime_backfill:
+        conn.executemany("UPDATE paths SET birthtime=? WHERE path=?", birthtime_backfill)
 
     # --- Whatever vanished and was not claimed by a move is gone -------------
     # The `files` row stays: if the same content reappears it is recognised.
@@ -227,13 +250,11 @@ def scan(cfg: Config, conn: sqlite3.Connection,
         report.removed.extend(removed)
 
     # --- Your markup in files not counted yet (reading.py) --------------------
-    local = {rel: row["hash"] for row in conn.execute("SELECT path, hash FROM paths")
-             if (rel := row["path"]) in disk and not disk[rel].online_only}
     report.marks_counted = index.count_marks(cfg, conn, local)
 
     # --- Recompute contexts, name guesses, kinds, read status and search -----
-    report.finished = [f"{w['citekey']}: {w['meta'].get('title') or ''}"
-                       for w in index.refresh_derived(cfg, conn)]
+    finished, note_text, hl_text = index._refresh_derived_with_aux(cfg, conn)
+    report.finished = [f"{w['citekey']}: {w['meta'].get('title') or ''}" for w in finished]
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('last_scan', ?)", (now,))
     conn.commit()
 
@@ -241,7 +262,7 @@ def scan(cfg: Config, conn: sqlite3.Connection,
     # A failure here (say, no network for the first model download) must not
     # spoil the scan: keyword search works without vectors.
     try:
-        report.embedded = embed.refresh(cfg, conn)
+        report.embedded = embed.refresh(cfg, conn, note_text=note_text, hl_text=hl_text)
         conn.commit()
     except Exception as error:                       # noqa: BLE001
         conn.rollback()

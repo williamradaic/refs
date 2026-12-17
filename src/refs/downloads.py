@@ -27,15 +27,17 @@ there is ever overwritten or deleted; a move takes a file out, a copy leaves it.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import os
 import re
 import shutil
 import sqlite3
+import threading
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import extract, naming, organize, rename
+from . import naming, organize, reading, rename
 from .config import Config
 
 # How many PDFs the view lists, newest first. Each is read once (about 20 ms)
@@ -116,6 +118,9 @@ class Verdict:
     pages: int = 0
 
 
+_WS_RE = re.compile(r"\s+")
+
+
 def _complete(path: Path) -> bool:
     """Does the file start like a PDF and end with the end marker?"""
     try:
@@ -129,19 +134,39 @@ def _complete(path: Path) -> bool:
         return False
 
 
-def judge(path: Path) -> Verdict:
+def _hash_and_complete(path: Path) -> tuple[str, bool]:
+    """Read a file once to compute its SHA-256 and check %PDF- / %%EOF."""
+    hasher = hashlib.sha256()
+    head = b""
+    tail = b""
+    with path.open("rb") as handle:
+        while chunk := handle.read(65536):
+            if len(head) < 5:
+                head += chunk[:5 - len(head)]
+            hasher.update(chunk)
+            if len(chunk) >= TAIL_BYTES:
+                tail = chunk[-TAIL_BYTES:]
+            else:
+                tail = (tail + chunk)[-TAIL_BYTES:]
+    return hasher.hexdigest(), head == b"%PDF-" and b"%%EOF" in tail
+
+
+def judge(path: Path, *, _is_complete: bool | None = None) -> Verdict:
     """Sort one PDF into paper / maybe / other, from its first and last pages."""
-    if not _complete(path):
+    complete = _complete(path) if _is_complete is None else _is_complete
+    if not complete:
         return Verdict("incomplete", "not a whole PDF (still downloading?)")
-    import pymupdf
+    from . import extract
+
+    mupdf = reading._mupdf()
     try:
-        with pymupdf.open(path) as doc:
+        with mupdf.open(path) as doc:
             pages = doc.page_count
             first = extract.clean_text(" ".join(doc[i].get_text() for i in range(min(3, pages))))
             # extract.clean_text keeps 10,000 characters; the end needs more.
             # The reference list can sit before long appendices: read the last eight pages.
             tail = " ".join(doc[i].get_text() for i in range(max(3, pages - 8), pages))
-            last = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", tail))[-40000:]
+            last = _WS_RE.sub(" ", unicodedata.normalize("NFKC", tail))[-40000:]
             landscape = pages > 0 and doc[0].rect.width > doc[0].rect.height * 1.1
     except Exception as error:                     # damaged or password-protected
         return Verdict("unreadable", f"could not be opened ({type(error).__name__})")
@@ -159,7 +184,8 @@ def judge(path: Path) -> Verdict:
     guess = naming.parse_filename(path.name)
     if guess.style in {"id", "jstor", "convention"} or guess.looks_like_paper:
         note(2, "paper-like name", sign=True)
-    if CV_NAME.search(path.stem):
+    is_cv_name = bool(CV_NAME.search(path.stem))
+    if is_cv_name:
         note(-4, "a CV?")
     if len(first) < 200:
         # A scan without a text layer: only the name and the length can tell.
@@ -177,7 +203,7 @@ def judge(path: Path) -> Verdict:
         note(2, "paper series", sign=True)
     if REFERENCES.search(last) and pages >= 4:
         note(2, "references", sign=True)
-    if len(CITATION.findall(first + " " + last)) >= 5:
+    if sum(1 for _ in itertools.islice(CITATION.finditer(first + " " + last), 5)) >= 5:
         note(1, "citations", sign=True)
     if VENUE.search(first):
         note(1, "journal/university")
@@ -187,7 +213,7 @@ def judge(path: Path) -> Verdict:
         note(-2, f"{pages} page{'s' * (pages != 1)}")
     if landscape:
         note(-2, "landscape (slides?)")
-    if not CV_NAME.search(path.stem) and CV_TEXT.search(first[:3000]):
+    if not is_cv_name and CV_TEXT.search(first[:3000]):
         note(-4, "a CV?")
     paperwork = {m.lower() for m in PAPERWORK.findall(first)}
     if paperwork:
@@ -199,10 +225,15 @@ def judge(path: Path) -> Verdict:
     return Verdict(kind, ", ".join(reasons) or "nothing paper-like", pages)
 
 
+_ORIGINAL_JUDGE = judge
+
+
 # --- Listing ------------------------------------------------------------------------------
 
 # (path, size, mtime_ns) -> (hash, Verdict): a file is read again only when it changes.
+_SEEN_MAX = 4096
 _seen: dict[tuple[str, int, int], tuple[str, Verdict]] = {}
+_seen_lock = threading.Lock()
 
 
 def _hash(path: Path) -> str:
@@ -210,11 +241,24 @@ def _hash(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def _seen_get(key: tuple[str, int, int]) -> tuple[str, Verdict] | None:
+    with _seen_lock:
+        return _seen.get(key)
+
+
 def _look(path: Path, stat: os.stat_result) -> tuple[str, Verdict]:
     key = (str(path), stat.st_size, stat.st_mtime_ns)
-    if key not in _seen:
-        _seen[key] = (_hash(path), judge(path))
-    return _seen[key]
+    cached = _seen_get(key)
+    if cached is not None:
+        return cached
+    file_hash, is_complete = _hash_and_complete(path)
+    verdict = judge(path, _is_complete=is_complete) if judge is _ORIGINAL_JUDGE else judge(path)
+    result = (file_hash, verdict)
+    with _seen_lock:
+        if len(_seen) >= _SEEN_MAX:
+            _seen.clear()
+        _seen[key] = result
+    return result
 
 
 def _known(conn: sqlite3.Connection, file_hash: str) -> str | None:
@@ -287,7 +331,7 @@ def waiting(cfg: Config, conn: sqlite3.Connection) -> tuple[int, int]:
     paper_hashes = []
     unseen = 0
     for entry, stat in entries:
-        found = _seen.get((entry.path, stat.st_size, stat.st_mtime_ns))
+        found = _seen_get((entry.path, stat.st_size, stat.st_mtime_ns))
         if found is None:
             unseen += 1
         elif found[1].kind in {"paper", "maybe"}:
@@ -371,23 +415,37 @@ def take(cfg: Config, conn: sqlite3.Connection, names: list[str], folder_rel: st
         raise Refused("no Downloads folder is set (settings)")
     rel_dir, target_dir = destination(cfg, folder_rel)
     taken, known, refused = [], [], []
-    batch: dict[str, str] = {}                      # hash -> name, within this batch
+    candidates: list[tuple[str, Path, str]] = []
     for name in dict.fromkeys(names):               # each name once, in order
         source = _source(where, name)
         if isinstance(source, str):
             refused.append((name, source))
             continue
-        if not _complete(source):
+        try:
+            st = source.stat()
+            cached = _seen_get((str(source), st.st_size, st.st_mtime_ns))
+            if cached is not None and cached[1].kind != "incomplete":
+                file_hash, is_complete = cached[0], True
+            else:
+                file_hash, is_complete = _hash_and_complete(source)
+        except OSError as error:
+            refused.append((name, f"{type(error).__name__}: {error}"))
+            continue
+        if not is_complete:
             refused.append((name, "not a whole PDF (still downloading?)"))
             continue
+        candidates.append((name, source, file_hash))
+
+    known_by_hash = _known_map(conn, {h for _, _, h in candidates})
+    batch: dict[str, str] = {}                      # hash -> name, within this batch
+    for name, source, file_hash in candidates:
+        if (path := known_by_hash.get(file_hash)) is not None:
+            known.append((name, path))
+            continue
+        if file_hash in batch:
+            known.append((name, f"the same file as {batch[file_hash]}"))
+            continue
         try:
-            file_hash = _hash(source)
-            if (path := _known(conn, file_hash)) is not None:
-                known.append((name, path))
-                continue
-            if file_hash in batch:
-                known.append((name, f"the same file as {batch[file_hash]}"))
-                continue
             target = _free_name(target_dir, name)
             if mode == "copy":
                 shutil.copy2(source, target)        # keeps the modification time
@@ -417,16 +475,23 @@ def trash_known(cfg: Config, conn: sqlite3.Connection, names: list[str]) -> dict
     if where is None:
         raise Refused("no Downloads folder is set (settings)")
     trashed, refused = [], []
+    hashed: list[tuple[str, Path, str]] = []
     for name in dict.fromkeys(names):
         source = _source(where, name)
         if isinstance(source, str):
             refused.append((name, source))
             continue
         try:
-            path = _known(conn, _hash(source))
-            if path is None:
-                refused.append((name, "refs does not have this file; it stays"))
-                continue
+            hashed.append((name, source, _hash(source)))
+        except OSError as error:
+            refused.append((name, f"{type(error).__name__}: {error}"))
+    known_by_hash = _known_map(conn, {h for _, _, h in hashed})
+    for name, source, file_hash in hashed:
+        path = known_by_hash.get(file_hash)
+        if path is None:
+            refused.append((name, "refs does not have this file; it stays"))
+            continue
+        try:
             rename.to_trash(source)
         except OSError as error:
             refused.append((name, f"{type(error).__name__}: {error}"))

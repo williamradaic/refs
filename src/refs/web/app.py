@@ -256,22 +256,28 @@ def create_app(watch: bool = False) -> FastAPI:
         was added to Zotero if that is earlier; a work with no PDF uses the
         moment it entered the library. Modified: the newest change to any of its PDFs.
         """
-        created, changed = [], []
-        root_str = str(cfg.dropbox_root)
+        min_created: float | None = None
+        max_changed: float | None = None
+        root_prefix = str(cfg.dropbox_root) + "/"
         for loc in locations:
             try:
-                info = os.stat(f"{root_str}/{loc['path']}")
+                info = os.stat(root_prefix + loc["path"])
             except OSError:
                 continue
-            created.append(getattr(info, "st_birthtime", info.st_mtime))
-            changed.append(info.st_mtime)
-        candidates = [min(created)] if created else []
+            bt = getattr(info, "st_birthtime", info.st_mtime)
+            mt = info.st_mtime
+            if min_created is None or bt < min_created:
+                min_created = bt
+            if max_changed is None or mt > max_changed:
+                max_changed = mt
+        added = min_created
         user = (work or {}).get("user", {})
         if (zotero_added := moment((user.get("zotero") or {}).get("added"))) is not None:
-            candidates.append(zotero_added)
-        if not candidates and work and (made := moment(work.get("created"))) is not None:
-            candidates.append(made)
-        return (min(candidates) if candidates else None), (max(changed) if changed else None)
+            if added is None or zotero_added < added:
+                added = zotero_added
+        if added is None and work and (made := moment(work.get("created"))) is not None:
+            added = made
+        return added, max_changed
 
     def in_refs(item: dict | None, work: dict | None) -> float | None:
         """When the paper entered refs: when its work was made (for a Zotero
@@ -286,15 +292,30 @@ def create_app(watch: bool = False) -> FastAPI:
         return {"added": local_day(added), "modified": local_day(modified), "in_refs": local_day(entered),
                 "added_at": added, "modified_at": modified, "in_refs_at": entered}
 
-    def shape(item: dict, all_works: dict, note_keys: set[str] = frozenset()) -> dict:
+    def shape(item: dict, all_works: dict, note_keys: set[str] = frozenset(),
+              *, extra: dict | None = None) -> dict:
         """One search result as the page needs it."""
         work = all_works.get(item["work_id"] or "")
         meta = (work or {}).get("meta") or {}
         added, modified = dates(item["locations"], work)
-        user_tags = (work or {}).get("user", {}).get("tags") or []
+        entered = in_refs(item, work)
+        user = (work or {}).get("user") or {}
+        user_tags = user.get("tags") or []
         citekey = item["citekey"]
-        return {
-            **date_fields(added, modified, in_refs(item, work)),
+        if work:
+            r_status, r_source = reading.effective(work)
+            r_queued = user.get("queued")
+            r_qnote = user.get("queue_note")
+            r_qfor = user.get("queue_for")
+            r_qprio = user.get("queue_priority")
+            r_at = reading.last_read_at(work)
+            r_reads = user.get("reads") or []
+        else:
+            r_status = r_source = r_queued = r_qnote = r_qfor = r_qprio = r_at = None
+            r_reads = []
+        row = {
+            "added": local_day(added), "modified": local_day(modified), "in_refs": local_day(entered),
+            "added_at": added, "modified_at": modified, "in_refs_at": entered,
             # Venue column: the journal for articles, otherwise what the item is.
             "venue_label": venues.label(meta) if meta else item["kind"],
             "abbr": venues.abbreviation(meta.get("venue")) if meta else None,
@@ -311,9 +332,15 @@ def create_app(watch: bool = False) -> FastAPI:
             "bib_keys": (work or {}).get("bib_keys") or {},
             # Collections: all of them (yours and the folders'), and yours alone.
             "collections": item.get("collections") or [],
-            "own_collections": collection.explicit(work or {}),
-            **read_fields(work),
+            "own_collections": collection.explicit(work) if work else [],
+            "read_status": r_status, "read_source": r_source,
+            "queued": r_queued, "queue_note": r_qnote,
+            "queue_for": r_qfor, "queue_priority": r_qprio,
+            "read_at": r_at, "reads": r_reads,
         }
+        if extra is not None:
+            row.update(extra)
+        return row
 
     def read_fields(work: dict | None) -> dict:
         """Read status (yours, else detected from your markup), reading log and queue details."""
@@ -417,7 +444,8 @@ def create_app(watch: bool = False) -> FastAPI:
         if view == "queue" and not terms:          # up-next first, then oldest queued first
             found = sorted(found, key=lambda i: (user(i).get("queue_priority") != "next",
                                                  user(i).get("queued") or ""))
-        items = [shape(item, all_works, note_keys) | {"why": item.get("why"), "match": item.get("match")}
+        items = [shape(item, all_works, note_keys,
+                       extra={"why": item.get("why"), "match": item.get("match")})
                  for item in found[:800]]
         return {"items": items, "asked": outcome.asked, "message": outcome.message}
 
@@ -505,7 +533,7 @@ def create_app(watch: bool = False) -> FastAPI:
                     # Papers in inbox and shared folders the library lacks (None:
                     # neither kind of folder is set, so the entry is hidden).
                     "inbox": inbox_waiting(conn, all_works),
-                    "updates": len(updates.load(cfg)["items"]),
+                    "updates": len(updates.load(cfg, all_works=all_works)["items"]),
                     "unprocessed": conn.execute(
                         "SELECT COUNT(*) FROM files WHERE status IS NULL "
                         "AND hash IN (SELECT hash FROM paths)").fetchone()[0],
@@ -681,12 +709,11 @@ def create_app(watch: bool = False) -> FastAPI:
             raise HTTPException(404, str(error))
 
     def save_work(found: dict) -> dict:
-        """Write a work, re-derive its metadata, and refresh the index."""
-        records.write_json(works.works_dir(cfg) / f"{found['id']}.json", found)
+        """Write a work, re-derive its metadata, and refresh its index rows."""
         with db() as conn:
-            scanner.scan(cfg, conn)       # runs works.sync and rebuilds search
+            updated = index.refresh_work(cfg, conn, found)
         library_changed()
-        return {"work": works.load_one(cfg, found["id"])}
+        return {"work": updated}
 
     def library_changed() -> None:
         """Works or collections changed: library.bib follows in a few seconds."""
@@ -910,11 +937,12 @@ def create_app(watch: bool = False) -> FastAPI:
         added, present = bib.append(target, chosen)
         if added:
             from .. import bibkeys
-            mutable = works.load_all(cfg)
+            added_ids = {a["id"] for a in added}
+            mutable = {wid: dict(w) for wid, w in all_works.items()}
             bibkeys.learn(cfg, mutable)
-            for wid, w in mutable.items():
-                if wid in {a["id"] for a in added}:
-                    records.write_json(works.works_dir(cfg) / f"{wid}.json", w)
+            for wid in added_ids:
+                if wid in mutable:
+                    records.write_json(works.works_dir(cfg) / f"{wid}.json", mutable[wid])
         return {
             "added": [w["citekey"] for w in added],
             "present": [{"citekey": w["citekey"], "key": k} for w, k in present],
@@ -1104,23 +1132,45 @@ def create_app(watch: bool = False) -> FastAPI:
         with db() as conn:
             all_works = works.load_all_readonly(cfg)
             everything = index.search(conn, [], {}, limit=None)
+            pending_copies, kept_copies = organize.copies_split(cfg, conn, items=everything)
             supersedes = dict(conn.execute("SELECT hash, supersedes FROM files").fetchall())
+            all_reads = records.load_all_reads_readonly(cfg) if pending_copies else {}
+            blocked_cache: dict[str, str | None] = {}
+            git_cache: dict[Path, bool] = {}
+
+            # Preload all path rows for pending copy sets in one batched query.
+            all_paths = list({loc["path"] for item in pending_copies for loc in item["locations"]})
+            path_rows: dict[str, dict] = {}
+            for i in range(0, len(all_paths), 500):
+                chunk = all_paths[i:i + 500]
+                placeholders = ",".join("?" * len(chunk))
+                for r in conn.execute(
+                    "SELECT p.path, f.hash, f.pages, f.marked_pages, f.marks, f.marks_by, "
+                    "f.marks_latest, p.size, p.mtime "
+                    f"FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path IN ({placeholders})",
+                    chunk,
+                ):
+                    path_rows[r["path"]] = r
 
             def rows(found, advise: bool):
                 out = []
                 for item in found:
-                    row = shape(item, all_works) | {"hash": item["hash"]}
+                    row = shape(item, all_works, extra={"hash": item["hash"]})
                     if advise:
                         row["advice"] = keeping.recommend(
                             cfg, conn, all_works.get(item["work_id"] or ""),
                             [loc["path"] for loc in item["locations"]],
                             supersedes=supersedes,
+                            path_rows=path_rows,
+                            all_reads=all_reads,
+                            blocked_cache=blocked_cache,
+                            git_cache=git_cache,
                         )
                     out.append(row)
                 return out
 
-            return {"items": rows(organize.copies(cfg, conn, items=everything), True),
-                    "kept": rows(organize.copies(cfg, conn, kept=True, items=everything), False)}
+            return {"items": rows(pending_copies, True),
+                    "kept": rows(kept_copies, False)}
 
     @app.post("/api/copies/apply")
     def copies_apply(work_ids: list[str] = Body(embed=True), optional: bool = Body(default=False, embed=True),
@@ -1133,11 +1183,19 @@ def create_app(watch: bool = False) -> FastAPI:
         all_works = works.load_all(cfg) if len(unique_ids) > 20 else None
         trashed, renamed, refused = [], [], []
         with ingest.exclusive(cfg), db() as conn:
+            supersedes = dict(conn.execute("SELECT hash, supersedes FROM files").fetchall())
+            all_reads = records.load_all_reads_readonly(cfg) if len(unique_ids) > 1 else None
+            blocked_cache: dict[str, str | None] = {}
+            git_cache: dict[Path, bool] = {}
             for work_id in unique_ids:
                 work = all_works.get(work_id) if all_works is not None else works.load_one(cfg, work_id)
                 if work is None:
                     continue
-                result = keeping.apply(cfg, conn, work, library.paths_of(conn, work_id), optional=optional)
+                result = keeping.apply(
+                    cfg, conn, work, library.paths_of(conn, work_id), optional=optional,
+                    supersedes=supersedes, all_reads=all_reads,
+                    blocked_cache=blocked_cache, git_cache=git_cache,
+                )
                 trashed += result["trashed"]
                 renamed += [result["renamed"]] if result["renamed"] else []
                 refused += [{"path": p, "why": why} for p, why in result["refused"]]
@@ -1852,7 +1910,7 @@ def create_app(watch: bool = False) -> FastAPI:
         except ValueError as error:
             raise HTTPException(404, str(error))
         with db() as conn:
-            scanner.scan(cfg, conn)
+            updated = index.refresh_work(cfg, conn, updated)
         library_changed()
         return {"work": updated}
 

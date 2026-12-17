@@ -50,6 +50,26 @@ def _hash_of(conn: sqlite3.Connection, rel: str) -> str:
 
 # --- Identical copies -----------------------------------------------------------------
 
+def copies_split(cfg: Config, conn: sqlite3.Connection, *,
+                 items: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
+    """Return `(to_review, kept_on_purpose)` duplicate sets in a single pass."""
+    from . import shared                                # shared.py uses this module
+    kept_hashes = set(_review(cfg)["kept_copies"])
+    shared_folders = shared.folders(cfg)
+    pool = index.search(conn, [], {}, limit=None) if items is None else items
+    active: list[dict] = []
+    kept: list[dict] = []
+    for item in pool:
+        locs = item["locations"]
+        if len(locs) < 2:
+            continue
+        paths = [loc["path"] for loc in locs]
+        if shared.recorded(cfg, paths, item.get("collections") or [], shared_folders):
+            continue
+        (kept if item["hash"] in kept_hashes else active).append(item)
+    return active, kept
+
+
 def copies(cfg: Config, conn: sqlite3.Connection, *, kept: bool = False,
            items: list[dict] | None = None) -> list[dict]:
     """Files stored in more than one place: the sets still to review, or with
@@ -58,25 +78,27 @@ def copies(cfg: Config, conn: sqlite3.Connection, *, kept: bool = False,
     A library copy plus copies in the shared folders of collections the paper
     is in (shared.py) is how it should be, so such a set is never listed.
     """
-    from . import shared                                # shared.py uses this module
-    kept_hashes = set(_review(cfg)["kept_copies"])
-    shared_folders = shared.folders(cfg)
-    pool = index.search(conn, [], {}, limit=None) if items is None else items
-    found = []
-    for item in pool:
-        paths = [loc["path"] for loc in item["locations"]]
-        if len(paths) < 2 or (item["hash"] in kept_hashes) != kept:
-            continue
-        if shared.recorded(cfg, paths, item.get("collections") or [], shared_folders):
-            continue
-        found.append(item)
-    return found
+    active, kept_list = copies_split(cfg, conn, items=items)
+    return kept_list if kept else active
 
 
 def keep_copies(cfg: Config, file_hash: str) -> None:
+    keep_copies_many(cfg, [file_hash])
+
+
+def keep_copies_many(cfg: Config, file_hashes: list[str]) -> None:
+    if not file_hashes:
+        return
     review = _review(cfg)
-    if file_hash not in review["kept_copies"]:
-        review["kept_copies"].append(file_hash)
+    kept = review["kept_copies"]
+    kept_set = set(kept)
+    changed = False
+    for h in file_hashes:
+        if h and h not in kept_set:
+            kept.append(h)
+            kept_set.add(h)
+            changed = True
+    if changed:
         records.write_json(_review_path(cfg), review)
 
 
@@ -113,11 +135,12 @@ def trash(cfg: Config, conn: sqlite3.Connection, rel: str, *, other_version_ok: 
 
 # --- File to… -----------------------------------------------------------------------------
 
-def _folder_allowed(cfg: Config, folder: str) -> str | None:
+def _folder_allowed(cfg: Config, folder: str, no_rename_lower: frozenset[str] | None = None,
+                    git_cache: dict[str, bool] | None = None) -> str | None:
     """Why `folder` cannot receive a filed PDF, or None if it can."""
     if folder == cfg.state_dir or folder.startswith(cfg.state_dir + "/"):
         return "that is refs' own folder"
-    return rename.blocked_reason(cfg, f"{folder}/x.pdf")
+    return rename._folder_blocked(cfg, folder, no_rename_lower, git_cache)
 
 
 def destinations(cfg: Config, conn: sqlite3.Connection) -> list[str]:
@@ -130,8 +153,13 @@ def destinations(cfg: Config, conn: sqlite3.Connection) -> list[str]:
         while str(folder) not in roots and str(folder) != ".":
             folders.add(str(folder))
             folder = folder.parent
+    no_rename_lower = frozenset(n.lower() for n in cfg.no_rename)
+    git_cache: dict[str, bool] = {}
+    dump = cfg.dump
+    dump_prefix = dump + "/"
     allowed = [f for f in folders
-               if not (f == cfg.dump or f.startswith(cfg.dump + "/")) and _folder_allowed(cfg, f) is None]
+               if f != dump and not f.startswith(dump_prefix)
+               and _folder_allowed(cfg, f, no_rename_lower, git_cache) is None]
     return sorted(allowed)
 
 
@@ -218,13 +246,71 @@ def file_many(cfg: Config, conn: sqlite3.Connection, paths: list[str], folder: s
     own, so one refusal (a name already there, say) does not stop the rest.
     Returns ([(path, new path)], [(path, why it was refused)]). Every success
     is one journal entry, so undoing len(done) steps reverses the batch."""
-    act = copy if mode == "copy" else move
+    import json
+    from datetime import datetime, timezone
+
+    unique_paths = list(dict.fromkeys(paths))
+    if not unique_paths:
+        return [], []
+    folder = folder.strip("/")
+    no_rename_lower = frozenset(n.lower() for n in cfg.no_rename)
+    git_cache: dict[str, bool] = {}
+
+    # Validate destination folder once instead of per file.
+    dest_err: str | None = None
+    if not cfg.is_watched(folder):
+        dest_err = "that folder is outside the folders refs scans"
+    elif reason := _folder_allowed(cfg, folder, no_rename_lower, git_cache):
+        dest_err = f"cannot file into that folder: {reason}"
+    else:
+        target_dir = cfg.absolute(folder)
+        if not target_dir.is_dir():
+            dest_err = "that folder does not exist"
+    if dest_err is not None:
+        return [], [(rel, dest_err) for rel in unique_paths]
+
+    # Batch-fetch hashes for all paths in one query.
+    placeholders = ",".join("?" * len(unique_paths))
+    hash_by_path = dict(conn.execute(
+        f"SELECT path, hash FROM paths WHERE path IN ({placeholders})", unique_paths
+    ).fetchall())
+    blocked_cache: dict[str, str | None] = {}
+    journal_lines: list[str] = []
+    kept_hashes: list[str] = []
     done, refused = [], []
-    for rel in dict.fromkeys(paths):                 # each path once, in order
+
+    for rel in unique_paths:
         try:
-            done.append((rel, act(cfg, conn, rel, folder)))
+            file_hash = hash_by_path.get(rel)
+            if file_hash is None:
+                raise Refused("refs does not know that file (rescan with R?)")
+            if mode == "move":
+                parent_rel = rel.rpartition("/")[0] or "."
+                if parent_rel not in blocked_cache:
+                    blocked_cache[parent_rel] = rename._folder_blocked(cfg, parent_rel, no_rename_lower, git_cache)
+                if reason := blocked_cache[parent_rel]:
+                    raise Refused(f"refs leaves this file alone: {reason}")
+            source = cfg.absolute(rel)
+            target = target_dir / source.name
+            if target.exists():
+                raise Refused(f"{folder} already has a file called {source.name}")
+            if mode == "copy":
+                shutil.copy2(source, target)
+                kept_hashes.append(file_hash)
+            else:
+                os.rename(source, target)
+            new_rel = f"{folder}/{source.name}"
+            journal_lines.append(json.dumps({
+                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "from": rel, "to": new_rel, "hash": file_hash, "action": mode,
+            }, ensure_ascii=False) + "\n")
+            done.append((rel, new_rel))
         except Refused as error:
             refused.append((rel, str(error)))
         except OSError as error:                     # e.g. the file vanished meanwhile
             refused.append((rel, f"{type(error).__name__}: {error}"))
+
+    rename.journal_many(cfg, journal_lines)
+    if kept_hashes:
+        keep_copies_many(cfg, kept_hashes)
     return done, refused

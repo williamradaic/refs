@@ -13,6 +13,7 @@ What is rebuilt from the read records on every sync:
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -26,6 +27,9 @@ from .config import Config
 
 _CITEKEY_SKIP = naming.STOPWORDS | {"is", "are", "do", "does", "how", "why", "what", "when", "some"}
 _STATUS_RANK = {"verified": 0, "extracted": 1, "needs-review": 2}
+
+_PAGE_RANGE_RE = re.compile(r"\w*\d+-\w*\d+")
+_WS_RE = re.compile(r"\s+")
 
 # Per-file stat-validated cache of parsed work dicts for read-only callers:
 # works_dir -> {filename: ((ino, size, mtime_ns), work_dict)}
@@ -173,7 +177,7 @@ def _meta_from(read: dict) -> dict:
                     meta["from_pdf"].append(key)
             printed = (reading.get("pages") or "").replace("–", "-").replace(" ", "")
             registered = (meta.get("pages") or "").strip()
-            is_range = re.fullmatch(r"\w*\d+-\w*\d+", printed) is not None
+            is_range = _PAGE_RANGE_RE.fullmatch(printed) is not None
             # Only complete a range that starts on the page the registry gives.
             if is_range and "-" not in registered and (not registered or printed.startswith(registered + "-")):
                 meta["pages"] = printed
@@ -257,26 +261,33 @@ def apply_user_edits(work: dict) -> None:
     sync_keys(work)
 
 
-def sync(cfg: Config) -> dict[str, str]:
-    """Bring the work files in line with the read records.
+def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str], dict[str, dict]]:
+    """Core sync logic returning (file_to_work, all_works_readonly_or_updated).
 
-    Returns a map from file hash to work id. Safe to run any number of times:
-    a file stays in the work it is already in, ids and citekeys never change.
+    Reads and cached works are treated as read-only via copy-on-write: only
+    works that actually change are copied, mutated, and written back to disk.
     """
-    all_reads = records.load_all_reads(cfg)
     if not all_reads:
-        return {}
+        return {}, dict(load_all_readonly(cfg))
     reads = {
         h: read for h, read in all_reads.items()
         if (read.get("reading") or {}).get("kind") in records.LIBRARY_KINDS
     }
 
-    works = load_all(cfg)
-    before = {wid: json.dumps(w, sort_keys=True) for wid, w in works.items()}
+    works = dict(load_all_readonly(cfg))
+    copied: set[str] = set()
+
+    def _mut(wid: str) -> dict:
+        if wid not in copied:
+            works[wid] = copy.deepcopy(works[wid])
+            copied.add(wid)
+        return works[wid]
+
     by_file = {h: wid for wid, w in works.items() for h in w["files"]}
     by_key = {k: wid for wid, w in works.items() for k in [*w["keys"], *override_keys(w)]}
     taken = {w["citekey"] for w in works.values()}
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    dirty: set[str] = set()
 
     # 1. Attach every library file to a work: the one it is already in, else one
     #    that shares a key, else a new one. Verified files go first, so a new
@@ -294,19 +305,25 @@ def sync(cfg: Config) -> dict[str, str]:
                 "created": now, "keys": [], "files": [],
                 "user": {"read_status": "unread", "tags": [], "notes": ""},
             }
+            copied.add(wid)
             taken.add(works[wid]["citekey"])
+            dirty.add(wid)
         work = works[wid]
         if file_hash not in work["files"]:
+            work = _mut(wid)
             work["files"].append(file_hash)
+            dirty.add(wid)
         for key in keys:
             if key not in work["keys"]:
+                work = _mut(wid)
                 work["keys"].append(key)
+                dirty.add(wid)
             by_key.setdefault(key, wid)
         by_file[file_hash] = wid
 
     # 2. Rebuild each work's metadata from its best file: verified beats extracted,
     #    and among equals the published version beats the working paper.
-    for work in works.values():
+    for wid, work in list(works.items()):
         candidates = [reads[h] for h in work["files"] if h in reads]
         if not candidates:
             continue                      # its files are gone from the reads; keep as is
@@ -317,24 +334,81 @@ def sync(cfg: Config) -> dict[str, str]:
             scored = [(_STATUS_RANK.get(r["status"], 9), (m := _meta_from(r))["is_working_paper"], r, m)
                       for r in candidates]
             _, _, best, best_meta = min(scored, key=lambda item: (item[0], item[1]))
-        work["meta"] = best_meta
-        apply_user_edits(work)
+        # Evaluate user edits on a lightweight scratch dict so unchanged works
+        # are never deep-copied or mutated in the read-only cache.
+        probe = {
+            "meta": best_meta,
+            "user": work["user"],
+            "keys": list(work.get("keys") or []),
+            "aliases": list(work.get("aliases") or []),
+        }
+        apply_user_edits(probe)
         reading = best.get("reading") or {}
-        work["description"] = reading.get("description")
+        new_desc = reading.get("description")
         hidden = {t.lower() for t in (work["user"].get("hidden_tags") or [])}
         raw_tags = [*reading.get("fields", []), *reading.get("methods", []),
                     *reading.get("topics", [])]
-        work["tags"] = [t for t in raw_tags if t.lower() not in hidden]
+        new_tags = [t for t in raw_tags if t.lower() not in hidden]
+        if (probe["meta"] != work.get("meta")
+                or probe["keys"] != (work.get("keys") or [])
+                or probe["aliases"] != (work.get("aliases") or [])
+                or new_desc != work.get("description")
+                or new_tags != work.get("tags")):
+            mw = _mut(wid)
+            mw["meta"] = probe["meta"]
+            mw["keys"] = probe["keys"]
+            if probe["aliases"] or "aliases" in mw:
+                mw["aliases"] = probe["aliases"]
+            mw["description"] = new_desc
+            mw["tags"] = new_tags
+            dirty.add(wid)
 
     # 3. Keys that project .bib files use for these works (bibkeys.py).
     from . import bibkeys
-    bibkeys.learn(cfg, works)
+    learned, _ = bibkeys.compute(cfg, works)
+    for wid, work in list(works.items()):
+        new_bk = learned.get(wid)
+        old_bk = work.get("bib_keys")
+        if new_bk:
+            if old_bk != new_bk:
+                _mut(wid)["bib_keys"] = new_bk
+                dirty.add(wid)
+        elif old_bk is not None:
+            _mut(wid).pop("bib_keys", None)
+            dirty.add(wid)
 
     # 4. Write only the files that changed (keeps Dropbox quiet).
-    for wid, work in works.items():
-        if before.get(wid) != json.dumps(work, sort_keys=True):
-            records.write_json(works_dir(cfg) / f"{wid}.json", work)
+    wdir = works_dir(cfg)
+    for wid in dirty:
+        records.write_json(wdir / f"{wid}.json", works[wid])
+    return by_file, works
+
+
+def sync(cfg: Config) -> dict[str, str]:
+    """Bring the work files in line with the read records.
+
+    Returns a map from file hash to work id. Safe to run any number of times:
+    a file stays in the work it is already in, ids and citekeys never change.
+    """
+    all_reads = records.load_all_reads_readonly(cfg)
+    if not all_reads:
+        return {}
+    by_file, _ = _sync_core(cfg, all_reads)
     return by_file
+
+
+_ORIGINAL_SYNC = sync
+
+
+def sync_with_state(cfg: Config) -> tuple[dict[str, str], dict[str, dict], dict[str, dict]]:
+    """Run sync and return (file_to_work, all_works, all_reads) without reloading disk JSONs."""
+    all_reads = records.load_all_reads_readonly(cfg)
+    if sync is not _ORIGINAL_SYNC or load_all is not _ORIGINAL_LOAD_ALL:
+        return sync(cfg), load_all(cfg), all_reads
+    if not all_reads:
+        return {}, load_all(cfg), all_reads
+    by_file, all_works = _sync_core(cfg, all_reads)
+    return by_file, all_works, all_reads
 
 
 def create_stub(cfg: Config, record: dict, source_url: str | None) -> dict:
@@ -450,7 +524,7 @@ class Importer:
 # --- User tag editing, merging and removing works -------------------------------------
 
 def _clean_tag(text: str) -> str:
-    return re.sub(r"\s+", " ", text.strip())
+    return _WS_RE.sub(" ", text.strip())
 
 
 def edit_tags(cfg: Config, work_id: str, *, add_user: list[str] = (),

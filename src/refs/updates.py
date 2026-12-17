@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from . import records, resolve, venues, works
+from . import records, venues, works
 from .config import Config
 
 
@@ -36,9 +36,9 @@ def _is_candidate(work: dict) -> bool:
     doi = (meta.get("doi") or "").lower()
     if not venue:
         return True
-    if doi.startswith(resolve._PREPRINT_DOI_PREFIXES):
+    if doi.startswith(venues.PREPRINT_DOI_PREFIXES):
         return True
-    if resolve._PREPRINT_VENUE_RE.search(venue):
+    if venues.PREPRINT_VENUE_RE.search(venue):
         return True
     return False
 
@@ -59,6 +59,8 @@ def _update_key(proposed: dict) -> str:
 
 def check_one(work: dict, *, refresh: bool = True) -> dict | None:
     """Check one working paper against Crossref and OpenAlex. Returns a proposal or None."""
+    from . import resolve
+
     meta = work.get("meta") or {}
     title = meta.get("title") or ""
     surnames = [a["family"] for a in meta.get("authors") or [] if a.get("family")]
@@ -112,10 +114,14 @@ def check_one(work: dict, *, refresh: bool = True) -> dict | None:
 def check_all(cfg: Config, *, refresh: bool = True,
               progress: Callable[[int, int, str], None] | None = None) -> dict:
     """Check every working paper in the library and persist proposals to `<state>/updates.json`."""
+    from . import resolve
+
     todo = candidates(cfg)
     found: list[dict] = []
     errors = 0
     for idx, work in enumerate(todo, 1):
+        if resolve.blocked_for("api.crossref.org") and resolve.blocked_for("api.openalex.org"):
+            break
         if progress:
             progress(idx, len(todo), work.get("citekey") or work["id"])
         try:
@@ -135,10 +141,11 @@ def check_all(cfg: Config, *, refresh: bool = True,
     return data
 
 
-def load(cfg: Config) -> dict:
+def load(cfg: Config, *, all_works: dict[str, dict] | None = None) -> dict:
     """Load the saved proposals, dropping any work that was removed, ignored or already updated."""
     data = records.read_json(_updates_path(cfg)) or {"checked_at": None, "checked": 0, "items": []}
-    all_works = works.load_all_readonly(cfg)
+    if all_works is None:
+        all_works = works.load_all_readonly(cfg)
     live: list[dict] = []
     for item in data.get("items") or []:
         work = all_works.get(item.get("work_id") or "")
@@ -170,9 +177,10 @@ def apply(cfg: Config, work_id: str, proposed: dict | None = None) -> dict:
     work = works.load_one(cfg, work_id)
     if work is None:
         raise ValueError(f"no work {work_id}")
+    cached_data = records.read_json(_updates_path(cfg))
     if proposed is None:
-        saved = load(cfg)
-        match = next((i for i in saved["items"] if i["work_id"] == work_id), None)
+        match = next((i for i in (cached_data or {}).get("items") or []
+                      if i.get("work_id") == work_id), None)
         if match is None:
             raise ValueError(f"no pending published update for {work_id}")
         proposed = match["proposed"]
@@ -197,7 +205,11 @@ def apply(cfg: Config, work_id: str, proposed: dict | None = None) -> dict:
     works.apply_user_edits(work)
     works.sync_keys(work)
     records.write_json(works.works_dir(cfg) / f"{work_id}.json", work)
-    _drop_cached(cfg, work_id)
+    if cached_data:
+        items = [i for i in (cached_data.get("items") or []) if i.get("work_id") != work_id]
+        if len(items) != len(cached_data.get("items") or []):
+            cached_data["items"] = items
+            records.write_json(_updates_path(cfg), cached_data)
     return work
 
 

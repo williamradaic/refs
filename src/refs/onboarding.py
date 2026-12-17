@@ -33,19 +33,27 @@ _PAPERWORK_LIKELY = re.compile(r"\b(visa|passports?|immigration|i-?20|ds-?2019)\
 _PAPERWORK = re.compile(r"\b(taxes|tax-returns?|insurance|medical|banking|payroll|paystubs?|"
                         r"lease|receipts?|reimbursements?|contracts?|admin|personal|private)\b", re.I)
 _CONFIDENTIAL = re.compile(r"\b(referee|refereeing|referee-reports?|confidential)\b", re.I)
+_LEADING_NUM_RE = re.compile(r"^\d+[\s_\-.]+")
+_WORD_SPLIT_RE = re.compile(r"[\s_\-]+")
 
 
-def _private_looking(rel: str, name: str) -> bool:
-    """A folder named like paperwork or confidential work. Only short names
-    count ("Taxes", "visa", "referee"): a long one is a paper or a topic ("O'DR
-    2006 Sin Taxes", "tax-design-insurance"), and nothing inside a readings
-    folder is paperwork."""
+def _classify_private(rel: str, name: str) -> tuple[str, bool] | None:
+    """Classify a folder named like paperwork or confidential work as
+    (kind, ticked) or None. Only short names count ("Taxes", "visa", "referee"):
+    a long one is a paper or a topic, and nothing inside a readings folder is
+    paperwork."""
     if "reading" in rel.lower():
-        return False
-    words = [w for w in re.split(r"[\s_\-]+", re.sub(r"^\d+[\s_\-.]+", "", name)) if w]
+        return None
+    words = [w for w in _WORD_SPLIT_RE.split(_LEADING_NUM_RE.sub("", name)) if w]
     if len(words) > 2:
-        return False
-    return bool(_PAPERWORK_LIKELY.search(name) or _PAPERWORK.search(name) or _CONFIDENTIAL.search(name))
+        return None
+    if _CONFIDENTIAL.search(name):
+        return ("no_llm", True)
+    if _PAPERWORK_LIKELY.search(name):
+        return ("exclude", True)
+    if _PAPERWORK.search(name):
+        return ("exclude", False)
+    return None
 
 
 @dataclass
@@ -89,9 +97,11 @@ def library_candidates() -> list[dict]:
     seen: set[Path] = set()
     out = []
     for label, path in found:
-        if path.is_dir() and path.resolve() not in seen:
-            seen.add(path.resolve())
-            out.append({"label": label, "path": str(path.resolve())})
+        if path.is_dir():
+            resolved = path.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                out.append({"label": label, "path": str(resolved)})
     return out
 
 
@@ -109,12 +119,13 @@ def survey(root: Path, ignore_dirs: frozenset[str] | None = None,
     started = time.monotonic()
     complete = True
 
-    for current, dirs, files in os.walk(root):
+    root_str = str(root).rstrip(os.sep)
+    prefix_len = len(root_str) + 1
+    for current, dirs, files in os.walk(root_str):
         if time.monotonic() - started > time_limit:
             complete = False
             break
-        rel = os.path.relpath(current, root)
-        rel = "" if rel == "." else rel
+        rel = "" if current == root_str else current[prefix_len:]
         depth = 0 if not rel else rel.count(os.sep) + 1
         # Prune in place: os.walk then never enters these.
         dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in ignore
@@ -125,12 +136,10 @@ def survey(root: Path, ignore_dirs: frozenset[str] | None = None,
                 node = Folder(name=d, path=child_rel)
                 nodes[rel].children.append(node)
                 nodes[child_rel] = node
-            if _private_looking(child_rel, d):
-                if _CONFIDENTIAL.search(d):
-                    suggestions.append({"path": child_rel, "kind": "no_llm", "ticked": True})
-                else:
-                    suggestions.append({"path": child_rel, "kind": "exclude",
-                                        "ticked": bool(_PAPERWORK_LIKELY.search(d))})
+            classified = _classify_private(child_rel, d)
+            if classified is not None:
+                kind, ticked = classified
+                suggestions.append({"path": child_rel, "kind": kind, "ticked": ticked})
         pdfs = sum(1 for f in files if f.lower().endswith(".pdf") and not f.startswith("._"))
         if pdfs:
             # Add to this folder's count and to every shown folder above it.
@@ -140,9 +149,22 @@ def survey(root: Path, ignore_dirs: frozenset[str] | None = None,
 
     # A suggested folder inside another suggested one adds nothing, unless it is
     # ticked and its parent is not ("Personal" offered, "Personal/visa" ticked).
-    kept = [s for s in suggestions
-            if not any(s["path"].startswith(o["path"] + "/") and (o["ticked"] or not s["ticked"])
-                       for o in suggestions)]
+    by_path = {s["path"]: s["ticked"] for s in suggestions}
+    kept = []
+    for s in suggestions:
+        path = s["path"]
+        ticked = s["ticked"]
+        covered = False
+        idx = path.rfind("/")
+        while idx != -1:
+            parent = path[:idx]
+            parent_ticked = by_path.get(parent)
+            if parent_ticked is not None and (parent_ticked or not ticked):
+                covered = True
+                break
+            idx = path.rfind("/", 0, idx)
+        if not covered:
+            kept.append(s)
     rules = [f"{node.path}/{{term}}/{{course}}" for node in nodes.values()
              if node.path and node.term_parent()]
     return {"tree": top.as_dict(), "suggestions": kept, "term_rules": rules, "complete": complete,

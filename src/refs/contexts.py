@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -42,6 +43,9 @@ _TERM_RES = [re.compile(rf"^(?P<year>\d{{4}})[-_ ]?(?P<season>{_SEASONS})$", re.
 COURSE_CODE_RE = re.compile(r"^[a-z]{0,2}\d{2,3}[a-z]{0,2}$")
 # "03-demand-estimation-ii" -> order 3, name "demand-estimation-ii"
 ORDERED_RE = re.compile(r"^(\d{1,3})[-_ .]+(.+)$")
+_ECON_PREFIX_RE = re.compile(r"^econ(omics)?\s+", re.IGNORECASE)
+_WS_RE = re.compile(r"\s+")
+_TOPIC_SPLIT_RE = re.compile(r"[-_\s]+")
 
 # Folder names that are material inside a course, not a course of their own.
 # Needed for terms that hold a single course directly (e.g. 2025-summer).
@@ -117,18 +121,25 @@ def course_slug(folder: str) -> str:
     ordered = ORDERED_RE.match(name)
     if ordered and not COURSE_CODE_RE.match(name.lower()):
         name = ordered.group(2)          # drop a leading "1-" used for sorting
-    name = re.sub(r"^econ(omics)?\s+", "", name, flags=re.IGNORECASE)
-    return re.sub(r"\s+", "-", name.strip().lower())
+    name = _ECON_PREFIX_RE.sub("", name)
+    return _WS_RE.sub("-", name.strip().lower())
+
+
+def _course_slug_if_course(folder: str) -> str | None:
+    """Return the cleaned course slug if `folder` directly inside a term is a course, else None."""
+    slug = course_slug(folder)
+    if COURSE_CODE_RE.match(slug):
+        return slug
+    # Names with spaces ("Lecture Notes") or generic words ("Handouts") are
+    # material of a single-course term, not courses.
+    if " " not in folder.strip() and slug not in GENERIC_SECTIONS:
+        return slug
+    return None
 
 
 def _is_course_folder(folder: str) -> bool:
     """Decide whether a folder directly inside a term is a course."""
-    slug = course_slug(folder)
-    if COURSE_CODE_RE.match(slug):
-        return True
-    # Names with spaces ("Lecture Notes") or generic words ("Handouts") are
-    # material of a single-course term, not courses.
-    return " " not in folder.strip() and slug not in GENERIC_SECTIONS
+    return _course_slug_if_course(folder) is not None
 
 
 def pretty_topic(folder: str) -> tuple[str, int | None]:
@@ -138,7 +149,7 @@ def pretty_topic(folder: str) -> tuple[str, int | None]:
     ordered = ORDERED_RE.match(folder)
     if ordered:
         order, name = int(ordered.group(1)), ordered.group(2)
-    words = re.split(r"[-_\s]+", name.strip())
+    words = _TOPIC_SPLIT_RE.split(name.strip())
     # Roman numerals are upper-cased; "i" only when it is the last word, since
     # elsewhere it is more likely part of a phrase.
     words = [
@@ -161,6 +172,11 @@ class Rule:
 
     text: str
     parts: tuple[str, ...]
+    parts_lower: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.parts_lower and self.parts:
+            object.__setattr__(self, "parts_lower", tuple(p.lower() for p in self.parts))
 
     @classmethod
     def parse(cls, text: str) -> Rule:
@@ -173,16 +189,16 @@ class Rule:
                                 f"(use {', '.join(sorted(PLACEHOLDERS))}, each as a whole folder)")
         if "{area}" not in parts and all(p in PLACEHOLDERS for p in parts):
             raise RuleError(f"{text!r} needs a plain folder name or {{area}} to name its area")
-        return cls(text, parts)
+        return cls(text, parts, tuple(p.lower() for p in parts))
 
     @property
     def prefix(self) -> tuple[str, ...]:
         """The plain folder names before the first placeholder (lower case)."""
         out = []
-        for part in self.parts:
+        for part, part_l in zip(self.parts, self.parts_lower):
             if part in PLACEHOLDERS:
                 break
-            out.append(part.lower())
+            out.append(part_l)
         return tuple(out)
 
     def match(self, dirs: tuple[str, ...]) -> tuple[str, str, str | None, str | None] | None:
@@ -194,22 +210,22 @@ class Rule:
         values: list[str] = []        # placeholder values that make up the key
         names: list[str] = []         # {course} and {name} values: the slug
         literal_area: str | None = None
-        for part, folder in zip(self.parts, dirs):
+        for part, part_l, folder in zip(self.parts, self.parts_lower, dirs):
             if part == "{term}":
                 if (term := term_of(folder)) is None:
                     return None
                 values.append(term)
             elif part == "{course}":
-                if not _is_course_folder(folder):
+                if (cslug := _course_slug_if_course(folder)) is None:
                     return None
-                values.append(course_slug(folder))
-                names.append(values[-1])
+                values.append(cslug)
+                names.append(cslug)
             elif part == "{name}":
                 values.append(folder)
                 names.append(folder)
             elif part == "{area}":
                 area = folder
-            elif folder.lower() == part.lower():
+            elif folder.lower() == part_l:
                 # The rule's spelling, so the area matches the sidebar's list
                 # even when the folder is "Papers" and the rule says "papers".
                 literal_area = part
@@ -247,7 +263,7 @@ class Layout:
                 generic_areas.append(parts[-1])
         # The sidebar lists these areas by name, in this order: areas named in
         # config.toml's rules, the preset's, then the watched folders'.
-        own = [Rule.parse(text) for text in rules]
+        own = self.rules[:len(rules)]
         named = [part for rule in own if "{area}" not in rule.parts
                  for part in [next(p for p in reversed(rule.parts) if p not in PLACEHOLDERS)]]
         self.areas = list(dict.fromkeys([*named, *chosen.areas, *generic_areas]))
@@ -294,6 +310,13 @@ class Layout:
                        "/".join(dirs[:used]) or None, topic_folder)
 
 
+@lru_cache(maxsize=64)
+def _cached_layout(rules: tuple[str, ...], watched: tuple[str, ...], dump: str,
+                   preset: str, shared: tuple[tuple[str, str], ...]) -> Layout:
+    return Layout(list(rules), list(watched), dump, preset, dict(shared))
+
+
 def layout_for(cfg: Config) -> Layout:
     """The layout config.toml describes (`layout`, `contexts`, `roots`, `dump`)."""
-    return Layout(cfg.contexts, cfg.watched, cfg.dump, cfg.layout, cfg.shared_collections)
+    return _cached_layout(tuple(cfg.contexts), tuple(cfg.watched), cfg.dump,
+                          cfg.layout, tuple(sorted(cfg.shared_collections.items())))

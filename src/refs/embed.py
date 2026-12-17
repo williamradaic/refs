@@ -27,6 +27,7 @@ import json
 import os
 import sqlite3
 import sys
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
@@ -67,6 +68,7 @@ NOTE_PIECE_CHARS = 1200     # about 300 tokens; the model reads at most 512
 # unit-length row per text. Tests swap in a tiny fake with set_encoder().
 Encoder = Callable[[list[str], bool], "np.ndarray"]
 _encoders: dict[str, Encoder] = {}
+_encoders_lock = threading.Lock()
 _override: Encoder | None = None
 
 
@@ -74,7 +76,8 @@ def set_encoder(encoder: Encoder | None) -> None:
     """Use this function instead of the real model (tests), or None to undo."""
     global _override
     _override = encoder
-    _matrices.clear()
+    with _matrices_lock:
+        _matrices.clear()
 
 
 def _fastembed(model_name: str) -> Encoder:
@@ -97,26 +100,40 @@ def _fastembed(model_name: str) -> Encoder:
 def encoder(model_name: str) -> Encoder:
     if _override is not None:
         return _override
-    if model_name not in _encoders:          # loaded once per process
-        _encoders[model_name] = _fastembed(model_name)
-    return _encoders[model_name]
+    with _encoders_lock:
+        enc = _encoders.get(model_name)
+        if enc is None:                      # loaded once per process
+            enc = _fastembed(model_name)
+            _encoders[model_name] = enc
+        return enc
 
 
 # --- What each item says -------------------------------------------------------
 
 def _pieces(text: str, size: int = NOTE_PIECE_CHARS) -> list[str]:
     """Split a note at paragraph breaks into pieces of at most about `size` characters."""
-    pieces, current = [], ""
-    for paragraph in (p.strip() for p in text.split("\n\n")):
+    pieces: list[str] = []
+    current = ""
+    for raw in text.split("\n\n"):
+        paragraph = raw.strip()
         if not paragraph:
             continue
-        while len(paragraph) > size:              # one very long paragraph: cut it
-            pieces.append(paragraph[:size])
-            paragraph = paragraph[size:]
+        if len(paragraph) > size:                 # one very long paragraph: flush, then chunk
+            if current:
+                pieces.append(current)
+                current = ""
+            for start in range(0, len(paragraph), size):
+                chunk = paragraph[start:start + size]
+                if start + size < len(paragraph):
+                    pieces.append(chunk)
+                else:
+                    current = chunk
+            continue
         if current and len(current) + len(paragraph) > size:
             pieces.append(current)
-            current = ""
-        current = f"{current}\n\n{paragraph}" if current else paragraph
+            current = paragraph
+        else:
+            current = f"{current}\n\n{paragraph}" if current else paragraph
     if current:
         pieces.append(current)
     return pieces
@@ -127,22 +144,33 @@ def unit_of(row: sqlite3.Row | dict) -> str:
     return row["work_id"] or row["hash"]
 
 
-def unit_texts(cfg: Config, conn: sqlite3.Connection) -> dict[str, list[str]]:
+def unit_texts(
+    cfg: Config, conn: sqlite3.Connection, *,
+    note_text: dict[str, str] | None = None,
+    hl_text: dict[str, str] | None = None,
+) -> dict[str, list[str]]:
     """The texts to embed for every item in the index, part 0 first."""
     topics: dict[str, set[str]] = {}
     for loc in conn.execute("SELECT hash, topic, section FROM paths"):
         # Every file on disk gets an entry, even without a topic: it marks the file as present.
-        topics.setdefault(loc["hash"], set()).update(filter(None, [loc["topic"], loc["section"]]))
-    note_text = notes.bodies(cfg)
-    hl_text = highlights.all_text_by_hash(conn)
+        bucket = topics.setdefault(loc["hash"], set())
+        if loc["topic"]:
+            bucket.add(loc["topic"])
+        if loc["section"]:
+            bucket.add(loc["section"])
+    if note_text is None:
+        note_text = notes.bodies(cfg)
+    if hl_text is None:
+        hl_text = highlights.all_text_by_hash(conn)
 
     texts: dict[str, list[str]] = {}
-    for row in conn.execute("SELECT * FROM files ORDER BY hash"):
+    for row in conn.execute(
+        "SELECT hash, work_id, citekey, g_title, g_authors, venue, g_year, tags, description "
+        "FROM files WHERE hash IN (SELECT hash FROM paths) OR hash LIKE 'work:%' ORDER BY hash"
+    ):
         unit = unit_of(row)
         if unit in texts:                 # another file of the same work: already done
             continue
-        if row["hash"] not in topics and not row["hash"].startswith("work:"):
-            continue                      # a file that has left the disk
         authors = json.loads(row["g_authors"] or "[]")
         tags = json.loads(row["tags"] or "[]")
         record = ". ".join(filter(None, [
@@ -174,7 +202,11 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.execute(SCHEMA.strip())
 
 
-def refresh(cfg: Config, conn: sqlite3.Connection) -> int:
+def refresh(
+    cfg: Config, conn: sqlite3.Connection, *,
+    note_text: dict[str, str] | None = None,
+    hl_text: dict[str, str] | None = None,
+) -> int:
     """Embed what is new or changed, drop what is gone. Returns how many texts it embedded."""
     ensure_schema(conn)
     model_name = cfg.embedding_model
@@ -183,7 +215,8 @@ def refresh(cfg: Config, conn: sqlite3.Connection) -> int:
         conn.execute("DELETE FROM vectors")       # another model: its vectors do not compare
         conn.execute("INSERT OR REPLACE INTO meta VALUES ('embed_model', ?)", (model_name,))
 
-    wanted = {(unit, part): text for unit, parts in unit_texts(cfg, conn).items()
+    wanted = {(unit, part): text
+              for unit, parts in unit_texts(cfg, conn, note_text=note_text, hl_text=hl_text).items()
               for part, text in enumerate(parts)}
     have = {(r["unit"], r["part"]): r["digest"]
             for r in conn.execute("SELECT unit, part, digest FROM vectors")}
@@ -199,10 +232,10 @@ def refresh(cfg: Config, conn: sqlite3.Connection) -> int:
         encode = encoder(model_name)
         for start in range(0, len(todo), 256):
             batch = todo[start:start + 256]
-            rows = encode([text for _, text, _ in batch], False)
+            rows = np.asarray(encode([text for _, text, _ in batch], False), dtype=np.float32)
             conn.executemany(
                 "INSERT OR REPLACE INTO vectors (unit, part, digest, vector) VALUES (?,?,?,?)",
-                [(unit, part, digest, rows[i].astype(np.float32).tobytes())
+                [(unit, part, digest, rows[i].tobytes())
                  for i, ((unit, part), _, digest) in enumerate(batch)],
             )
             if sys.stderr.isatty() and len(todo) > 256:
@@ -218,30 +251,52 @@ def refresh(cfg: Config, conn: sqlite3.Connection) -> int:
 # --- Ranking ------------------------------------------------------------------------
 
 # The vectors of one index, kept in memory between queries (the web server
-# answers many). Reloaded when vectors_version changes.
-_matrices: dict[str, tuple[str, list[str], "np.ndarray"]] = {}
+# answers many). Reloaded when vectors_version or embed_model changes.
+# db -> (version, embed_model, unique_units, group_starts, matrix)
+_matrices: dict[str, tuple[str, str, list[str], "np.ndarray", "np.ndarray"]] = {}
+_matrices_lock = threading.Lock()
 
 
-def _matrix(conn: sqlite3.Connection) -> tuple[list[str], "np.ndarray"]:
-    """(unit of each row, matrix of vectors) for the whole index."""
+def _matrix(conn: sqlite3.Connection) -> tuple[str, list[str], "np.ndarray", "np.ndarray"]:
+    """(embed_model, unique_units, group_starts, matrix) for the whole index."""
     import numpy as np
     db = conn.execute("PRAGMA database_list").fetchone()["file"]
-    version = conn.execute("SELECT value FROM meta WHERE key='vectors_version'").fetchone()
-    version = version["value"] if version else ""
-    cached = _matrices.get(db)
-    if cached and cached[0] == version:
-        return cached[1], cached[2]
-    units, rows = [], []
+    meta = dict(conn.execute(
+        "SELECT key, value FROM meta WHERE key IN ('vectors_version', 'embed_model')"
+    ).fetchall())
+    version = meta.get("vectors_version", "")
+    model_name = meta.get("embed_model", "")
+    if db:
+        with _matrices_lock:
+            cached = _matrices.get(db)
+        if cached is not None and cached[0] == version and cached[1] == model_name:
+            return cached[1], cached[2], cached[3], cached[4]
+    unique_units: list[str] = []
+    starts: list[int] = []
+    blobs: list[bytes] = []
+    last_unit: str | None = None
     try:
         cursor = conn.execute("SELECT unit, vector FROM vectors ORDER BY unit, part")
     except sqlite3.OperationalError:
-        return [], np.zeros((0, 1), dtype=np.float32)
-    for row in cursor:
-        units.append(row["unit"])
-        rows.append(np.frombuffer(row["vector"], dtype=np.float32))
-    matrix = np.vstack(rows) if rows else np.zeros((0, 1), dtype=np.float32)
-    _matrices[db] = (version, units, matrix)
-    return units, matrix
+        empty = np.zeros((0, 1), dtype=np.float32)
+        return model_name, [], np.zeros(0, dtype=np.int64), empty
+    for idx, row in enumerate(cursor):
+        u = row["unit"]
+        if u != last_unit:
+            unique_units.append(u)
+            starts.append(idx)
+            last_unit = u
+        blobs.append(bytes(row["vector"]))
+    if blobs:
+        n = len(blobs)
+        matrix = np.frombuffer(b"".join(blobs), dtype=np.float32).reshape(n, -1)
+    else:
+        matrix = np.zeros((0, 1), dtype=np.float32)
+    group_starts = np.array(starts, dtype=np.int64)
+    if db:
+        with _matrices_lock:
+            _matrices[db] = (version, model_name, unique_units, group_starts, matrix)
+    return model_name, unique_units, group_starts, matrix
 
 
 def rank(conn: sqlite3.Connection, text: str) -> list[tuple[str, float]]:
@@ -249,14 +304,14 @@ def rank(conn: sqlite3.Connection, text: str) -> list[tuple[str, float]]:
 
     Empty if the library has not been embedded yet.
     """
-    units, matrix = _matrix(conn)
-    if not units:
+    import numpy as np
+    model_name, unique_units, group_starts, matrix = _matrix(conn)
+    if not unique_units or not model_name:
         return []
-    model = conn.execute("SELECT value FROM meta WHERE key='embed_model'").fetchone()
-    query = encoder(model["value"])([text], True)[0]
+    query = encoder(model_name)([text], True)[0]
     scores = matrix @ query
-    best: dict[str, float] = {}
-    for unit, score in zip(units, scores.tolist()):
-        if score > best.get(unit, -2.0):
-            best[unit] = score
-    return sorted(best.items(), key=lambda kv: -kv[1])
+    # Each unit's rows are contiguous (ORDER BY unit, part): reduce in C.
+    unit_scores = np.maximum.reduceat(scores, group_starts) if len(group_starts) < len(scores) else scores
+    order = np.argsort(-unit_scores, kind="mergesort")
+    score_list = unit_scores.tolist()
+    return [(unique_units[i], score_list[i]) for i in order.tolist()]

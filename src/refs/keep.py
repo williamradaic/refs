@@ -28,17 +28,23 @@ changes a file; `apply` does what a set's recommendation says, when asked.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
+import threading
 from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath
 
-from . import index, library, organize, records, rename, storage
+from . import index, library, organize, reading, records, rename, storage
 from .config import Config
 
 TRASH, MAYBE, MERGE, KEEP = "trash", "trash?", "merge", "keep"
 PREVIEW_PAGES = 10            # a file this short next to a long one may be a preview
 _SUFFIX = re.compile(r"(-\d+|\s\(\d+\)|\scopy(\s\d+)?)$", re.IGNORECASE)
+
+# Stat-validated cache of PDF creation dates for working papers: path -> ((ino, size, mtime_ns), date)
+_made_cache: dict[str, tuple[tuple[int, int, int], str | None]] = {}
+_made_lock = threading.Lock()
 
 
 @dataclass
@@ -81,48 +87,87 @@ def _version(read: dict | None) -> str:
 
 def _made(cfg: Config, rel: str) -> str | None:
     """The PDF's own creation date; None for an online-only file (opening it
-    would download it) or one without a date."""
-    import os
-
-    import pymupdf
-
-    from .reading import pdf_date
+    would download it) or one without a date. Stat-cached across calls."""
     path = cfg.absolute(rel)
+    key = str(path)
     try:
-        if getattr(os.stat(path), "st_flags", 0) & storage.SF_DATALESS:
-            return None
-        doc = pymupdf.open(path)
+        st = os.stat(path)
+    except OSError:
+        return None
+    if getattr(st, "st_flags", 0) & storage.SF_DATALESS:
+        return None
+    sig = (st.st_ino, st.st_size, st.st_mtime_ns)
+    with _made_lock:
+        cached = _made_cache.get(key)
+    if cached is not None and cached[0] == sig:
+        return cached[1]
+    made: str | None = None
+    try:
+        doc = reading._mupdf().open(path)
     except Exception:                                   # noqa: BLE001 (gone, damaged)
         return None
     try:
-        return pdf_date(doc.metadata.get("creationDate")) if doc.metadata else None
+        made = reading.pdf_date(doc.metadata.get("creationDate")) if doc.metadata else None
     finally:
         doc.close()
+    with _made_lock:
+        if len(_made_cache) > 4096:
+            _made_cache.clear()
+        _made_cache[key] = (sig, made)
+    return made
 
 
 def facts(cfg: Config, conn: sqlite3.Connection, work: dict | None, paths: list[str], *,
-          supersedes: dict[str, str | None] | None = None) -> list[Copy]:
+          supersedes: dict[str, str | None] | None = None,
+          all_reads: dict[str, dict] | None = None,
+          path_rows: dict[str, sqlite3.Row] | None = None,
+          blocked_cache: dict[str, str | None] | None = None,
+          git_cache: dict[str, bool] | None = None) -> list[Copy]:
     """What refs knows about each copy of a paper."""
+    if not paths:
+        return []
     if supersedes is None:
         supersedes = dict(conn.execute("SELECT hash, supersedes FROM files").fetchall())
+    if path_rows is None:
+        placeholders = ",".join("?" * len(paths))
+        rows_by_path = {
+            r["path"]: r for r in conn.execute(
+                "SELECT p.path, f.hash, f.pages, f.marked_pages, f.marks, f.marks_by, "
+                "f.marks_latest, p.size, p.mtime "
+                f"FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path IN ({placeholders})",
+                paths,
+            )
+        }
+    else:
+        rows_by_path = path_rows
+    no_rename_lower = frozenset(n.lower() for n in cfg.no_rename)
+    bcache = blocked_cache if blocked_cache is not None else {}
+    gcache = git_cache if git_cache is not None else {}
+
     found = []
     for rel in paths:
-        row = conn.execute(
-            "SELECT f.hash, f.pages, f.marked_pages, f.marks, f.marks_by, f.marks_latest, p.size, p.mtime "
-            "FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path=?", (rel,)).fetchone()
+        row = rows_by_path.get(rel)
         if row is None:
             continue
         # An annotated file is a new version of the one it replaced: its read
         # record is the earlier version's.
-        read = next((r for h in index._ancestors(row["hash"], supersedes)
-                     if (r := records.load_read(cfg, h)) is not None), None)
-        name = PurePosixPath(rel).name
+        if all_reads is not None:
+            read = next((r for h in index._ancestors(row["hash"], supersedes)
+                         if (r := all_reads.get(h)) is not None), None)
+        else:
+            read = next((r for h in index._ancestors(row["hash"], supersedes)
+                         if (r := records.load_read(cfg, h)) is not None), None)
+        folder, sep, name = rel.rpartition("/")
+        if not sep:
+            folder = "."
+        if folder not in bcache:
+            bcache[folder] = rename._folder_blocked(cfg, folder, no_rename_lower, gcache)
         wanted = rename.proposed_name(work, name) if work else None
         found.append(Copy(
             path=rel, hash=row["hash"], pages=row["pages"] or 0, your_pages=row["marked_pages"] or 0,
             your_marks=row["marks"] or 0, by_author=json.loads(row["marks_by"] or "{}"),
             latest=row["marks_latest"], size=row["size"] or 0, mtime=row["mtime"] or 0,
-            library=library.holds(cfg, rel), managed=rename.blocked_reason(cfg, rel),
+            library=library.holds(cfg, rel), managed=bcache[folder],
             version=_version(read), tidy=bool(wanted) and wanted == name,
             suffixed=bool(_SUFFIX.search(PurePosixPath(name).stem)), made=None))
     return found
@@ -183,12 +228,17 @@ def _describe(copy: Copy) -> str:
 
 
 def recommend(cfg: Config, conn: sqlite3.Connection, work: dict | None, paths: list[str], *,
-              supersedes: dict[str, str | None] | None = None) -> dict:
+              supersedes: dict[str, str | None] | None = None,
+              all_reads: dict[str, dict] | None = None,
+              path_rows: dict[str, sqlite3.Row] | None = None,
+              blocked_cache: dict[str, str | None] | None = None,
+              git_cache: dict[str, bool] | None = None) -> dict:
     """The recommendation for one paper's copies: {"keep", "verdict", "summary",
     "copies": [...each copy's facts, action and why], "rename_to"}. The
     verdict: "safe" (only safe trashing), "optional" (some versions you may
     want), "merge" (marks to bring over first), "keep" (keep them all)."""
-    copies = facts(cfg, conn, work, paths, supersedes=supersedes)
+    copies = facts(cfg, conn, work, paths, supersedes=supersedes, all_reads=all_reads,
+                   path_rows=path_rows, blocked_cache=blocked_cache, git_cache=git_cache)
     if len(copies) < 2:
         return {"keep": copies[0].path if copies else None, "verdict": "keep", "summary": "", "copies": [],
                 "rename_to": None}
@@ -220,8 +270,8 @@ def recommend(cfg: Config, conn: sqlite3.Connection, work: dict | None, paths: l
                 copy.action, copy.why = KEEP, f"refs leaves it alone ({copy.managed})"
             elif copy.hash == best.hash:
                 copy.action, copy.why = TRASH, "the same file"
-            elif _contained(copy.by_author, best.by_author) and _other_draft(copy, best):
-                copy.action, copy.why = MAYBE, _other_draft(copy, best)
+            elif _contained(copy.by_author, best.by_author) and (why := _other_draft(copy, best)):
+                copy.action, copy.why = MAYBE, why
             elif _contained(copy.by_author, best.by_author):
                 copy.action = TRASH
                 copy.why = "its marks are all in the kept copy" if copy.marks else \
@@ -294,12 +344,17 @@ def _who(copy: Copy) -> str:
 
 
 def apply(cfg: Config, conn: sqlite3.Connection, work: dict, paths: list[str], *,
-          optional: bool = False) -> dict:
+          optional: bool = False,
+          supersedes: dict[str, str | None] | None = None,
+          all_reads: dict[str, dict] | None = None,
+          blocked_cache: dict[str, str | None] | None = None,
+          git_cache: dict[str, bool] | None = None) -> dict:
     """Do what the recommendation says for one paper: trash the copies marked
     "trash" (and "trash?" when `optional`), then give the kept copy its tidy
     name if that is free. Recomputed here: what the page showed is not trusted.
     Returns {"trashed": [paths], "renamed": (old, new) or None, "refused": [(path, why)]}."""
-    advice = recommend(cfg, conn, work, paths)
+    advice = recommend(cfg, conn, work, paths, supersedes=supersedes,
+                       all_reads=all_reads, blocked_cache=blocked_cache, git_cache=git_cache)
     wanted = {TRASH, MAYBE} if optional else {TRASH}
     trashed, refused = [], []
     for copy in advice["copies"]:

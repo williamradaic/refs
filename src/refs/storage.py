@@ -30,12 +30,13 @@ class DiskFile:
     mtime: float    # last-modified time
     size: int
     online_only: bool = False
+    birthtime: float = 0.0   # file creation time on macOS (falls back to mtime)
 
 
 def _normalise(rel: str) -> str:
     # macOS can hand back accented names in a decomposed form; store one form
     # (NFC) so "kőszegi" always compares equal to itself.
-    return unicodedata.normalize("NFC", rel)
+    return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
 
 
 def walk_pdfs(cfg: Config) -> Iterator[DiskFile]:
@@ -45,40 +46,59 @@ def walk_pdfs(cfg: Config) -> Iterator[DiskFile]:
     # A watched folder inside an inbox (a shared collection's) is still walked:
     # only folders met on the way down are checked.
     skipped = {str(cfg.absolute(rel)) for rel in [cfg.state_dir, *cfg.exclude_paths, *cfg.inboxes]}
+    ignore_dirs = cfg.ignore_dirs
+    root_prefix = str(cfg.dropbox_root).rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
+    need_sep_replace = os.sep != "/"
 
     for root in cfg.watched:
         top = cfg.absolute(root)
         if not top.is_dir():
             continue
-        # followlinks=False: symlinked folders are not entered, so a file is
-        # only ever seen through its one real path.
-        for folder, subfolders, files in os.walk(top, followlinks=False):
-            # Editing `subfolders` in place tells os.walk not to descend there.
-            subfolders[:] = [
-                name for name in subfolders
-                if name.lower() not in cfg.ignore_dirs
-                and os.path.join(folder, name) not in skipped
-            ]
-            for name in files:
-                if not name.lower().endswith(".pdf") or name.startswith("._"):
-                    continue
-                full = os.path.join(folder, name)
-                if full in skipped:                # a single excluded file
-                    continue
-                try:
-                    info = os.lstat(full)          # lstat: do not follow symlinks
-                except OSError:
-                    continue                       # vanished mid-scan
-                if not stat.S_ISREG(info.st_mode):
-                    continue                       # symlink or something odd
-                rel = os.path.relpath(full, cfg.dropbox_root).replace(os.sep, "/")
-                yield DiskFile(
-                    rel=_normalise(rel),
-                    inode=info.st_ino,
-                    mtime=info.st_mtime,
-                    size=info.st_size,
-                    online_only=bool(getattr(info, "st_flags", 0) & SF_DATALESS),
-                )
+        # Iterative os.scandir with follow_symlinks=False: avoids discarding
+        # DirEntry objects (like os.walk does) and avoids per-file os.path.relpath.
+        stack = [str(top)]
+        while stack:
+            folder = stack.pop()
+            try:
+                with os.scandir(folder) as entries:
+                    subdirs: list[str] = []
+                    for entry in entries:
+                        name = entry.name
+                        full = entry.path
+                        try:
+                            st = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            continue                   # vanished mid-scan
+                        mode = st.st_mode
+                        if stat.S_ISDIR(mode):
+                            if name.lower() not in ignore_dirs and full not in skipped:
+                                subdirs.append(full)
+                            continue
+                        if not stat.S_ISREG(mode):
+                            continue                   # symlink or something odd
+                        if name.startswith("._") or not name.lower().endswith(".pdf"):
+                            continue
+                        if full in skipped:            # a single excluded file
+                            continue
+                        rel = full[prefix_len:] if full.startswith(root_prefix) \
+                            else os.path.relpath(full, cfg.dropbox_root)
+                        if need_sep_replace:
+                            rel = rel.replace(os.sep, "/")
+                        yield DiskFile(
+                            rel=_normalise(rel),
+                            inode=st.st_ino,
+                            mtime=st.st_mtime,
+                            size=st.st_size,
+                            online_only=bool(getattr(st, "st_flags", 0) & SF_DATALESS),
+                            birthtime=getattr(st, "st_birthtime", st.st_mtime),
+                        )
+                    if subdirs:
+                        # Push in reverse sorted order for deterministic traversal.
+                        subdirs.sort(reverse=True)
+                        stack.extend(subdirs)
+            except OSError:
+                continue
 
 
 def sha256(cfg: Config, rel: str) -> str:

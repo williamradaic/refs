@@ -29,7 +29,8 @@ def folder(cfg: Config) -> str:
 
 def holds(cfg: Config, rel: str) -> bool:
     """Is this library-relative path inside the library folder?"""
-    return rel == folder(cfg) or rel.startswith(folder(cfg) + "/")
+    root = folder(cfg)
+    return rel == root or rel.startswith(root + "/")
 
 
 def copy_of(cfg: Config, paths: list[str]) -> str | None:
@@ -85,8 +86,12 @@ def place(cfg: Config, conn: sqlite3.Connection, rel: str, work: dict | None, *,
         raise Refused("the file is no longer there")
     target_dir = cfg.absolute(folder(cfg))
     target_dir.mkdir(parents=True, exist_ok=True)
-    on_disk = {p.name for p in target_dir.glob("*.pdf")}
-    name = name_for(cfg, rel, work, on_disk | (taken or set()))
+    # Check collisions lazily against disk (O(1)) instead of globbing the whole library folder.
+    blocked_names = taken or set()
+    current = PurePosixPath(rel).name
+    wanted = (rename.proposed_name(work, current) if work else None) or current
+    is_wp = bool(((work or {}).get("meta") or {}).get("is_working_paper"))
+    name = rename.disambiguate_dir(wanted, target_dir, is_wp, extra_taken=blocked_names)
     target = target_dir / name
     if target.exists():                                  # never overwrite
         raise Refused(f"the library already has a file called {name}")

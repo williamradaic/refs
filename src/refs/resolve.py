@@ -13,20 +13,26 @@ Two ways in:
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
+import os
 import re
 import threading
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import httpx
 from rapidfuzz import fuzz
 
+from . import venues
+
 CACHE_DIR = Path.home() / "Library" / "Caches" / "refs" / "http"
+_cache_dir_ready = False
 # A generic client name. Registries answer faster when given a contact email,
 # but none is sent unless you add one yourself (a later config option).
 USER_AGENT = "refs/0.1 (personal reference manager)"
@@ -37,9 +43,42 @@ MAX_ATTEMPTS = 6
 _pause: dict[str, float] = {"api.crossref.org": 1.05}
 _DEFAULT_PAUSE = 0.15
 _next_allowed: dict[str, float] = {}
-# Several files are processed at once, but registry requests go out one at a
-# time: Crossref answers "429 Too Many Requests" to bursts.
-_request_lock = threading.Lock()
+# Per-host rate-limit locks: held only to reserve the next slot, never across
+# network I/O or retry sleeps, so Crossref, OpenAlex, and arXiv run concurrently.
+_host_locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
+_host_locks_guard = threading.Lock()
+_http_client_lock = threading.Lock()
+_http_client: httpx.Client | None = None
+
+
+def _client() -> httpx.Client:
+    """Shared pooled httpx.Client for registry requests (reuses TCP+TLS)."""
+    global _http_client
+    if _http_client is not None:
+        return _http_client
+    with _http_client_lock:
+        if _http_client is None:
+            _http_client = httpx.Client(timeout=30, follow_redirects=True)
+        return _http_client
+
+
+def _close_http_client() -> None:
+    global _http_client
+    with _http_client_lock:
+        if _http_client is not None:
+            try:
+                _http_client.close()
+            except Exception:
+                pass
+            _http_client = None
+
+
+atexit.register(_close_http_client)
+
+
+def _host_lock(host: str) -> threading.Lock:
+    with _host_locks_guard:
+        return _host_locks[host]
 
 
 class Unavailable(Exception):
@@ -51,36 +90,83 @@ class Unavailable(Exception):
 # that registry at once instead of waiting on it.
 _BLOCK_FILE = CACHE_DIR.parent / "registry-blocks.json"
 _QUOTA_THRESHOLD = 120          # a retry-after longer than this many seconds = quota
+_block_lock = threading.Lock()
+_block_cache: tuple[tuple[int, int, int] | None, dict[str, float]] = (None, {})
+
+
+def _read_blocks() -> dict[str, float]:
+    global _block_cache
+    try:
+        st = _BLOCK_FILE.stat()
+        sig: tuple[int, int, int] | None = (st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        with _block_lock:
+            _block_cache = (None, {})
+        return {}
+    with _block_lock:
+        if _block_cache[0] == sig:
+            return dict(_block_cache[1])
+    try:
+        data = json.loads(_BLOCK_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    with _block_lock:
+        _block_cache = (sig, data)
+    return dict(data)
 
 
 def blocked_for(host: str) -> float:
     """Seconds until `host` may be used again (0 if it is usable now)."""
-    try:
-        until = json.loads(_BLOCK_FILE.read_text()).get(host, 0)
-    except (OSError, ValueError):
-        return 0.0
+    until = _read_blocks().get(host, 0)
     return max(0.0, until - time.time())
 
 
 def _block(host: str, seconds: float) -> None:
-    try:
-        blocks = json.loads(_BLOCK_FILE.read_text())
-    except (OSError, ValueError):
-        blocks = {}
-    blocks[host] = time.time() + seconds
-    _BLOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
-    _BLOCK_FILE.write_text(json.dumps(blocks))
+    global _block_cache
+    with _block_lock:
+        try:
+            blocks = json.loads(_BLOCK_FILE.read_text(encoding="utf-8"))
+            if not isinstance(blocks, dict):
+                blocks = {}
+        except (OSError, ValueError):
+            blocks = {}
+        blocks[host] = time.time() + seconds
+        _BLOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _BLOCK_FILE.with_name(f".{_BLOCK_FILE.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            tmp.write_text(json.dumps(blocks), encoding="utf-8")
+            tmp.replace(_BLOCK_FILE)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        try:
+            st = _BLOCK_FILE.stat()
+            _block_cache = ((st.st_ino, st.st_size, st.st_mtime_ns), blocks)
+        except OSError:
+            _block_cache = (None, blocks)
 
 
-_email_cache: list[str] = []
+_email_cache: tuple[tuple[str, int, int, int] | None, str] = (None, "")
 
 
 def _contact_email() -> str:
-    """Read the optional contact email once per run."""
-    if not _email_cache:
-        from .config import contact_email
-        _email_cache.append(contact_email())
-    return _email_cache[0]
+    """Read the optional contact email, invalidating automatically if config.toml changes."""
+    global _email_cache
+    from .config import config_path, contact_email
+
+    cfg_file = config_path()
+    try:
+        st = cfg_file.stat()
+        sig: tuple[str, int, int, int] | None = (str(cfg_file), st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        sig = (str(cfg_file), 0, 0, 0)
+    if _email_cache[0] == sig:
+        return _email_cache[1]
+    val = contact_email()
+    _email_cache = (sig, val)
+    return val
 
 
 @dataclass
@@ -113,65 +199,102 @@ class Record:
 
 # --- HTTP with an on-disk cache -------------------------------------------------
 
+def _write_cache(cached: Path, data: bytes) -> None:
+    global _cache_dir_ready
+    if not _cache_dir_ready:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        _cache_dir_ready = True
+    tmp = cached.with_name(f".{cached.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(cached)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _get(url: str, params: dict | None = None, *, refresh: bool = False) -> httpx.Response | None:
     """GET a URL, returning None on 404. Successful bodies are cached forever
     unless `refresh=True` (used by updates.py to re-check working papers)."""
     key = hashlib.sha1((url + json.dumps(params or {}, sort_keys=True)).encode()).hexdigest()
     cached = CACHE_DIR / key
-    if not refresh and cached.exists():
-        body = cached.read_bytes()
-        if body == b"404":
-            return None
-        return httpx.Response(200, content=body)
+    if not refresh:
+        try:
+            body = cached.read_bytes()
+        except FileNotFoundError:
+            body = None
+        if body is not None:
+            if body == b"404":
+                return None
+            return httpx.Response(200, content=body)
 
     host = httpx.URL(url).host
     if blocked_for(host):
         raise Unavailable(host)
     email = _contact_email()
     agent = f"{USER_AGENT[:-1]}; mailto:{email})" if email else USER_AGENT
-    with _request_lock:
-        for attempt in range(MAX_ATTEMPTS):
-            # Wait until this host may be asked again.
-            time.sleep(max(0.0, _next_allowed.get(host, 0.0) - time.monotonic()))
-            response = httpx.get(url, params=params, headers={"User-Agent": agent},
-                                 timeout=30, follow_redirects=True)
-            # "x-rate-limit-limit: 1" with "x-rate-limit-interval: 1s" means one
-            # request per second: space requests accordingly, plus a margin.
-            limit = response.headers.get("x-rate-limit-limit", "")
-            interval = response.headers.get("x-rate-limit-interval", "").rstrip("s")
-            if limit.isdigit() and interval.replace(".", "", 1).isdigit() and int(limit) > 0:
+    hlock = _host_lock(host)
+    http = _client()
+    for attempt in range(MAX_ATTEMPTS):
+        # Reserve the next allowed slot for this host under the per-host lock,
+        # then sleep and perform network I/O outside the lock.
+        with hlock:
+            now = time.monotonic()
+            slot = max(now, _next_allowed.get(host, 0.0))
+            _next_allowed[host] = slot + _pause.get(host, _DEFAULT_PAUSE)
+        wait = slot - now
+        if wait > 0:
+            time.sleep(wait)
+        if blocked_for(host):
+            raise Unavailable(host)
+        response = http.get(url, params=params, headers={"User-Agent": agent})
+        # "x-rate-limit-limit: 1" with "x-rate-limit-interval: 1s" means one
+        # request per second: space requests accordingly, plus a margin.
+        limit = response.headers.get("x-rate-limit-limit", "")
+        interval = response.headers.get("x-rate-limit-interval", "").rstrip("s")
+        if limit.isdigit() and interval.replace(".", "", 1).isdigit() and int(limit) > 0:
+            with hlock:
                 _pause[host] = float(interval) / int(limit) * 1.05
-            _next_allowed[host] = time.monotonic() + _pause.get(host, _DEFAULT_PAUSE)
-            # Rate limit or temporary outage: wait (as long as the server asks,
-            # otherwise 2, 4, 8, ... seconds) and try again.
-            asked = response.headers.get("retry-after", "")
-            if response.status_code == 429 and asked.isdigit() and int(asked) > _QUOTA_THRESHOLD:
-                _block(host, int(asked))               # quota used up: do not wait for it
-                raise Unavailable(host)
-            if response.status_code in {429, 500, 502, 503, 504} and attempt < MAX_ATTEMPTS - 1:
-                time.sleep(min(float(asked) if asked.isdigit() else 2 ** (attempt + 1), 60))
-                continue
-            break
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        # Rate limit or temporary outage: wait (as long as the server asks,
+        # otherwise 2, 4, 8, ... seconds) and try again.
+        asked = response.headers.get("retry-after", "")
+        if response.status_code == 429 and asked.isdigit() and int(asked) > _QUOTA_THRESHOLD:
+            _block(host, int(asked))               # quota used up: do not wait for it
+            raise Unavailable(host)
+        if response.status_code in {429, 500, 502, 503, 504} and attempt < MAX_ATTEMPTS - 1:
+            time.sleep(min(float(asked) if asked.isdigit() else 2 ** (attempt + 1), 60))
+            continue
+        break
     if response.status_code == 404:
-        cached.write_bytes(b"404")     # remember misses too
+        _write_cache(cached, b"404")     # remember misses too
         return None
-    response.raise_for_status()         # other errors are not cached
-    cached.write_bytes(response.content)
+    response.raise_for_status()          # other errors are not cached
+    _write_cache(cached, response.content)
     return response
 
 
 # --- Crossref ---------------------------------------------------------------------
 
+_TAGS_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
+_TRAIL_FOOTNOTE_RE = re.compile(r"\s*[*†‡]+$")
+_CHAPTER_PREFIX_RE = re.compile(r"^Chapter\s+\d+[.:]?\s+", re.IGNORECASE)
+_OPENALEX_PUNCT_RE = re.compile(r"[^\w\s]")
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+_SUBTITLE_RE = re.compile(r"[:?]")
+
+
 def _strip_tags(text: str) -> str:
     """Crossref titles and abstracts can contain markup such as <i> or <jats:p>."""
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()
+    if "<" in text:
+        text = _TAGS_RE.sub(" ", text)
+    return _WS_RE.sub(" ", text).strip()
 
 
 def _clean_title(title: str) -> str:
     """Remove publisher debris: a footnote star at the end, "Chapter 16" at the start."""
-    title = re.sub(r"\s*[*†‡]+$", "", title)
-    return re.sub(r"^Chapter\s+\d+[.:]?\s+", "", title, flags=re.IGNORECASE).strip()
+    title = _TRAIL_FOOTNOTE_RE.sub("", title)
+    return _CHAPTER_PREFIX_RE.sub("", title).strip()
 
 
 def _from_crossref(msg: dict) -> Record:
@@ -259,13 +382,13 @@ def by_arxiv(arxiv_id: str, *, refresh: bool = False) -> Record | None:
         authors.append({"given": given, "family": family})
     published = entry.findtext("a:published", "", _ATOM)
     return Record(
-        title=re.sub(r"\s+", " ", entry.findtext("a:title", "", _ATOM)).strip(),
+        title=_WS_RE.sub(" ", entry.findtext("a:title", "", _ATOM)).strip(),
         authors=authors,
         year=int(published[:4]) if published[:4].isdigit() else None,
         venue="arXiv",
         type="preprint",
         doi=f"10.48550/arxiv.{arxiv_id}",
-        abstract=re.sub(r"\s+", " ", entry.findtext("a:summary", "", _ATOM)).strip() or None,
+        abstract=_WS_RE.sub(" ", entry.findtext("a:summary", "", _ATOM)).strip() or None,
         source="arxiv",
     )
 
@@ -300,8 +423,8 @@ PUBLISHED_TYPES = {"journal-article", "book", "book-chapter", "monograph", "edit
                    "reference-book", "proceedings-article"}
 
 
-_PREPRINT_DOI_PREFIXES = ("10.2139/ssrn", "10.3386/", "10.48550/", "10.1920/wp", "10.31235/", "10.21203/")
-_PREPRINT_VENUE_RE = re.compile(r"ssrn|working paper|discussion paper|arxiv|repec|preprint", re.I)
+_PREPRINT_DOI_PREFIXES = venues.PREPRINT_DOI_PREFIXES
+_PREPRINT_VENUE_RE = venues.PREPRINT_VENUE_RE
 
 
 def is_published(record: Record) -> bool:
@@ -355,7 +478,7 @@ def search_crossref(title: str, surnames: list[str], year: int | None,
 
 def search_openalex(title: str, *, refresh: bool = False) -> list[Record]:
     # OpenAlex treats commas and some punctuation as query syntax; send plain words.
-    plain = re.sub(r"[^\w\s]", " ", title)
+    plain = _OPENALEX_PUNCT_RE.sub(" ", title)
     response = _get("https://api.openalex.org/works", {"search": plain, "per-page": 8},
                     refresh=refresh)
     if response is None:
@@ -367,24 +490,29 @@ def search_openalex(title: str, *, refresh: bool = False) -> list[Record]:
 
 def _plain(text: str) -> str:
     """Lowercase letters and digits only, accents removed: for comparing titles."""
-    text = unicodedata.normalize("NFKD", text)
-    text = "".join(ch for ch in text if not unicodedata.combining(ch))
-    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+    if not text.isascii():
+        text = unicodedata.normalize("NFKD", text)
+        text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return _NON_ALNUM_RE.sub(" ", text.lower()).strip()
 
 
-def title_similarity(a: str, b: str) -> float:
+def title_similarity(a: str, b: str, *, _plain_a: str | None = None, _plain_b: str | None = None) -> float:
     """0 to 100. Also compares main titles alone, since subtitles are often dropped."""
-    full = fuzz.ratio(_plain(a), _plain(b))
-    main_a, main_b = _plain(re.split(r"[:?]", a)[0]), _plain(re.split(r"[:?]", b)[0])
-    if min(len(main_a), len(main_b)) >= 20:        # short main titles are not distinctive
-        full = max(full, fuzz.ratio(main_a, main_b) - 3)   # small penalty for ignoring subtitle
+    pa = _plain(a) if _plain_a is None else _plain_a
+    pb = _plain(b) if _plain_b is None else _plain_b
+    full = fuzz.ratio(pa, pb)
+    if ":" in a or "?" in a or ":" in b or "?" in b:
+        main_a = _plain(_SUBTITLE_RE.split(a, maxsplit=1)[0])
+        main_b = _plain(_SUBTITLE_RE.split(b, maxsplit=1)[0])
+        if min(len(main_a), len(main_b)) >= 20:        # short main titles are not distinctive
+            full = max(full, fuzz.ratio(main_a, main_b) - 3)   # small penalty for ignoring subtitle
     return full
 
 
 def surname_overlap(printed: list[str], registry: list[str]) -> float:
     """Share of printed surnames found in the registry record (fuzzy, accent-blind)."""
-    printed_plain = [_plain(s) for s in printed if _plain(s)]
-    registry_plain = [_plain(s) for s in registry if _plain(s)]
+    printed_plain = [p for s in printed if (p := _plain(s))]
+    registry_plain = [r for s in registry if (r := _plain(s))]
     if not printed_plain or not registry_plain:
         return 0.0
     hits = sum(
@@ -407,28 +535,30 @@ class Match:
     accepted: bool
 
 
-def check(record: Record, title: str, surnames: list[str], year: int | None) -> Match:
-    if not record.authors and record.doi:          # Crossref gap: borrow from OpenAlex
-        record.authors = _openalex_authors(record.doi)
-        record.authors_source = "openalex" if record.authors else ""
-    sim = title_similarity(title, record.title)
+def check(record: Record, title: str, surnames: list[str], year: int | None, *,
+          refresh: bool = False) -> Match:
+    printed, registered = _plain(title), _plain(record.title)
+    sim = title_similarity(title, record.title, _plain_a=printed, _plain_b=registered)
     # Some registry titles have the first footnote glued on ("A model of investor
     # sentiment1We are grateful to..."). If the registry title begins with the
     # printed title and then runs on, it is the same paper: keep the printed title.
-    printed, registered = _plain(title), _plain(record.title)
     if len(printed) >= 15 and registered.startswith(printed) and len(registered) > 1.3 * len(printed):
         record.title, record.title_source, sim = title, "pdf", 97.0
+    # A "Reply" or "Comment" shares its title with the paper it answers.
+    is_reply_mismatch = bool(_REPLY_RE.match(record.title) and not _REPLY_RE.match(title))
+    # Only borrow missing Crossref authors from OpenAlex when the title actually matches,
+    # avoiding live OpenAlex requests for unrelated search candidates.
+    if not record.authors and record.doi and not is_reply_mismatch and sim >= 90:
+        record.authors = _openalex_authors(record.doi, refresh=refresh)
+        record.authors_source = "openalex" if record.authors else ""
     overlap = surname_overlap(surnames, record.surnames)
     gap = abs(record.year - year) if (record.year and year) else None
-    accepted = (
+    accepted = (not is_reply_mismatch) and (
         # Normal case: title agrees and at least half the printed authors are there.
         (sim >= 90 and overlap >= 0.5)
         # No authors legible on the PDF: demand a near-exact title and the same year.
         or (not surnames and sim >= 96 and gap is not None and gap <= 1)
     )
-    # A "Reply" or "Comment" shares its title with the paper it answers.
-    if _REPLY_RE.match(record.title) and not _REPLY_RE.match(title):
-        accepted = False
     return Match(record, sim, overlap, gap, accepted)
 
 

@@ -31,9 +31,7 @@ class Check:
     fix: str = ""
 
 
-def _home(path: Path | str) -> str:
-    text, home = str(path), str(Path.home())
-    return "~" + text[len(home):] if text.startswith(home) else text
+_home = config.short_home
 
 
 def checks(online: bool = True) -> list[Check]:
@@ -67,103 +65,119 @@ def checks(online: bool = True) -> list[Check]:
     # The index and what it holds.
     conn = None
     try:
-        conn = index.connect(cfg)
-        pdfs = conn.execute("SELECT COUNT(DISTINCT hash) FROM paths").fetchone()[0]
-        unread = conn.execute("SELECT COUNT(*) FROM files WHERE status IS NULL "
-                              "AND hash IN (SELECT hash FROM paths)").fetchone()[0]
-        out.append(Check(OK if pdfs else WARN, "index",
-                         f"{pdfs:,} PDF{'' if pdfs == 1 else 's'}, {unread:,} not identified "
-                         f"({_home(cfg.index_db)})",
-                         "" if pdfs else "run `refs scan`"))
-    except Exception as error:                          # noqa: BLE001 (report, do not crash)
-        out.append(Check(BAD, "index", f"cannot open {_home(cfg.index_db)}: {error}",
-                         "delete the index file; `refs scan` rebuilds it"))
+        try:
+            conn = index.connect(cfg)
+            pdfs = conn.execute("SELECT COUNT(DISTINCT hash) FROM paths").fetchone()[0]
+            unread = conn.execute("SELECT COUNT(*) FROM files WHERE status IS NULL "
+                                  "AND hash IN (SELECT hash FROM paths)").fetchone()[0]
+            out.append(Check(OK if pdfs else WARN, "index",
+                             f"{pdfs:,} PDF{'' if pdfs == 1 else 's'}, {unread:,} not identified "
+                             f"({_home(cfg.index_db)})",
+                             "" if pdfs else "run `refs scan`"))
+        except Exception as error:                          # noqa: BLE001 (report, do not crash)
+            out.append(Check(BAD, "index", f"cannot open {_home(cfg.index_db)}: {error}",
+                             "delete the index file; `refs scan` rebuilds it"))
 
-    # Data written by a newer refs (records.SCHEMA).
-    state = cfg.absolute(cfg.state_dir)
-    newer = 0
-    for file in [*(state / "works").glob("*.json"), state / "review.json"]:
-        data = records.read_json(file) if file.is_file() else None
-        newer += bool(data and int(data.get("schema", 0)) > records.SCHEMA)
-    if newer:
-        out.append(Check(BAD, "data", f"{newer} records were written by a newer refs",
-                         "update: `uv tool upgrade refs`"))
+        # Data written by a newer refs (records.SCHEMA).
+        state = cfg.absolute(cfg.state_dir)
+        newer = 0
+        works_dir = state / "works"
+        try:
+            with os.scandir(works_dir) as entries:
+                for entry in entries:
+                    if entry.name.endswith(".json") and entry.is_file():
+                        data = records.read_json(Path(entry.path))
+                        newer += bool(data and int(data.get("schema", 0)) > records.SCHEMA)
+        except FileNotFoundError:
+            pass
+        review_file = state / "review.json"
+        if review_file.is_file():
+            data = records.read_json(review_file)
+            newer += bool(data and int(data.get("schema", 0)) > records.SCHEMA)
+        if newer:
+            out.append(Check(BAD, "data", f"{newer} records were written by a newer refs",
+                             "update: `uv tool upgrade refs`"))
 
-    # The API key.
-    status = "environment" if os.environ.get("ANTHROPIC_API_KEY") else ("set" if keys.get_api_key() else "missing")
-    if status == "missing":
-        out.append(Check(BAD, "API key", "none: new PDFs are indexed but not read",
-                         "settings page, or `refs setup-key`"))
-    else:
-        where = "ANTHROPIC_API_KEY" if status == "environment" else "the Keychain"
-        problem = keys.problem_with(keys.get_api_key() or "") if online else None
-        out.append(Check(WARN if problem else OK, "API key",
-                         f"in {where}" + (f", but {problem}" if problem else ", accepted by Anthropic" if online else ""),
-                         "replace it on the settings page" if problem else ""))
+        # The API key.
+        env_key = os.environ.get("ANTHROPIC_API_KEY")
+        api_key = env_key or keys.get_api_key()
+        if not api_key:
+            out.append(Check(BAD, "API key", "none: new PDFs are indexed but not read",
+                             "settings page, or `refs setup-key`"))
+        else:
+            where = "ANTHROPIC_API_KEY" if env_key else "the Keychain"
+            problem = keys.problem_with(api_key) if online else None
+            out.append(Check(WARN if problem else OK, "API key",
+                             f"in {where}" + (f", but {problem}" if problem else ", accepted by Anthropic" if online else ""),
+                             "replace it on the settings page" if problem else ""))
 
-    # Spending this month.
-    if conn is not None:
-        read, ask = budget.spent_this_month(conn), asking.spent_this_month(conn)
-        full = read >= cfg.read_monthly_cap
-        out.append(Check(WARN if full else OK, "spending",
-                         f"reading ${read:.2f} of ${cfg.read_monthly_cap:.2f} this month; "
-                         f"asking ${ask:.2f} of ${cfg.ask_monthly_cap:.2f}",
-                         "raise read_monthly_cap on the settings page" if full else ""))
+        # Spending this month.
+        if conn is not None:
+            read, ask = budget.spent_this_month(conn), asking.spent_this_month(conn)
+            full = read >= cfg.read_monthly_cap
+            out.append(Check(WARN if full else OK, "spending",
+                             f"reading ${read:.2f} of ${cfg.read_monthly_cap:.2f} this month; "
+                             f"asking ${ask:.2f} of ${cfg.ask_monthly_cap:.2f}",
+                             "raise read_monthly_cap on the settings page" if full else ""))
 
-    # Notes.
-    if cfg.obsidian_vault is None:
-        out.append(Check(OK, "notes", "off (no Obsidian vault set)"))
-    else:
-        out.append(Check(OK if notes.enabled(cfg) else WARN, "notes",
-                         _home(notes.folder(cfg)) if notes.enabled(cfg) else
-                         f"{_home(cfg.obsidian_vault)} is not an Obsidian vault",
-                         "" if notes.enabled(cfg) else "choose the vault on the settings page"))
+        # Notes.
+        if cfg.obsidian_vault is None:
+            out.append(Check(OK, "notes", "off (no Obsidian vault set)"))
+        else:
+            notes_ok = notes.enabled(cfg)
+            out.append(Check(OK if notes_ok else WARN, "notes",
+                             _home(notes.folder(cfg)) if notes_ok else
+                             f"{_home(cfg.obsidian_vault)} is not an Obsidian vault",
+                             "" if notes_ok else "choose the vault on the settings page"))
 
-    # The search model (downloaded once).
-    model_here = embed.CACHE_DIR.is_dir() and any(embed.CACHE_DIR.iterdir())
-    out.append(Check(OK if model_here else WARN, "search model",
-                     cfg.embedding_model + ("" if model_here else ": not downloaded yet"),
-                     "" if model_here else "the next scan downloads it (about 70 MB)"))
+        # The search model (downloaded once).
+        model_here = embed.CACHE_DIR.is_dir() and any(embed.CACHE_DIR.iterdir())
+        out.append(Check(OK if model_here else WARN, "search model",
+                         cfg.embedding_model + ("" if model_here else ": not downloaded yet"),
+                         "" if model_here else "the next scan downloads it (about 70 MB)"))
 
-    # The background service and the page.
-    loaded = service.is_loaded()
-    answering = _answers(service.PORT) if online else None
-    if loaded and service.outdated():
-        out.append(Check(WARN, "service", "set up by an older refs (runs slower than it should)",
-                         "`refs service restart` updates it"))
-    elif loaded:
-        out.append(Check(OK if answering is not False else BAD, "service",
-                         f"running at login; http://refs.localhost:{service.PORT}"
-                         + (" answers" if answering else " does NOT answer" if answering is False else ""),
-                         "" if answering is not False else f"see {_home(service.LOG)}; `refs service restart`"))
-    else:
-        out.append(Check(WARN, "service", "not running in the background",
-                         "`refs service install` starts it now and at login"))
-    # The agent skill (optional): a copy older than this refs should be refreshed.
-    from . import agents
-    states = agents.status()
-    old = [name for name, _, state in states if state == "old"]
-    have = [name for name, _, state in states if state in {"current", "linked"}]
-    if old:
-        out.append(Check(WARN, "agent skill", f"out of date for {', '.join(old)}", "`refs skill install`"))
-    elif have:
-        out.append(Check(OK, "agent skill", f"installed for {', '.join(have)}"))
-    else:
-        out.append(Check(OK, "agent skill", "not installed (optional): `refs skill install` "
-                                            "teaches Claude Code and Codex to use refs"))
-    out.append(Check(OK, "log", _home(service.LOG)))
-    if conn is not None:
-        conn.close()
-    return out
+        # The background service and the page.
+        loaded = service.is_loaded()
+        answering = _answers(service.PORT) if online else None
+        if loaded and service.outdated():
+            out.append(Check(WARN, "service", "set up by an older refs (runs slower than it should)",
+                             "`refs service restart` updates it"))
+        elif loaded:
+            out.append(Check(OK if answering is not False else BAD, "service",
+                             f"running at login; http://refs.localhost:{service.PORT}"
+                             + (" answers" if answering else " does NOT answer" if answering is False else ""),
+                             "" if answering is not False else f"see {_home(service.LOG)}; `refs service restart`"))
+        else:
+            out.append(Check(WARN, "service", "not running in the background",
+                             "`refs service install` starts it now and at login"))
+        # The agent skill (optional): a copy older than this refs should be refreshed.
+        from . import agents
+        states = agents.status()
+        old = [name for name, _, state in states if state == "old"]
+        have = [name for name, _, state in states if state in {"current", "linked"}]
+        if old:
+            out.append(Check(WARN, "agent skill", f"out of date for {', '.join(old)}", "`refs skill install`"))
+        elif have:
+            out.append(Check(OK, "agent skill", f"installed for {', '.join(have)}"))
+        else:
+            out.append(Check(OK, "agent skill", "not installed (optional): `refs skill install` "
+                                                "teaches Claude Code and Codex to use refs"))
+        out.append(Check(OK, "log", _home(service.LOG)))
+        return out
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def _answers(port: int) -> bool:
     """Does refs (not something else) answer on this port?"""
-    import httpx
+    import json
+    import urllib.request
     try:
-        response = httpx.get(f"http://127.0.0.1:{port}/api/changes", timeout=2,
-                             headers={"Host": "localhost"})
-        return response.status_code == 200 and "generation" in response.json()
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/changes",
+                                     headers={"Host": "localhost"})
+        with urllib.request.urlopen(req, timeout=2) as response:
+            return response.status == 200 and "generation" in json.loads(response.read())
     except Exception:                                   # noqa: BLE001 (not answering)
         return False
 

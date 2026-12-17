@@ -64,10 +64,18 @@ _ID_PATTERNS = [
     re.compile(r"^\d{4}\.\d{4,5}(v\d+)?$"),           # arXiv
     re.compile(r"^(18|19|20)\d{2}$"),                 # a year
 ]
-_VOWELS = set("aeiouy")
+_VOWELS = frozenset("aeiouy")
 
 
-def is_lookup(word: str, surnames: set[str] = frozenset()) -> bool:
+def strip_force(words: list[str]) -> tuple[list[str], bool]:
+    """A leading "?" (alone or on the first word) means: ask, whatever the signals say."""
+    if words and words[0].startswith("?"):
+        first = words[0][1:]
+        return ([first] if first else []) + words[1:], True
+    return words, False
+
+
+def is_lookup(word: str, surnames: set[str] | frozenset[str] = frozenset()) -> bool:
     """Is this word an identifier or a name rather than an ordinary word?
 
     `surnames` is the set of author surnames in the library (lowercase), so
@@ -76,12 +84,13 @@ def is_lookup(word: str, surnames: set[str] = frozenset()) -> bool:
     w = word.lower().strip(".,;:!?\"'()")
     if not w:
         return True
-    if any(p.match(w) for p in _ID_PATTERNS):
-        return True
     if w in surnames:
         return True
+    # Every pattern in _ID_PATTERNS requires a digit: skip them on pure words.
+    if not w.isalpha() and any(p.match(w) for p in _ID_PATTERNS):
+        return True
     # Author initials ("blp", "ddk"): short and without vowels.
-    return 2 <= len(w) <= 5 and w.isalpha() and not (set(w) & _VOWELS)
+    return 2 <= len(w) <= 5 and w.isalpha() and _VOWELS.isdisjoint(w)
 
 
 # --- Does the query describe a paper? ---------------------------------------------
@@ -95,7 +104,7 @@ FILLER = {
 }
 
 
-def sentence_like(terms: list[str], surnames: set[str] = frozenset()) -> bool:
+def sentence_like(terms: list[str], surnames: set[str] | frozenset[str] = frozenset()) -> bool:
     """True when the query reads like a description, not a lookup.
 
     It needs at least two content words (neither identifiers, names, nor
@@ -103,9 +112,13 @@ def sentence_like(terms: list[str], surnames: set[str] = frozenset()) -> bool:
     such as "on" or "about": "IO paper on ice cream" and "salience tax
     experiment" qualify; "blp", "chetty 2009", "present bias" do not.
     """
-    words = [t.lstrip("?") for t in terms if t.lstrip("?")]
-    content = [w for w in words if w.lower() not in FILLER and not is_lookup(w, surnames)]
-    if len(content) < 2:
-        return False
-    has_filler = any(w.lower() in FILLER for w in words)
-    return len(words) >= 3 or has_filler
+    words = [stripped for t in terms if (stripped := t.lstrip("?"))]
+    content = 0
+    has_filler = False
+    for w in words:
+        wl = w.lower()
+        if wl in FILLER:
+            has_filler = True
+        elif not is_lookup(w, surnames):
+            content += 1
+    return content >= 2 and (len(words) >= 3 or has_filler)

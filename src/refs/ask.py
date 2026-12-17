@@ -31,15 +31,17 @@ import hashlib
 import json
 import re
 import sqlite3
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
-import anthropic
-from pydantic import BaseModel
-
-from . import index, keys, llm, pipeline, query
+from . import index, llm, query
 from .config import Config
+from .query import strip_force  # noqa: F401 (re-exported for callers & tests)
+
+if TYPE_CHECKING:
+    import anthropic
 
 MODEL = llm.MODEL           # claude-haiku-5-5
 EFFORT = "low"              # ranking 40 short entries needs little thinking
@@ -48,6 +50,7 @@ MAX_MATCHES = 10
 UNSURE_BELOW = 0.72         # best cosine similarity below this: a weak match
 FLAT_MARGIN = 0.02          # best minus fifth best below this: no clear winner
 ESTIMATED_COST = 0.001      # a generous guess at one call, for the monthly cap
+_WS_RE = re.compile(r"\s+")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS asks (
@@ -57,6 +60,7 @@ CREATE TABLE IF NOT EXISTS asks (
     answer  TEXT NOT NULL,          -- JSON list of [item id, why]
     cost    REAL NOT NULL           -- dollars, at list price
 );
+CREATE INDEX IF NOT EXISTS asks_created ON asks(created);
 """
 
 SYSTEM = """\
@@ -70,14 +74,36 @@ finance, RDD = regression discontinuity, and so on). For each match, `why` says 
 in at most twelve words what about it fits the description.\
 """
 
-
-class Pick(BaseModel):
-    id: str          # the candidate's number, as in "[7]"
-    why: str
+_models_lock = threading.Lock()
+_models_cache: tuple[type, type] | None = None
 
 
-class Ranking(BaseModel):
-    matches: list[Pick]
+def _ranking_models() -> tuple[type, type]:
+    global _models_cache
+    if _models_cache is not None:
+        return _models_cache
+    with _models_lock:
+        if _models_cache is not None:
+            return _models_cache
+        from pydantic import BaseModel
+
+        class Pick(BaseModel):
+            id: str          # the candidate's number, as in "[7]"
+            why: str
+
+        class Ranking(BaseModel):
+            matches: list[Pick]
+
+        _models_cache = (Pick, Ranking)
+        return _models_cache
+
+
+def __getattr__(name: str):
+    if name == "Pick":
+        return _ranking_models()[0]
+    if name == "Ranking":
+        return _ranking_models()[1]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 @dataclass
@@ -94,13 +120,6 @@ class Outcome:
 
 
 # --- Deciding ---------------------------------------------------------------------
-
-def strip_force(words: list[str]) -> tuple[list[str], bool]:
-    """A leading "?" (alone or on the first word) means: ask, whatever the signals say."""
-    if words and words[0].startswith("?"):
-        first = words[0][1:]
-        return ([first] if first else []) + words[1:], True
-    return words, False
 
 
 def unsure(report: dict) -> bool:
@@ -129,7 +148,7 @@ def _summary(text: str | None, limit: int = 300) -> str:
     """The first sentence or two of a summary, at most about `limit` characters."""
     if not text:
         return ""
-    text = re.sub(r"\s+", " ", text).strip()
+    text = _WS_RE.sub(" ", text).strip()
     if len(text) <= limit:
         return text
     cut = text.rfind(". ", 0, limit)
@@ -152,7 +171,7 @@ def _line(number: int, item: dict) -> str:
 
 def _confidential(cfg: Config, item: dict) -> bool:
     return item["status"] == "confidential" or any(
-        pipeline._is_confidential(cfg, loc["path"]) for loc in item["locations"])
+        cfg.is_confidential(loc["path"]) for loc in item["locations"])
 
 
 def _key(text: str, filters: dict, shortlist: list[dict]) -> str:
@@ -165,7 +184,7 @@ def _key(text: str, filters: dict, shortlist: list[dict]) -> str:
 
 def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dict[str, str],
            *, mode: str = "auto", keep: Callable[[dict], bool] = lambda item: True,
-           api: anthropic.Anthropic | None = None) -> Outcome:
+           api: "anthropic.Anthropic | None" = None) -> Outcome:
     """Local search, then Haiku if `mode` and the signals say so.
 
     mode "off" never asks, "auto" asks when both signals hold (and config
@@ -174,20 +193,28 @@ def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dic
     replaces the real client (tests).
     """
     report: dict = {}
-    local = [i for i in index.search(conn, terms, filters, limit=None, semantic=True, report=report)
+    search_cache: dict = {}
+    local = [i for i in index.search(conn, terms, filters, limit=None, semantic=True,
+                                     report=report, _cache=search_cache)
              if keep(i)]
     outcome = Outcome(results=local, report=report)
     if not terms or mode == "off":
         return outcome
     if mode == "auto":
-        if cfg.ask == "never":
+        if cfg.ask == "never" or not unsure(report):
             return outcome
-        if not (query.sentence_like(terms, index.surnames(conn)) and unsure(report)):
+        known_surnames = search_cache.get("surnames")
+        if known_surnames is None:
+            known_surnames = index.surnames(conn)
+            search_cache["surnames"] = known_surnames
+        if not query.sentence_like(terms, known_surnames):
             return outcome
 
     # The shortlist: a wider local search (any word may match, no similarity
     # cut-off), minus what the caller hides and what must never reach an LLM.
-    wide = [i for i in index.search(conn, terms, filters, limit=None, semantic=True, wide=True)
+    # Reuses search_cache so surnames and ONNX embeddings never compute twice.
+    wide = [i for i in index.search(conn, terms, filters, limit=None, semantic=True,
+                                    wide=True, _cache=search_cache)
             if keep(i) and not _confidential(cfg, i)][:SHORTLIST]
     if not wide:
         outcome.message = "nothing in the library to ask about"
@@ -199,7 +226,7 @@ def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dic
     try:
         saved = conn.execute("SELECT answer FROM asks WHERE key=?", (key,)).fetchone()
     except sqlite3.OperationalError:
-        conn.execute(SCHEMA.strip())
+        conn.executescript(SCHEMA)
         saved = None
     if saved is not None:
         picks = json.loads(saved["answer"])
@@ -210,10 +237,14 @@ def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dic
                                "is reached (ask_monthly_cap in config.toml)")
             return outcome
         if api is None:
-            if not keys.get_api_key():
+            from . import keys
+            api_key = keys.get_api_key()
+            if not api_key:
                 outcome.message = "not asking Haiku: no API key (run `refs setup-key`)"
                 return outcome
-            api = llm.client()
+            api = llm.client(api_key=api_key)
+        import anthropic
+        _, Ranking = _ranking_models()
         prompt = (f"<description>{text}</description>\n\n<candidates>\n"
                   + "\n".join(_line(n, item) for n, item in enumerate(wide, 1))
                   + "\n</candidates>")
@@ -261,7 +292,11 @@ def _record(conn: sqlite3.Connection, key: str, text: str, picks: list, cost: fl
     A failed call is stored under a key no search will look up again."""
     created = datetime.now(timezone.utc).isoformat(timespec="seconds")
     stored_key = key if save else f"failed:{key}:{created}"
-    conn.execute(SCHEMA.strip())
-    conn.execute("INSERT OR REPLACE INTO asks VALUES (?,?,?,?,?)",
-                 (stored_key, created, text, json.dumps(picks, ensure_ascii=False), cost))
+    try:
+        conn.execute("INSERT OR REPLACE INTO asks VALUES (?,?,?,?,?)",
+                     (stored_key, created, text, json.dumps(picks, ensure_ascii=False), cost))
+    except sqlite3.OperationalError:
+        conn.executescript(SCHEMA)
+        conn.execute("INSERT OR REPLACE INTO asks VALUES (?,?,?,?,?)",
+                     (stored_key, created, text, json.dumps(picks, ensure_ascii=False), cost))
     conn.commit()

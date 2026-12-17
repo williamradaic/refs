@@ -16,7 +16,9 @@ import shutil
 import sqlite3
 import tempfile
 import unicodedata
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 from .config import Config
 
@@ -29,19 +31,30 @@ _TYPES = {
 }
 
 
-def snapshot(zotero_dir: Path) -> sqlite3.Connection:
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
+_YEAR_RE = re.compile(r"\b(1[5-9]\d\d|20\d\d)\b")
+
+
+@contextmanager
+def snapshot(zotero_dir: Path) -> Iterator[sqlite3.Connection]:
     """Open a private copy of zotero.sqlite, so Zotero itself is never touched."""
-    folder = Path(tempfile.mkdtemp(prefix="refs-zotero-"))
-    for name in ("zotero.sqlite", "zotero.sqlite-wal", "zotero.sqlite-shm"):
-        if (zotero_dir / name).exists():
-            shutil.copy2(zotero_dir / name, folder / name)
-    conn = sqlite3.connect(folder / "zotero.sqlite")
-    conn.row_factory = sqlite3.Row
-    return conn
+    with tempfile.TemporaryDirectory(prefix="refs-zotero-") as tmp:
+        folder = Path(tmp)
+        for name in ("zotero.sqlite", "zotero.sqlite-wal", "zotero.sqlite-shm"):
+            src = zotero_dir / name
+            if src.exists():
+                shutil.copy2(src, folder / name)
+        conn = sqlite3.connect(folder / "zotero.sqlite")
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+        finally:
+            conn.close()
 
 
 def _strip_html(text: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()
+    return _WS_RE.sub(" ", _HTML_TAG_RE.sub(" ", text)).strip()
 
 
 def read_items(conn: sqlite3.Connection) -> list[dict]:
@@ -88,8 +101,10 @@ def read_items(conn: sqlite3.Connection) -> list[dict]:
 
     for row in conn.execute(f"SELECT parentItemID, note FROM itemNotes "
                             f"WHERE parentItemID IS NOT NULL AND itemID {live}"):
-        if row["parentItemID"] in items and _strip_html(row["note"]):
-            items[row["parentItemID"]]["notes"].append(_strip_html(row["note"]))
+        if row["parentItemID"] in items:
+            cleaned = _strip_html(row["note"])
+            if cleaned:
+                items[row["parentItemID"]]["notes"].append(cleaned)
 
     for row in conn.execute(
         f"SELECT a.parentItemID, i.key, a.path, a.linkMode FROM itemAttachments a "
@@ -105,7 +120,7 @@ def to_record(item: dict) -> dict:
     """A Zotero item in the same shape as a registry record."""
     fields = item["fields"]
     record_type, kind = _TYPES[item["zotero_type"]]
-    year = re.search(r"\b(1[5-9]\d\d|20\d\d)\b", fields.get("date", ""))
+    year = _YEAR_RE.search(fields.get("date", ""))
     venue = (fields.get("publicationTitle") or fields.get("bookTitle")
              or fields.get("seriesTitle") or fields.get("institution") or fields.get("repository"))
     doi = (fields.get("DOI") or "").lower().removeprefix("https://doi.org/") or None

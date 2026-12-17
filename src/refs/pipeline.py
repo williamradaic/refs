@@ -15,9 +15,7 @@ Statuses:
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
-from pathlib import Path
 
 from . import extract, llm, naming, records, resolve
 from .config import Config
@@ -29,7 +27,7 @@ ID_TITLE_FLOOR = 75
 
 
 def _is_confidential(cfg: Config, rel: str) -> bool:
-    return any(rel == p or rel.startswith(p.rstrip("/") + "/") for p in cfg.no_llm)
+    return cfg.is_confidential(rel)
 
 
 def _match_dict(match: resolve.Match, via: str) -> dict:
@@ -55,7 +53,18 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
     they lead to has a different title.
     """
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    info = extract.read_pdf(cfg.absolute(rel))
+    reusing_reading = bool(previous and previous.get("reading"))
+    prev_pdf = previous.get("pdf") if (reusing_reading and not refresh) else None
+    if prev_pdf and isinstance(prev_pdf, dict) and "pages" in prev_pdf:
+        # Relookup / retry: reuse the saved PDF scan instead of re-opening with PyMuPDF.
+        info = extract.PdfInfo(
+            pages=prev_pdf.get("pages", 0),
+            has_text=bool(prev_pdf.get("has_text")),
+            ids=dict(prev_pdf.get("ids") or {}),
+            fingerprint=prev_pdf.get("fingerprint"),
+        )
+    else:
+        info = extract.read_pdf(cfg.absolute(rel), render_scan=not reusing_reading)
     # Identifiers: those printed on the pages, plus any in the file name ("w32515.pdf").
     ids = {**(hint_ids or {}), **naming.parse_filename(rel.rsplit("/", 1)[-1]).ids, **info.ids}
 
@@ -84,17 +93,20 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
         return save()
 
     # --- Step 1: the model reads the opening pages ----------------------------
-    if previous and previous.get("reading"):
+    if reusing_reading:
         # Records made before volume/issue/pages were transcribed lack those keys.
         reading = llm.Reading(**{"volume": None, "issue": None, "pages": None, **previous["reading"]})
         result["usage"], result["model"] = previous.get("usage", {}), previous.get("model")
         result["reused_reading"] = True
     else:
         try:
+            image_png = None
+            if not info.has_text:
+                image_png = info.first_page_png if info.first_page_png is not None else extract.first_page_png(cfg.absolute(rel))
             reading, usage = llm.read(
                 api,
                 text=info.text if info.has_text else None,
-                image_png=None if info.has_text else extract.first_page_png(cfg.absolute(rel)),
+                image_png=image_png,
                 pages=info.pages, known_topics=known_topics or [],
             )
         except Exception as error:             # API failure, refusal, cut-off output
@@ -140,28 +152,29 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
         return save()
 
     # --- Step 4: choose the record and the status ------------------------------
+    chosen_record: resolve.Record | None = None
     if found is not None and (by_id is None or resolve.is_published(found.record)):
         result["registry"] = _match_dict(found, "search")
+        chosen_record = found.record
         if by_id is not None:                  # keep the working-paper record as well
             result["working_paper"] = _match_dict(by_id, via)
     elif by_id is not None:
         result["registry"] = _match_dict(by_id, via)
+        chosen_record = by_id.record
 
-    if result["registry"] is not None:
+    if result["registry"] is not None and chosen_record is not None:
         result["status"] = "verified"
         # Same work, but only its working-paper record was found although the PDF
         # is the published article: venue and year would be wrong, so flag it.
-        chosen = resolve.Record(**result["registry"]["record"])
-        if not reading.is_working_paper and reading.venue and not resolve.is_published(chosen):
+        if not reading.is_working_paper and reading.venue and not resolve.is_published(chosen_record):
             result["status"] = "needs-review"
             result["issues"].append(
                 "only a working-paper record was found for what looks like a published article")
         # Journals that publish "online first" register that date; the issue, and
         # the year everyone cites, can be one later. When the registry has no
         # print date and the PDF itself prints the following year, use the PDF's.
-        record = result["registry"]["record"]
-        if (record["online_date_only"] and not reading.is_working_paper
-                and reading.year and record["year"] and reading.year == record["year"] + 1):
+        if (chosen_record.online_date_only and not reading.is_working_paper
+                and reading.year and chosen_record.year and reading.year == chosen_record.year + 1):
             result["registry"]["year_printed"] = reading.year
     elif title and reading.confidence != "low" and not result["issues"]:
         result["status"] = "extracted"

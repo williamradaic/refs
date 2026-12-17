@@ -86,37 +86,27 @@ class Refused(Exception):
     """A merge refs will not do; the message says why."""
 
 
-def _marks(doc) -> list:
-    """(page, mark) pairs. The page objects are kept with their marks: a mark
-    holds only a weak link to its page and comes loose if the page is freed."""
-    from .reading import MARKUP
-    pages = list(doc)
-    return [(page, a) for page in pages for a in (page.annots() or []) if a.type[1] in MARKUP]
-
-
-def _key(page_number: int, annot) -> tuple:
+def _key(page_number: int, kind: str, info: dict, rect) -> tuple:
     """A mark without a usable id: page, kind, author and position (two people
     highlighting the same passage made two marks)."""
-    rect = annot.rect
-    return (page_number, annot.type[1], (annot.info.get("title") or "").strip().lower(),
+    return (page_number, kind, (info.get("title") or "").strip().lower(),
             round(rect.x0), round(rect.y0), round(rect.x1), round(rect.y1))
 
 
-def _redraw(page, annot):
+def _redraw(page, annot, kind: str, info: dict, pymupdf):
     """Draw one mark again on `page` (another document). None if its kind
     cannot be redrawn."""
-    import pymupdf
-    kind, points = annot.type[1], annot.vertices
+    points = annot.vertices
     if kind in {"Highlight", "Underline", "StrikeOut", "Squiggly"}:
         quads = [pymupdf.Quad(points[i:i + 4]) for i in range(0, len(points or []) - 3, 4)] or [annot.rect]
         draw = {"Highlight": page.add_highlight_annot, "Underline": page.add_underline_annot,
                 "StrikeOut": page.add_strikeout_annot, "Squiggly": page.add_squiggly_annot}[kind]
         return draw(quads=quads)
     if kind == "Text":
-        return page.add_text_annot(annot.rect.tl, annot.info.get("content") or "",
-                                   icon=annot.info.get("name") or "Note")
+        return page.add_text_annot(annot.rect.tl, info.get("content") or "",
+                                   icon=info.get("name") or "Note")
     if kind == "FreeText":
-        return page.add_freetext_annot(annot.rect, annot.info.get("content") or "")
+        return page.add_freetext_annot(annot.rect, info.get("content") or "")
     if kind == "Ink" and points:
         return page.add_ink_annot(points)
     if kind == "Square":
@@ -134,10 +124,8 @@ def _redraw(page, annot):
     return None
 
 
-def _copy_look(doc, new, annot) -> None:
+def _copy_look(doc, new, annot, info: dict, pymupdf) -> None:
     """Author, text, dates, colour, opacity, line width and id, as the original."""
-    import pymupdf
-    info = annot.info
     new.set_info(title=info.get("title") or "", content=info.get("content") or "",
                  subject=info.get("subject") or "", creationDate=info.get("creationDate") or None,
                  modDate=info.get("modDate") or None)
@@ -168,10 +156,13 @@ def pull(cfg: Config, conn: sqlite3.Connection, work_id: str, source: str, *, in
     versions (their pages do not line up), or when either changed in the last
     few minutes (Dropbox may still be syncing: a write now could make a
     conflicted copy)."""
+    import os
     import shutil
+    import threading
     import time
 
-    import pymupdf
+    from . import reading
+    pymupdf = reading._mupdf()
 
     paths = library.paths_of(conn, work_id)
     target = into or library.copy_of(cfg, paths)
@@ -194,25 +185,41 @@ def pull(cfg: Config, conn: sqlite3.Connection, work_id: str, source: str, *, in
         # An id alone is not enough: some programs number marks per file
         # ("fitz-A0"), so two copies can share one for different marks. With
         # its page, kind and author it is.
-        def ident(page, annot) -> tuple | None:
-            mark_id = annot.info.get("id")
-            return (page.number, annot.type[1], (annot.info.get("title") or "").strip().lower(), mark_id) \
+        def ident(page_number: int, kind: str, info: dict) -> tuple | None:
+            mark_id = info.get("id")
+            return (page_number, kind, (info.get("title") or "").strip().lower(), mark_id) \
                 if mark_id else None
 
-        existing = _marks(dst)
-        have_ids = {ident(p, a) for p, a in existing} - {None}
-        have_keys = {_key(p.number, a) for p, a in existing}
-        targets = list(dst)                              # kept alive while marks are drawn on them
+        # Process page-by-page so we never pin all MuPDF pages of both PDFs in RAM at once.
+        markup = reading.MARKUP
         added = skipped = 0
-        for page, annot in _marks(src):
-            if ident(page, annot) in have_ids or _key(page.number, annot) in have_keys:
+        for pno in range(src.page_count):
+            src_page = src[pno]
+            src_annots = [a for a in (src_page.annots() or ()) if a.type[1] in markup]
+            if not src_annots:
                 continue
-            new = _redraw(targets[page.number], annot)
-            if new is None:
-                skipped += 1
-                continue
-            _copy_look(dst, new, annot)
-            added += 1
+            dst_page = dst[pno]
+            have_ids: set[tuple] = set()
+            have_keys: set[tuple] = set()
+            for a in dst_page.annots() or ():
+                kind = a.type[1]
+                if kind not in markup:
+                    continue
+                info = a.info
+                if (mid := ident(pno, kind, info)) is not None:
+                    have_ids.add(mid)
+                have_keys.add(_key(pno, kind, info, a.rect))
+            for annot in src_annots:
+                kind = annot.type[1]
+                info = annot.info
+                if ident(pno, kind, info) in have_ids or _key(pno, kind, info, annot.rect) in have_keys:
+                    continue
+                new = _redraw(dst_page, annot, kind, info, pymupdf)
+                if new is None:
+                    skipped += 1
+                    continue
+                _copy_look(dst, new, annot, info, pymupdf)
+                added += 1
         if not added:
             return {"added": 0, "skipped": skipped, "backup": None}
         # Keep the library copy as it was, then write it in place.
@@ -225,17 +232,19 @@ def pull(cfg: Config, conn: sqlite3.Connection, work_id: str, source: str, *, in
         if dst.can_save_incrementally():
             dst.saveIncr()                               # appends: the original bytes stay intact
         else:
-            temporary = cfg.absolute(target).with_suffix(".refs-tmp")
-            dst.save(temporary, garbage=1, deflate=True)
-            dst.close()
-            temporary.replace(cfg.absolute(target))
+            target_abs = cfg.absolute(target)
+            temporary = target_abs.with_name(
+                f".{target_abs.name}.{os.getpid()}.{threading.get_ident()}.refs-tmp"
+            )
+            try:
+                dst.save(temporary, garbage=1, deflate=True)
+                dst.close()
+                temporary.replace(target_abs)
+            except BaseException:
+                temporary.unlink(missing_ok=True)
+                raise
         return {"added": added, "skipped": skipped, "backup": backup}
     finally:
         src.close()
         if not dst.is_closed:
             dst.close()
-
-
-def works_of(cfg: Config) -> dict:
-    from . import works
-    return works.load_all(cfg)

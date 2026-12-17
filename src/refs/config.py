@@ -20,6 +20,7 @@ import os
 import pwd
 import tomllib
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
 from . import contexts
@@ -169,18 +170,38 @@ class Config:
         """Turn a Dropbox-relative path into a real path on this machine."""
         return self.dropbox_root / rel
 
-    @property
+    @cached_property
     def watched(self) -> list[str]:
         """Every folder refs indexes: the roots, plus each shared collection's
         folder that is not inside one of them already."""
+        root_prefixes = tuple(r.rstrip("/") + "/" for r in self.roots)
+        root_set = set(self.roots)
         extra = [f for f in self.shared_folders
-                 if not any(f == r or f.startswith(r.rstrip("/") + "/") for r in self.roots)]
+                 if f not in root_set and not f.startswith(root_prefixes)]
         return list(dict.fromkeys([*self.roots, *extra]))
+
+    @cached_property
+    def _watched_match(self) -> tuple[frozenset[str], tuple[str, ...]]:
+        clean = [r.strip("/") for r in self.watched]
+        return frozenset(clean), tuple(r + "/" for r in clean if r)
 
     def is_watched(self, rel: str) -> bool:
         """Is this library-relative path (a file or a folder) inside a watched folder?"""
         rel = rel.strip("/")
-        return any(rel == r or rel.startswith(r.rstrip("/") + "/") for r in self.watched)
+        exact, prefixes = self._watched_match
+        return rel in exact or rel.startswith(prefixes)
+
+    @cached_property
+    def _no_llm_match(self) -> tuple[frozenset[str], tuple[str, ...]]:
+        clean = [p.rstrip("/") for p in self.no_llm]
+        return frozenset(clean), tuple(p + "/" for p in clean if p)
+
+    def is_confidential(self, rel: str) -> bool:
+        """True if `rel` is inside a no-LLM (confidential) folder."""
+        if not self.no_llm:
+            return False
+        exact, prefixes = self._no_llm_match
+        return rel in exact or rel.startswith(prefixes)
 
 
 # --- Loading ----------------------------------------------------------------
@@ -220,31 +241,18 @@ def config_path() -> Path:
     return Path(os.environ.get("REFS_CONFIG", Path.home() / ".config" / "refs" / "config.toml"))
 
 
-def load(config_file: Path | None = None) -> Config:
-    """Build the Config from defaults, then the optional file, then environment.
-
-    `config_file` reads another file instead of config_path() (settings.py
-    uses it to check a change before saving it).
-
-    Environment variables (used mainly by the tests):
-      REFS_CONFIG        path to a config file other than ~/.config/refs/config.toml
-      REFS_DROPBOX_ROOT  Dropbox folder to use
-      REFS_INDEX_DB      where to keep the SQLite index
-    """
+def _build(user: dict | None = None) -> Config:
+    """Build a Config from DEFAULTS merged with an optional parsed TOML dict."""
     settings = dict(DEFAULTS)
-
-    # Optional user file: only the keys present there replace the defaults.
-    config_file = config_file or config_path()
-    if config_file.is_file():
-        with config_file.open("rb") as handle:
-            user = tomllib.load(handle)
+    if user:
+        merged = dict(user)
         # Lists that protect files only ever grow: what config.toml lists is
         # added to the defaults, so excluding one more folder there can never
         # quietly un-exclude the default ones.
         for key in PROTECTIVE:
-            if key in user:
-                user[key] = list(dict.fromkeys([*DEFAULTS[key], *user[key]]))
-        settings.update(user)
+            if key in merged:
+                merged[key] = list(dict.fromkeys([*DEFAULTS[key], *merged[key]]))
+        settings.update(merged)
 
     root_setting = os.environ.get("REFS_DROPBOX_ROOT") or settings.get("dropbox_root")
     dropbox_root = (Path(root_setting).expanduser().resolve() if root_setting
@@ -259,12 +267,13 @@ def load(config_file: Path | None = None) -> Config:
         else Path.home() / "Library" / "Application Support" / "refs" / "index.db"
     )
 
+    shared = _shared_folders(dropbox_root / settings["state_dir"] / "collections.json")
     return Config(
         dropbox_root=dropbox_root,
         index_db=index_db,
         roots=list(settings["roots"]),
         inboxes=[str(f).strip("/") for f in settings["inboxes"]],
-        shared_folders=sorted(shared := _shared_folders(dropbox_root / settings["state_dir"] / "collections.json")),
+        shared_folders=sorted(shared),
         shared_collections=shared,
         dump=settings["dump"],
         state_dir=settings["state_dir"],
@@ -292,6 +301,43 @@ def load(config_file: Path | None = None) -> Config:
         downloads_folder=(Path(settings["downloads_folder"]).expanduser()
                           if str(settings["downloads_folder"]).strip() else None),
     )
+
+
+def from_toml_text(text: str) -> Config:
+    """Parse and validate a TOML config string in memory (no temp file needed)."""
+    return _build(tomllib.loads(text))
+
+
+def load(config_file: Path | None = None) -> Config:
+    """Build the Config from defaults, then the optional file, then environment.
+
+    `config_file` reads another file instead of config_path() (settings.py
+    uses it to check a change before saving it).
+
+    Environment variables (used mainly by the tests):
+      REFS_CONFIG        path to a config file other than ~/.config/refs/config.toml
+      REFS_DROPBOX_ROOT  Dropbox folder to use
+      REFS_INDEX_DB      where to keep the SQLite index
+    """
+    # Optional user file: only the keys present there replace the defaults.
+    config_file = config_file or config_path()
+    user = None
+    if config_file.is_file():
+        with config_file.open("rb") as handle:
+            user = tomllib.load(handle)
+    return _build(user)
+
+
+def short_home(path: Path | str | None) -> str:
+    """Format a path with `~` when inside the user's home directory."""
+    if not path:
+        return ""
+    text, home = str(path), str(Path.home())
+    if text == home:
+        return "~"
+    if text.startswith(home + "/"):
+        return "~" + text[len(home):]
+    return text
 
 
 def _shared_folders(registry: Path) -> dict[str, str]:

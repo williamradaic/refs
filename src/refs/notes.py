@@ -36,8 +36,13 @@ _HIGHLIGHTS_BLOCK = re.compile(
 _WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 _SKIP_VAULT_DIRS = {".obsidian", ".trash", ".git", "node_modules"}
 
-# Stat-validated cache of wikilinks per vault markdown file: path -> ((ino, size, mtime_ns), frozenset[target])
-_backlink_cache: dict[str, tuple[tuple[int, int, int], frozenset[str]]] = {}
+# Stat-validated cache of reading note bodies: notes_dir -> {filename: ((ino, size, mtime_ns), body)}
+_bodies_cache: dict[str, dict[str, tuple[tuple[int, int, int], str]]] = {}
+_bodies_lock = threading.Lock()
+
+# Per-vault inverted backlink index, stat-validated via os.scandir (no Path.resolve per file):
+# vault_str -> (files: {rel: ((ino, size, mtime_ns), frozenset[target])}, inverted: {target: set[rel]})
+_vault_backlinks: dict[str, tuple[dict[str, tuple[tuple[int, int, int], frozenset[str]]], dict[str, set[str]]]] = {}
 _backlink_lock = threading.Lock()
 
 
@@ -70,6 +75,32 @@ def _split(text: str) -> tuple[str, str]:
     return (match.group(0), text[match.end():]) if match else ("", text)
 
 
+def _note_response(cfg: Config, work: dict, raw: bytes | None, *, available: bool | None = None) -> dict:
+    body = _split(raw.decode("utf-8", errors="replace"))[1].lstrip("\n") if raw is not None else ""
+    relative = f"{cfg.obsidian_folder}/{work['citekey']}"
+    return {
+        "body": body, "version": _version(raw), "exists": raw is not None,
+        "available": enabled(cfg) if available is None else available,
+        "file": f"{relative}.md",
+        # Opens (or, if it is missing, creates) the note in Obsidian.
+        "uri": f"obsidian://open?vault={quote(cfg.obsidian_vault.name)}&file={quote(relative)}",
+    }
+
+
+def _atomic_write_text(path: Path, text: str) -> bytes:
+    """Write a note via a hidden PID/thread-scoped temp file so Obsidian never sees a partial file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = text.encode("utf-8")
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        temporary.write_bytes(raw)
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return raw
+
+
 def read(cfg: Config, work: dict) -> dict:
     """What the page needs: the text below the front matter, the version, a link."""
     if cfg.obsidian_vault is None:
@@ -81,15 +112,7 @@ def read(cfg: Config, work: dict) -> dict:
         raw = path.read_bytes()
     except FileNotFoundError:
         raw = None
-    body = _split(raw.decode("utf-8", errors="replace"))[1].lstrip("\n") if raw is not None else ""
-    relative = f"{cfg.obsidian_folder}/{work['citekey']}"
-    return {
-        "body": body, "version": _version(raw), "exists": raw is not None,
-        "available": enabled(cfg),
-        "file": f"{relative}.md",
-        # Opens (or, if it is missing, creates) the note in Obsidian.
-        "uri": f"obsidian://open?vault={quote(cfg.obsidian_vault.name)}&file={quote(relative)}",
-    }
+    return _note_response(cfg, work, raw)
 
 
 def existing_citekeys(cfg: Config) -> set[str]:
@@ -114,22 +137,41 @@ def bodies(cfg: Config) -> dict[str, str]:
     Hidden files (the temporary file of a save in progress) are skipped. A
     vault that is missing or unreadable simply yields no notes.
     """
+    note_dir = folder(cfg)
+    if note_dir is None:
+        return {}
+    dir_key = str(note_dir)
+    with _bodies_lock:
+        prev = _bodies_cache.get(dir_key, {})
+    fresh: dict[str, tuple[tuple[int, int, int], str]] = {}
     found: dict[str, str] = {}
-    if folder(cfg) is None:
-        return found
     try:
-        paths = sorted(folder(cfg).glob("*.md"))
+        with os.scandir(note_dir) as entries:
+            for entry in entries:
+                name = entry.name
+                if not name.endswith(".md") or name.startswith("."):
+                    continue
+                try:
+                    st = entry.stat()
+                except OSError:
+                    continue
+                sig = (st.st_ino, st.st_size, st.st_mtime_ns)
+                cached = prev.get(name)
+                if cached is not None and cached[0] == sig:
+                    body = cached[1]
+                else:
+                    try:
+                        text = Path(entry.path).read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        continue
+                    body = _split(text)[1].strip()
+                fresh[name] = (sig, body)
+                if body:
+                    found[name[:-3]] = body
     except OSError:
-        return found
-    for path in paths:
-        if path.name.startswith("."):
-            continue
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        if body := _split(text)[1].strip():
-            found[path.stem] = body
+        return {}
+    with _bodies_lock:
+        _bodies_cache[dir_key] = fresh
     return found
 
 
@@ -173,17 +215,12 @@ def write(cfg: Config, work: dict, body: str, version: str) -> dict:
     if _version(raw) != version:
         raise Conflict(str(path))
     if raw is None and not body.strip():
-        return read(cfg, work)
+        return _note_response(cfg, work, None, available=True)
 
-    front = _split(raw.decode("utf-8"))[0] if raw is not None else _front_matter(work)
+    front = _split(raw.decode("utf-8", errors="replace"))[0] if raw is not None else _front_matter(work)
     text = front + "\n" + body.strip("\n") + "\n" if body.strip() else front
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Write a hidden temporary file, then swap it in, so Obsidian (and Obsidian
-    # Sync) never sees a half-written note. Obsidian ignores dot-files.
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(path)
-    return read(cfg, work)
+    written = _atomic_write_text(path, text)
+    return _note_response(cfg, work, written, available=True)
 
 
 # --- Safe managed front-matter sync --------------------------------------------------------
@@ -291,17 +328,15 @@ def sync_front_matter(cfg: Config, work: dict, *, collections: list[str] | None 
     except FileNotFoundError:
         raw = None
     if raw is None:
-        front = _merge_front_matter("", work, collections)
-        text = front
-    else:
-        front, body = _split(raw.decode("utf-8", errors="replace"))
-        new_front = _merge_front_matter(front, work, collections)
-        text = new_front + body
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(path)
-    return read(cfg, work)
+        text = _merge_front_matter("", work, collections)
+        written = _atomic_write_text(path, text)
+        return _note_response(cfg, work, written, available=True)
+    front, body = _split(raw.decode("utf-8", errors="replace"))
+    new_front = _merge_front_matter(front, work, collections)
+    if new_front == front:
+        return _note_response(cfg, work, raw, available=True)
+    written = _atomic_write_text(path, new_front + body)
+    return _note_response(cfg, work, written, available=True)
 
 
 # --- Pulling PDF highlights into a note (idempotent delimited block) ----------------------
@@ -339,25 +374,19 @@ def pull_highlights(cfg: Config, work: dict, items: list[dict], version: str,
             body = block
 
     text = front + "\n" + body.strip("\n") + "\n"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(path)
-    return read(cfg, work)
+    written = _atomic_write_text(path, text)
+    return _note_response(cfg, work, written, available=True)
 
 
 # --- Vault backlinks (notes referencing [[citekey]]) --------------------------------------
 
-def _links_in_file(path: Path, st: os.stat_result) -> frozenset[str]:
-    key = str(path)
-    sig = (st.st_ino, st.st_size, st.st_mtime_ns)
-    with _backlink_lock:
-        cached = _backlink_cache.get(key)
-    if cached is not None and cached[0] == sig:
-        return cached[1]
+def _parse_wikilinks(path: str) -> frozenset[str]:
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
     except OSError:
+        return frozenset()
+    if "[[" not in text:
         return frozenset()
     targets: set[str] = set()
     for match in _WIKILINK_RE.finditer(text):
@@ -366,12 +395,79 @@ def _links_in_file(path: Path, st: os.stat_result) -> frozenset[str]:
             targets.add(target)
             if "/" in target:
                 targets.add(target.rsplit("/", 1)[-1])
-    frozen = frozenset(targets)
-    with _backlink_lock:
-        if len(_backlink_cache) > 16384:
-            _backlink_cache.clear()
-        _backlink_cache[key] = (sig, frozen)
-    return frozen
+    return frozenset(targets)
+
+
+def _refresh_vault_backlinks(vault: Path) -> dict[str, set[str]]:
+    """Refresh and return the vault's inverted wikilink index (target -> set[rel_path]).
+
+    Caller holds `_backlink_lock`. Uses iterative os.scandir + entry.stat(follow_symlinks=False)
+    with zero Path.resolve() calls per file, updating only files whose (ino, size, mtime_ns)
+    changed and pruning deleted files.
+    """
+    vault_str = str(vault)
+    state = _vault_backlinks.get(vault_str)
+    if state is None:
+        files_map: dict[str, tuple[tuple[int, int, int], frozenset[str]]] = {}
+        inverted: dict[str, set[str]] = {}
+        _vault_backlinks[vault_str] = (files_map, inverted)
+    else:
+        files_map, inverted = state
+
+    seen: set[str] = set()
+    stack: list[tuple[str, str]] = [(vault_str, "")]
+    while stack:
+        cur_dir, rel_dir = stack.pop()
+        try:
+            with os.scandir(cur_dir) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if name.startswith(".") or name in _SKIP_VAULT_DIRS:
+                        continue
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    rel = f"{rel_dir}/{name}" if rel_dir else name
+                    if is_dir:
+                        stack.append((entry.path, rel))
+                        continue
+                    if not name.endswith(".md"):
+                        continue
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    seen.add(rel)
+                    sig = (st.st_ino, st.st_size, st.st_mtime_ns)
+                    cached = files_map.get(rel)
+                    if cached is not None and cached[0] == sig:
+                        continue
+                    if cached is not None:
+                        for old_t in cached[1]:
+                            bucket = inverted.get(old_t)
+                            if bucket is not None:
+                                bucket.discard(rel)
+                                if not bucket:
+                                    del inverted[old_t]
+                    targets = _parse_wikilinks(entry.path)
+                    files_map[rel] = (sig, targets)
+                    for t in targets:
+                        inverted.setdefault(t, set()).add(rel)
+        except OSError:
+            continue
+
+    # Prune notes that disappeared since the last refresh.
+    if len(files_map) != len(seen):
+        for gone in [r for r in files_map if r not in seen]:
+            _, old_targets = files_map.pop(gone)
+            for old_t in old_targets:
+                bucket = inverted.get(old_t)
+                if bucket is not None:
+                    bucket.discard(gone)
+                    if not bucket:
+                        del inverted[old_t]
+    return inverted
 
 
 def backlinks(cfg: Config, citekey: str) -> list[dict]:
@@ -379,31 +475,25 @@ def backlinks(cfg: Config, citekey: str) -> list[dict]:
     if not citekey or not enabled(cfg) or cfg.obsidian_vault is None:
         return []
     vault = cfg.obsidian_vault
-    own_note = (vault / cfg.obsidian_folder / f"{citekey}.md").resolve()
+    own_rel = f"{cfg.obsidian_folder}/{citekey}.md" if cfg.obsidian_folder else f"{citekey}.md"
+    own_rel_lower = own_rel.lower()
     wanted = citekey.strip().lower()
-    found: list[dict] = []
-    try:
-        for root, dirs, files in os.walk(vault, followlinks=False):
-            dirs[:] = [d for d in dirs if d not in _SKIP_VAULT_DIRS and not d.startswith(".")]
-            for name in files:
-                if not name.endswith(".md") or name.startswith("."):
-                    continue
-                full = Path(root) / name
-                try:
-                    if full.resolve() == own_note:
-                        continue
-                    st = full.stat()
-                except OSError:
-                    continue
-                if wanted in _links_in_file(full, st):
-                    rel = full.relative_to(vault).as_posix()
-                    rel_no_ext = rel[:-3]
-                    found.append({
-                        "title": full.stem,
-                        "file": rel,
-                        "uri": f"obsidian://open?vault={quote(vault.name)}&file={quote(rel_no_ext)}",
-                    })
-    except OSError:
+    with _backlink_lock:
+        inverted = _refresh_vault_backlinks(vault)
+        rels = list(inverted.get(wanted) or ())
+    if not rels:
         return []
+    vault_q = quote(vault.name)
+    found: list[dict] = []
+    for rel in rels:
+        if rel.lower() == own_rel_lower:
+            continue
+        rel_no_ext = rel[:-3]
+        stem = rel_no_ext.rsplit("/", 1)[-1]
+        found.append({
+            "title": stem,
+            "file": rel,
+            "uri": f"obsidian://open?vault={vault_q}&file={quote(rel_no_ext)}",
+        })
     found.sort(key=lambda item: item["file"].lower())
     return found

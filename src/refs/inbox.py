@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from pathlib import PurePosixPath
+import stat
+from pathlib import Path, PurePosixPath
 
-from . import collection, contexts, downloads, library, records, rename, shared, works
+from . import collection, contexts, downloads, library, records, rename, shared, storage, works
 from .config import Config
 
 PAPER_KINDS = records.LIBRARY_KINDS            # paper, book, chapter
@@ -31,33 +32,93 @@ LIMIT = 2000                                    # PDFs looked at per listing, at
 
 
 def _walk(cfg: Config, top: str):
-    """Library-relative paths of the PDFs under one inbox folder."""
+    """Yield `(nfc_rel, abs_path, stat_result)` for PDFs under one inbox folder."""
     skipped = {str(cfg.absolute(rel)) for rel in [cfg.state_dir, *cfg.exclude_paths]}
     start = cfg.absolute(top)
     if not start.is_dir():
         return
-    for folder, subfolders, files in os.walk(start, followlinks=False):
-        subfolders[:] = [n for n in subfolders if n.lower() not in cfg.ignore_dirs
-                         and os.path.join(folder, n) not in skipped]
-        for name in files:
-            if name.lower().endswith(".pdf") and not name.startswith("._"):
-                full = os.path.join(folder, name)
-                if full not in skipped and os.path.isfile(full) and not os.path.islink(full):
-                    yield os.path.relpath(full, cfg.dropbox_root).replace(os.sep, "/")
+    ignore_dirs = cfg.ignore_dirs
+    root_prefix = str(cfg.dropbox_root).rstrip(os.sep) + os.sep
+    prefix_len = len(root_prefix)
+    need_sep_replace = os.sep != "/"
+    stack = [str(start)]
+    while stack:
+        folder = stack.pop()
+        try:
+            with os.scandir(folder) as entries:
+                subdirs: list[str] = []
+                for entry in entries:
+                    name = entry.name
+                    full = entry.path
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    mode = st.st_mode
+                    if stat.S_ISDIR(mode):
+                        if name.lower() not in ignore_dirs and full not in skipped:
+                            subdirs.append(full)
+                        continue
+                    if not stat.S_ISREG(mode):
+                        continue
+                    if name.startswith("._") or not name.lower().endswith(".pdf"):
+                        continue
+                    if full in skipped:
+                        continue
+                    rel = full[prefix_len:] if full.startswith(root_prefix) \
+                        else os.path.relpath(full, cfg.dropbox_root)
+                    if need_sep_replace:
+                        rel = rel.replace(os.sep, "/")
+                    yield storage._normalise(rel), full, st
+                if subdirs:
+                    subdirs.sort(reverse=True)
+                    stack.extend(subdirs)
+        except OSError:
+            continue
 
 
-def _in_library(cfg: Config, conn: sqlite3.Connection, file_hash: str | None, work_id: str | None) -> bool:
-    folder = library.folder(cfg) + "/"
-    if file_hash and conn.execute("SELECT 1 FROM paths WHERE hash=? AND path LIKE ?",
-                                  (file_hash, folder + "%")).fetchone():
-        return True
-    return bool(work_id) and library.copy_of(cfg, library.paths_of(conn, work_id)) is not None
+def _collect_index_sets(cfg: Config, conn: sqlite3.Connection, shared_map: dict[str, str],
+                        need_all_paths: bool):
+    """Fetch library hashes/works, shared-folder rows, and optionally all indexed paths in one pass."""
+    lib_prefix = library.folder(cfg) + "/"
+    lib_hashes: set[str] = set()
+    lib_works: set[str] = set()
+    shared_rows: list[tuple[str, str, str, str | None, str | None]] = []
+    indexed_paths: dict[str, tuple[str, str | None, str | None]] = {}
+    shared_prefixes = [(name, folder + "/") for name, folder in shared_map.items()]
 
-
-def _mode(cfg: Config, rel: str, in_shared: bool) -> str:
-    """How taking it in treats the original: "copy" from a shared folder or a
-    managed one (canvas-sync re-downloads a moved file), else "move"."""
-    return "copy" if in_shared or rename.blocked_reason(cfg, rel) else "move"
+    if need_all_paths or len(shared_prefixes) > 1:
+        for row in conn.execute(
+            "SELECT p.path, f.hash, f.work_id, f.kind FROM paths p JOIN files f ON f.hash = p.hash"
+        ):
+            rel = row["path"]
+            h, wid, kind = row["hash"], row["work_id"], row["kind"]
+            if need_all_paths:
+                indexed_paths[rel] = (h, wid, kind)
+            if rel.startswith(lib_prefix):
+                lib_hashes.add(h)
+                if wid:
+                    lib_works.add(wid)
+            for name, pref in shared_prefixes:
+                if rel.startswith(pref):
+                    shared_rows.append((name, rel, h, wid, kind))
+                    break
+    else:
+        for row in conn.execute(
+            "SELECT p.hash, f.work_id FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path LIKE ?",
+            (lib_prefix + "%",),
+        ):
+            lib_hashes.add(row["hash"])
+            if row["work_id"]:
+                lib_works.add(row["work_id"])
+        for name, pref in shared_prefixes:
+            for row in conn.execute(
+                "SELECT p.path, f.hash, f.work_id, f.kind FROM paths p JOIN files f ON f.hash = p.hash "
+                "WHERE p.path LIKE ?",
+                (pref + "%",),
+            ):
+                shared_rows.append((name, row["path"], row["hash"], row["work_id"], row["kind"]))
+    return lib_hashes, lib_works, shared_rows, indexed_paths
 
 
 def listing(cfg: Config, conn: sqlite3.Connection, *, look: bool = True,
@@ -74,25 +135,19 @@ def listing(cfg: Config, conn: sqlite3.Connection, *, look: bool = True,
     all_works = works.load_all_readonly(cfg) if all_works is None else all_works
     items, unseen, looked = [], 0, 0
 
-    # Preload library membership and indexed paths in two queries instead of N+1 per file.
-    lib_prefix = library.folder(cfg) + "/"
-    lib_hashes: set[str] = set()
-    lib_works: set[str] = set()
-    for row in conn.execute(
-            "SELECT p.hash, f.work_id FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path LIKE ?",
-            (lib_prefix + "%",)):
-        lib_hashes.add(row["hash"])
-        if row["work_id"]:
-            lib_works.add(row["work_id"])
+    lib_hashes, lib_works, shared_rows, indexed_paths = _collect_index_sets(
+        cfg, conn, shared_map, need_all_paths=bool(cfg.inboxes),
+    )
 
     no_rename_lower = frozenset(n.lower() for n in cfg.no_rename)
     blocked_cache: dict[str, str | None] = {}
+    git_cache: dict[str, bool] = {}
 
     def folder_mode(folder_rel: str, in_shared: bool) -> str:
         if in_shared:
             return "copy"
         if folder_rel not in blocked_cache:
-            blocked_cache[folder_rel] = rename._folder_blocked(cfg, folder_rel, no_rename_lower)
+            blocked_cache[folder_rel] = rename._folder_blocked(cfg, folder_rel, no_rename_lower, git_cache)
         return "copy" if blocked_cache[folder_rel] else "move"
 
     def describe(rel: str, file_hash: str | None, work_id: str | None, kind: str, why: str,
@@ -110,25 +165,18 @@ def listing(cfg: Config, conn: sqlite3.Connection, *, look: bool = True,
                               or (bool(work_id) and work_id in lib_works)}
 
     # 1. Shared folders: indexed, so the index says what each file is.
-    for name, folder in shared_map.items():
-        for row in conn.execute(
-                "SELECT p.path, f.hash, f.work_id, f.kind, f.status FROM paths p JOIN files f ON f.hash = p.hash "
-                "WHERE p.path LIKE ?", (folder + "/%",)):
-            if row["work_id"] is None and row["kind"] not in PAPER_KINDS:
-                continue
-            items.append(describe(row["path"], row["hash"], row["work_id"], row["kind"] or "paper",
-                                  "added to the shared folder", "shared", name))
+    for name, rel, file_hash, work_id, kind in shared_rows:
+        if work_id is None and kind not in PAPER_KINDS:
+            continue
+        items.append(describe(rel, file_hash, work_id, kind or "paper",
+                              "added to the shared folder", "shared", name))
 
     # 2. Inbox folders: not indexed (after the switch), so each file is hashed
     #    and judged once, then remembered while it is unchanged (downloads.py).
     if cfg.inboxes:
-        indexed_paths = {
-            row["path"]: (row["hash"], row["work_id"], row["kind"])
-            for row in conn.execute("SELECT p.path, f.hash, f.work_id, f.kind FROM paths p JOIN files f ON f.hash = p.hash")
-        }
         files_meta: dict[str, tuple[str | None, str | None, str | None]] | None = None
         for top in cfg.inboxes:
-            for rel in _walk(cfg, top):
+            for rel, full, st in _walk(cfg, top):
                 if shared.collection_at(cfg, rel, shared_map):
                     continue                                 # listed above, with its collection
                 known = indexed_paths.get(rel)
@@ -138,21 +186,19 @@ def listing(cfg: Config, conn: sqlite3.Connection, *, look: bool = True,
                     if work_id is None and kind not in PAPER_KINDS:
                         continue
                 else:
-                    path = cfg.absolute(rel)
-                    try:
-                        stat = path.stat()
-                    except OSError:
-                        continue
-                    key = (str(path), stat.st_size, stat.st_mtime_ns)
-                    if key not in downloads._seen:
+                    key = (full, st.st_size, st.st_mtime_ns)
+                    cached = downloads._seen_get(key)
+                    if cached is None:
                         if not look or looked >= LIMIT:
                             unseen += 1
                             continue
                         looked += 1
-                    try:
-                        file_hash, verdict = downloads._look(path, stat)
-                    except OSError:
-                        continue
+                        try:
+                            file_hash, verdict = downloads._look(Path(full), st)
+                        except OSError:
+                            continue
+                    else:
+                        file_hash, verdict = cached
                     # A file refs read before (when the folder was still indexed)
                     # keeps its work: the `files` row outlives the path.
                     if files_meta is None:
@@ -173,9 +219,54 @@ def listing(cfg: Config, conn: sqlite3.Connection, *, look: bool = True,
 
 
 def waiting(cfg: Config, conn: sqlite3.Connection, *, all_works: dict | None = None) -> tuple[int, int]:
-    """For the sidebar, reading nothing: (papers to take in, files not judged yet)."""
-    found = listing(cfg, conn, look=False, all_works=all_works)
-    return sum(not i["in_library"] for i in found["items"]), found["unseen"]
+    """For the sidebar, reading nothing: (papers to take in, files not judged yet).
+
+    Fast path that skips works metadata formatting, folder_mode() .git walks,
+    layout.derive(), and sorting.
+    """
+    shared_map = shared.folders(cfg)
+    if not shared_map and not cfg.inboxes:
+        return 0, 0
+    lib_hashes, lib_works, shared_rows, indexed_paths = _collect_index_sets(
+        cfg, conn, shared_map, need_all_paths=bool(cfg.inboxes),
+    )
+    count = unseen = 0
+    for _, _, file_hash, work_id, kind in shared_rows:
+        if work_id is None and kind not in PAPER_KINDS:
+            continue
+        if not ((file_hash and file_hash in lib_hashes) or (work_id and work_id in lib_works)):
+            count += 1
+    if cfg.inboxes:
+        files_meta: dict[str, tuple[str | None, str | None, str | None]] | None = None
+        for top in cfg.inboxes:
+            for rel, full, st in _walk(cfg, top):
+                if shared.collection_at(cfg, rel, shared_map):
+                    continue
+                known = indexed_paths.get(rel)
+                if known is not None:
+                    file_hash, work_id, kind = known
+                    if work_id is None and kind not in PAPER_KINDS:
+                        continue
+                else:
+                    cached = downloads._seen_get((full, st.st_size, st.st_mtime_ns))
+                    if cached is None:
+                        unseen += 1
+                        continue
+                    file_hash, verdict = cached
+                    if files_meta is None:
+                        files_meta = {
+                            r["hash"]: (r["work_id"], r["kind"], r["status"])
+                            for r in conn.execute("SELECT hash, work_id, kind, status FROM files")
+                        }
+                    row = files_meta.get(file_hash)
+                    work_id = row[0] if row else None
+                    read = row is not None and row[2] is not None
+                    kind = row[1] if read and row[1] else verdict.kind
+                    if work_id is None and kind not in {"paper", "maybe", *PAPER_KINDS}:
+                        continue
+                if not ((file_hash and file_hash in lib_hashes) or (work_id and work_id in lib_works)):
+                    count += 1
+    return count, unseen
 
 
 def take(cfg: Config, conn: sqlite3.Connection, choices: list[dict]) -> dict:
@@ -186,8 +277,8 @@ def take(cfg: Config, conn: sqlite3.Connection, choices: list[dict]) -> dict:
     collections)], "refused": [(path, why)]}. The caller holds the ingest
     lock, scans, puts known papers in their collections and reads new ones.
     """
-    offered = {i["path"]: i for i in listing(cfg, conn)["items"]}
-    all_works = works.load_all(cfg)
+    all_works = works.load_all_readonly(cfg)
+    offered = {i["path"]: i for i in listing(cfg, conn, all_works=all_works)["items"]}
     taken, refused, names = [], [], set()
     for choice in choices:
         rel = choice.get("path") or ""
@@ -205,9 +296,4 @@ def take(cfg: Config, conn: sqlite3.Connection, choices: list[dict]) -> dict:
         wanted = [n for n in choice.get("collections") or [] if n]
         taken.append((rel, new_rel, item["work_id"], wanted))
     return {"taken": taken, "refused": refused}
-
-
-def folder_label(cfg: Config, rel: str) -> str:
-    """A short name for where a PDF sits: its context ("coursework/2026-fall/220a")."""
-    return contexts.layout_for(cfg).derive(rel).key
 

@@ -34,17 +34,27 @@ CREATE TABLE IF NOT EXISTS spending (
     kind    TEXT NOT NULL,          -- "read" (asking has its own table, ask.py)
     cost    REAL NOT NULL           -- dollars, at list price
 );
+CREATE INDEX IF NOT EXISTS spending_kind_created ON spending(kind, created);
 """
 
 
-def record(conn: sqlite3.Connection, cost: float, kind: str = "read") -> None:
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)
+
+
+def record(conn: sqlite3.Connection, cost: float, kind: str = "read", *, commit: bool = True) -> None:
     """Enter one reading's cost in the ledger."""
     if cost <= 0:
         return
-    conn.execute(SCHEMA.strip())
-    conn.execute("INSERT INTO spending VALUES (?, ?, ?)",
-                 (datetime.now(timezone.utc).isoformat(timespec="seconds"), kind, cost))
-    conn.commit()
+    try:
+        conn.execute("INSERT INTO spending VALUES (?, ?, ?)",
+                     (datetime.now(timezone.utc).isoformat(timespec="seconds"), kind, cost))
+    except sqlite3.OperationalError:
+        ensure_schema(conn)
+        conn.execute("INSERT INTO spending VALUES (?, ?, ?)",
+                     (datetime.now(timezone.utc).isoformat(timespec="seconds"), kind, cost))
+    if commit:
+        conn.commit()
 
 
 def spent_this_month(conn: sqlite3.Connection, kind: str = "read") -> float:

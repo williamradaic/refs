@@ -33,9 +33,6 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Callable
 
-from watchdog.events import FileSystemEvent, FileSystemEventHandler
-from watchdog.observers import Observer
-
 from . import budget, index, ingest, librarybib, notes
 from . import scan as scanner
 from .config import Config
@@ -72,22 +69,25 @@ def _summary(report: scanner.ScanReport) -> str:
     return ", ".join(f"{n} {word}" for n, word in counts if n)
 
 
-class _Handler(FileSystemEventHandler):
-    """Passes on the events that can matter to the index; ignores the rest."""
+def _make_handler(watcher: "Watcher"):
+    """Create a watchdog event handler (importing watchdog lazily)."""
+    from watchdog.events import FileSystemEvent, FileSystemEventHandler
 
-    def __init__(self, watcher: "Watcher") -> None:
-        self.watcher = watcher
+    class _Handler(FileSystemEventHandler):
+        """Passes on the events that can matter to the index; ignores the rest."""
 
-    def on_any_event(self, event: FileSystemEvent) -> None:
-        if event.event_type in {"opened", "closed", "closed_no_write"}:
-            return
-        # A folder changes ("modified") whenever anything inside it does; only
-        # a folder appearing, vanishing or moving can bring or take PDFs.
-        if event.is_directory and event.event_type not in {"created", "deleted", "moved"}:
-            return
-        paths = [os.fsdecode(event.src_path), os.fsdecode(getattr(event, "dest_path", "") or "")]
-        if any(self.watcher.relevant(p, event.is_directory) for p in paths if p):
-            self.watcher.poke()
+        def on_any_event(self, event: FileSystemEvent) -> None:
+            if event.event_type in {"opened", "closed", "closed_no_write"}:
+                return
+            # A folder changes ("modified") whenever anything inside it does; only
+            # a folder appearing, vanishing or moving can bring or take PDFs.
+            if event.is_directory and event.event_type not in {"created", "deleted", "moved"}:
+                return
+            paths = [os.fsdecode(event.src_path), os.fsdecode(getattr(event, "dest_path", "") or "")]
+            if any(watcher.relevant(p, event.is_directory) for p in paths if p):
+                watcher.poke()
+
+    return _Handler()
 
 
 class Watcher:
@@ -97,6 +97,7 @@ class Watcher:
                  notifier: Callable[[str, str], None] | None = notify) -> None:
         self.quiet = quiet
         self.notifier = notifier
+        self._lock = threading.Lock()
         self._use(cfg)
         self._wake = threading.Event()
         self._halt = threading.Event()
@@ -127,28 +128,39 @@ class Watcher:
 
     def _use(self, cfg: Config) -> None:
         """Take these settings: what to watch, and what to ignore."""
-        self.cfg = cfg
-        if getattr(self, "exporter", None) is not None:
-            self.exporter.cfg = cfg
         root = str(cfg.dropbox_root)
         # Folders whose changes never matter: the app's own records (written
         # by every pass, so watching them would loop) and excluded paths.
-        self._skip = [os.path.join(root, rel) for rel in [cfg.state_dir, *cfg.exclude_paths, *cfg.inboxes]]
+        skip = [os.path.join(root, rel) for rel in [cfg.state_dir, *cfg.exclude_paths, *cfg.inboxes]]
+        skip_prefixes = tuple((s, s + os.sep) for s in skip)
         # Reading notes (in the Obsidian vault, outside Dropbox): an edited note
         # changes what search finds, so it too starts a pass.
         # None when no vault is set (notes off): then no note path is relevant.
-        self._notes = str(notes.folder(cfg)) if notes.folder(cfg) else None
+        notes_dir = notes.folder(cfg)
+        notes_str = str(notes_dir) if notes_dir else None
+        notes_prefix = (notes_str + os.sep) if notes_str else None
+        with self._lock:
+            self.cfg = cfg
+            self._skip = skip
+            self._skip_prefixes = skip_prefixes
+            self._notes = notes_str
+            self._notes_prefix = notes_prefix
+        if getattr(self, "exporter", None) is not None:
+            self.exporter.cfg = cfg
 
     def _schedule(self) -> None:
         """Ask FSEvents for changes in the watched folders and the notes folder."""
         self._observer.unschedule_all()
-        handler = _Handler(self)
-        for root in self.cfg.watched:
-            top = self.cfg.absolute(root)
+        handler = _make_handler(self)
+        with self._lock:
+            cfg = self.cfg
+            notes_dir = self._notes
+        for root in cfg.watched:
+            top = cfg.absolute(root)
             if top.is_dir():
                 self._observer.schedule(handler, str(top), recursive=True)
-        if self._notes and os.path.isdir(self._notes):
-            self._observer.schedule(handler, self._notes, recursive=False)
+        if notes_dir and os.path.isdir(notes_dir):
+            self._observer.schedule(handler, notes_dir, recursive=False)
 
     def approve(self) -> None:
         """You said yes to the batch the page showed: read it in the next pass."""
@@ -169,18 +181,24 @@ class Watcher:
 
     def relevant(self, path: str, is_directory: bool) -> bool:
         """Could a change at this path change the index?"""
-        if self._notes and path.startswith(self._notes + os.sep):
+        with self._lock:
+            notes_prefix = self._notes_prefix
+            skip_prefixes = self._skip_prefixes
+            ignore_dirs = self.cfg.ignore_dirs
+        if notes_prefix and path.startswith(notes_prefix):
+            if is_directory:
+                return False
             name = os.path.basename(path)
-            return not is_directory and name.endswith(".md") and not name.startswith(".")
-        if any(path == skip or path.startswith(skip + os.sep) for skip in self._skip):
+            return name.endswith(".md") and not name.startswith(".")
+        if not is_directory:
+            name = os.path.basename(path)
+            if not name.lower().endswith(".pdf") or name.startswith("._"):
+                return False
+        if any(path == skip or path.startswith(prefix) for skip, prefix in skip_prefixes):
             return False
-        parts = PurePosixPath(path).parts
-        if any(part.lower() in self.cfg.ignore_dirs for part in parts):
+        if any(part.lower() in ignore_dirs for part in path.split(os.sep) if part):
             return False
-        if is_directory:
-            return True
-        name = parts[-1] if parts else ""
-        return name.lower().endswith(".pdf") and not name.startswith("._")
+        return True
 
     def poke(self) -> None:
         """Note a change; a pass follows once things are quiet."""
@@ -206,10 +224,19 @@ class Watcher:
             _log("another refs process is already watching; this one will not")
             return False
 
-        self._observer = Observer()
-        self._schedule()
-        self._observer.daemon = True
-        self._observer.start()
+        try:
+            from watchdog.observers import Observer
+            self._observer = Observer()
+            self._schedule()
+            self._observer.daemon = True
+            self._observer.start()
+        except Exception:
+            if self._observer is not None:
+                self._observer.stop()
+                self._observer = None
+            self._lock_file.close()
+            self._lock_file = None
+            raise
         _log(f"watching {', '.join(self.cfg.watched)} (reading new PDFs: {self.cfg.auto_process})")
 
         self._wake.set()                     # first pass now: catch up on changes made while off
@@ -225,8 +252,11 @@ class Watcher:
             self.exporter.stop()
         if self._observer is not None:
             self._observer.stop()
+            self._observer.join(timeout=2.0)
+            self._observer = None
         if self._lock_file is not None:
             self._lock_file.close()          # closing releases the lock
+            self._lock_file = None
 
     def _settle(self) -> None:
         """Wait until no change has arrived for `quiet` seconds (or MAX_WAIT has passed)."""
@@ -321,8 +351,9 @@ class Watcher:
         """What the scan found in the folders, for the activity list (if anything)."""
         found = _summary(report)
         if found:
-            self.recent.append({"at": time.time(), "outcome": "scan", "path": None,
-                                "text": f"folders: {found}", "issues": []})
+            with self._lock:
+                self.recent.append({"at": time.time(), "outcome": "scan", "path": None,
+                                    "text": f"folders: {found}", "issues": []})
 
     def _remember(self, item: ingest.Ingested) -> None:
         """One file's outcome, for the page's activity list, as soon as it is known."""
@@ -336,8 +367,9 @@ class Watcher:
             outcome = "read"
         entry = {"at": time.time(), "outcome": outcome, "path": item.rel,
                  "text": ingest.headline(item), "issues": list(item.issues)}
-        self._entries[item.rel] = entry
-        self.recent.append(entry)
+        with self._lock:
+            self._entries[item.rel] = entry
+            self.recent.append(entry)
 
     # --- telling you what happened ---------------------------------------------------------
 
@@ -353,14 +385,18 @@ class Watcher:
         if summary:
             _log(f"scan: {summary}")
         for item in results:
-            if item.renamed_from and (entry := self._entries.get(item.renamed_from)):
-                entry["path"], entry["renamed_from"] = item.rel, item.renamed_from
+            if item.renamed_from:
+                with self._lock:
+                    if entry := self._entries.get(item.renamed_from):
+                        entry["path"], entry["renamed_from"] = item.rel, item.renamed_from
             line = ingest.headline(item)
             if item.renamed_from:
                 line += f"  (renamed {PurePosixPath(item.renamed_from).name} -> {PurePosixPath(item.rel).name})"
             _log(f"{item.rel if not item.renamed_from else item.renamed_from}: {line}")
             for issue in item.issues:
                 _log(f"    ! {issue}")
+        with self._lock:
+            self._entries.clear()
         for line in report.finished:
             _log(f"read (from your markup), off the queue: {line}")
         if report.changes or report.finished or any(item.read is not None for item in results):
@@ -394,13 +430,17 @@ class Watcher:
         return f"read {len(read)} new PDFs"
 
     def status(self) -> dict:
+        with self._lock:
+            recent = list(reversed(self.recent))
+            roots = list(self.cfg.watched)
+            auto_process = self.cfg.auto_process
         return {"watching": self._observer is not None, "generation": self.generation,
                 "last_pass": self.last_pass, "last_pass_seconds": self.last_pass_seconds,
                 "message": self.last_message,
                 "progress": self.progress, "pass_started": self.pass_started,
                 "pending": self._wake.is_set(), "now": time.time(),
-                "roots": list(self.cfg.watched), "auto_process": self.cfg.auto_process,
-                "recent": list(reversed(self.recent)),          # newest first
+                "roots": roots, "auto_process": auto_process,
+                "recent": recent,          # newest first
                 "held": self.held, "limit_reached": self.limit_reached,
                 "library_bib": None if self.exporter is None else
                 {"written": self.exporter.last_written, "error": self.exporter.error}}

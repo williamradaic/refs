@@ -45,18 +45,39 @@ def recorded(cfg: Config, paths: list[str], member_of: list[str],
     """Is this set of locations a library copy plus copies in the shared
     folders of collections the work is in (and nothing else)?"""
     shared = folders(cfg) if shared is None else shared
-    if not any(library.holds(cfg, p) for p in paths):
+    has_lib = False
+    elsewhere: list[str] = []
+    for p in paths:
+        if library.holds(cfg, p):
+            has_lib = True
+        else:
+            elsewhere.append(p)
+    if not has_lib or not elsewhere:
         return False
-    elsewhere = [p for p in paths if not library.holds(cfg, p)]
     mine = [shared[n] for n in member_of if n in shared]
-    return bool(elsewhere) and all(any(_inside(p, f) for f in mine) for p in elsewhere)
+    return bool(mine) and all(any(_inside(p, f) for f in mine) for p in elsewhere)
 
 
-def copy_in(cfg: Config, conn: sqlite3.Connection, work_ids: list[str], name: str) -> dict:
+def _paths_by_work(conn: sqlite3.Connection, work_ids: list[str]) -> dict[str, list[str]]:
+    if not work_ids:
+        return {}
+    placeholders = ",".join("?" * len(work_ids))
+    by_work: dict[str, list[str]] = {}
+    for row in conn.execute(
+        f"SELECT f.work_id, p.path FROM paths p JOIN files f ON f.hash = p.hash "
+        f"WHERE f.work_id IN ({placeholders}) ORDER BY p.path",
+        work_ids,
+    ):
+        by_work.setdefault(row["work_id"], []).append(row["path"])
+    return by_work
+
+
+def copy_in(cfg: Config, conn: sqlite3.Connection, work_ids: list[str], name: str, *,
+            shared_map: dict[str, str] | None = None) -> dict:
     """Copy each work's library file into the shared collection's folder,
     unless it has a file there already. Returns {"copied": [(work id, path)],
     "refused": [(work id, why)]}. The caller scans afterwards."""
-    folder = folders(cfg).get(name)
+    folder = (folders(cfg) if shared_map is None else shared_map).get(name)
     copied, refused = [], []
     if folder is None:
         return {"copied": copied, "refused": refused}
@@ -64,18 +85,29 @@ def copy_in(cfg: Config, conn: sqlite3.Connection, work_ids: list[str], name: st
         organize.make_folder(cfg, folder, anywhere=True)  # a new shared folder may not exist yet
     except organize.Refused as error:
         return {"copied": copied, "refused": [(w, str(error)) for w in work_ids]}
-    for work_id in dict.fromkeys(work_ids):
-        paths = library.paths_of(conn, work_id)
+    unique_ids = list(dict.fromkeys(work_ids))
+    paths_map = _paths_by_work(conn, unique_ids)
+    to_copy: list[tuple[str, str]] = []
+    for work_id in unique_ids:
+        paths = paths_map.get(work_id) or []
         if not paths:
             refused.append((work_id, "no PDF yet"))
             continue
         if any(_inside(p, folder) for p in paths):
             continue                                      # coauthors have it already
         source = library.copy_of(cfg, paths) or paths[0]
-        try:
-            copied.append((work_id, organize.copy(cfg, conn, source, folder)))
-        except (organize.Refused, OSError) as error:
-            refused.append((work_id, str(error)))
+        to_copy.append((work_id, source))
+    if to_copy:
+        wid_by_source: dict[str, list[str]] = {}
+        for wid, src in to_copy:
+            wid_by_source.setdefault(src, []).append(wid)
+        done, failed = organize.file_many(cfg, conn, [src for _, src in to_copy], folder, mode="copy")
+        for src, new_path in done:
+            for wid in wid_by_source.get(src, ()):
+                copied.append((wid, new_path))
+        for src, why in failed:
+            for wid in wid_by_source.get(src, ()):
+                refused.append((wid, why))
     return {"copied": copied, "refused": refused}
 
 
@@ -83,34 +115,77 @@ def copies_of(cfg: Config, conn: sqlite3.Connection, work_ids: list[str], name: 
     """The works' files inside a shared collection's folder (what taking them
     out of the collection could send to the Trash, if you say so)."""
     folder = folders(cfg).get(name)
-    if folder is None:
+    if folder is None or not work_ids:
         return []
-    return [p for w in dict.fromkeys(work_ids) for p in library.paths_of(conn, w) if _inside(p, folder)]
+    unique_ids = list(dict.fromkeys(work_ids))
+    paths_map = _paths_by_work(conn, unique_ids)
+    return [p for w in unique_ids for p in paths_map.get(w, ()) if _inside(p, folder)]
 
 
 def collect(cfg: Config, conn: sqlite3.Connection, work_ids: list[str], names: list[str]) -> list[str]:
     """Put works in collections, with what that brings: a copy in a shared
     collection's folder, and the index updated at once. Returns the clean
     names used (a name that cannot be one is skipped)."""
-    from . import index, ingest, works
+    from datetime import datetime, timezone
+    from . import index, ingest, records, works
     from . import scan as scanner
 
-    used = []
+    used: list[str] = []
     for raw in names:
         try:
             name = collection.clean_name(raw)
         except collection.Invalid:
             continue
-        collection.change(cfg, work_ids, name)
-        if name in folders(cfg):
-            with ingest.exclusive(cfg):
-                if copy_in(cfg, conn, work_ids, name)["copied"]:
-                    scanner.scan(cfg, conn)
-        used.append(name)
+        if name not in used:
+            used.append(name)
+    if not used:
+        return []
+
     unique_ids = list(dict.fromkeys(work_ids))
-    all_works = works.load_all_readonly(cfg) if len(unique_ids) > 20 else None
-    for work_id in unique_ids:
-        work = all_works.get(work_id) if all_works is not None else works.load_one(cfg, work_id)
+    all_works = works.load_all(cfg) if len(unique_ids) > 200 else {
+        wid: w for wid in unique_ids if (w := works.load_one(cfg, wid)) is not None
+    }
+    wdir = works.works_dir(cfg)
+    changed_cols: set[str] = set()
+    for wid in unique_ids:
+        work = all_works.get(wid)
+        if work is None:
+            continue
+        dirty = False
+        for name in used:
+            if collection.put(work, name):
+                changed_cols.add(name)
+                dirty = True
+        if dirty:
+            records.write_json(wdir / f"{wid}.json", work)
+
+    registry = collection.load(cfg)
+    reg_dirty = False
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for name in used:
+        if name not in registry:
+            collection.register(cfg, name, registry=registry)
+            reg_dirty = True
+        if name in changed_cols:
+            registry[name]["touched"] = now
+            reg_dirty = True
+    if reg_dirty:
+        collection.save(cfg, registry)
+
+    shared_map = {n: e["folder"].strip("/") for n, e in registry.items()
+                  if e.get("shared") and e.get("folder")}
+    shared_targets = [name for name in used if name in shared_map]
+    if shared_targets:
+        copied_any = False
+        with ingest.exclusive(cfg):
+            for name in shared_targets:
+                if copy_in(cfg, conn, unique_ids, name, shared_map=shared_map)["copied"]:
+                    copied_any = True
+            if copied_any:
+                scanner.scan(cfg, conn)
+
+    for wid in unique_ids:
+        work = all_works.get(wid)
         if work is not None:
             index.update_collections(conn, work)
     return used

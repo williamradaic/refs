@@ -24,9 +24,10 @@ import argparse
 import json
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import PurePosixPath
 
-from . import __version__, config, index
+from . import __version__, config, index, query
 from . import scan as scanner
 
 
@@ -84,8 +85,6 @@ def cmd_scan(args: argparse.Namespace) -> int:
     if problem := config.not_set_up(cfg):
         print(problem, file=sys.stderr)
         return 1
-    conn = index.connect(cfg)
-
     # A progress line while hashing, only when a person is watching.
     def progress(done: int, total: int) -> None:
         if sys.stderr.isatty() and (done % 25 == 0 or done == total):
@@ -93,7 +92,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
             if done == total:
                 print(file=sys.stderr)
 
-    report = scanner.scan(cfg, conn, progress)
+    with closing(index.connect(cfg)) as conn:
+        report = scanner.scan(cfg, conn, progress)
 
     if args.json:
         print(json.dumps(report.__dict__, indent=2))
@@ -129,29 +129,28 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 def cmd_status(args: argparse.Namespace) -> int:
     cfg = config.load()
-    conn = index.connect(cfg)
-
-    one = lambda sql: conn.execute(sql).fetchone()[0]   # noqa: E731  (tiny helper)
-    data = {
-        "dropbox_root": str(cfg.dropbox_root),
-        "roots": cfg.roots,
-        "dump": cfg.dump,                       # the quick-add folder
-        "never_sent_to_ai": cfg.no_llm,         # confidential folders (no_llm)
-        "index": str(cfg.index_db),
-        "last_scan": (conn.execute("SELECT value FROM meta WHERE key='last_scan'").fetchone() or [None])[0],
-        "locations": one("SELECT COUNT(*) FROM paths"),
-        "files": one("SELECT COUNT(DISTINCT hash) FROM paths"),
-        "duplicated_files": one(
-            "SELECT COUNT(*) FROM (SELECT hash FROM paths GROUP BY hash HAVING COUNT(*) > 1)"),
-        "by_kind": dict(conn.execute(
-            "SELECT COALESCE(kind,'unknown'), COUNT(*) FROM files "
-            "WHERE hash IN (SELECT hash FROM paths) GROUP BY 1 ORDER BY 2 DESC").fetchall()),
-        "by_status": dict(conn.execute(
-            "SELECT COALESCE(status,'not processed'), COUNT(*) FROM files "
-            "WHERE hash IN (SELECT hash FROM paths) GROUP BY 1 ORDER BY 2 DESC").fetchall()),
-        "by_area": dict(conn.execute(
-            "SELECT area, COUNT(DISTINCT hash) FROM paths GROUP BY 1 ORDER BY 2 DESC").fetchall()),
-    }
+    with closing(index.connect(cfg)) as conn:
+        one = lambda sql: conn.execute(sql).fetchone()[0]   # noqa: E731  (tiny helper)
+        data = {
+            "dropbox_root": str(cfg.dropbox_root),
+            "roots": cfg.roots,
+            "dump": cfg.dump,                       # the quick-add folder
+            "never_sent_to_ai": cfg.no_llm,         # confidential folders (no_llm)
+            "index": str(cfg.index_db),
+            "last_scan": (conn.execute("SELECT value FROM meta WHERE key='last_scan'").fetchone() or [None])[0],
+            "locations": one("SELECT COUNT(*) FROM paths"),
+            "files": one("SELECT COUNT(DISTINCT hash) FROM paths"),
+            "duplicated_files": one(
+                "SELECT COUNT(*) FROM (SELECT hash FROM paths GROUP BY hash HAVING COUNT(*) > 1)"),
+            "by_kind": dict(conn.execute(
+                "SELECT COALESCE(kind,'unknown'), COUNT(*) FROM files "
+                "WHERE hash IN (SELECT hash FROM paths) GROUP BY 1 ORDER BY 2 DESC").fetchall()),
+            "by_status": dict(conn.execute(
+                "SELECT COALESCE(status,'not processed'), COUNT(*) FROM files "
+                "WHERE hash IN (SELECT hash FROM paths) GROUP BY 1 ORDER BY 2 DESC").fetchall()),
+            "by_area": dict(conn.execute(
+                "SELECT area, COUNT(DISTINCT hash) FROM paths GROUP BY 1 ORDER BY 2 DESC").fetchall()),
+        }
     # Citation keys learned from project .bib files (bibkeys.py).
     from . import bibkeys, works
     all_works = works.load_all_readonly(cfg)
@@ -188,37 +187,29 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
-def _strip_force(words: list[str]) -> tuple[list[str], bool]:
-    """A leading "?" means ask Haiku (mirrors ask.strip_force without importing ask)."""
-    if words and words[0].startswith("?"):
-        first = words[0][1:]
-        return ([first] if first else []) + words[1:], True
-    return words, False
-
-
 def cmd_find(args: argparse.Namespace) -> int:
     cfg = config.load()
-    conn = index.connect(cfg)
-    words, forced = _strip_force(args.query)
+    words, forced = query.strip_force(args.query)
     terms, filters = _split_query(words)
     # Haiku is asked automatically only for a person at the terminal: --json
     # (scripts, coding agents) and --local never ask unless the query starts
     # with "?", and `refs ask` always does.
     mode = ("force" if forced or getattr(args, "force", False)
             else "off" if args.json or args.local else "auto")
-    try:
-        if mode == "off" or not terms:
-            # Avoid importing anthropic/pydantic/pymupdf for local & --json queries.
-            found = index.search(conn, terms, filters, limit=None, semantic=True)
-            message = ""
-        else:
-            from . import ask
-            outcome = ask.search(cfg, conn, terms, filters, mode=mode)
-            found, message = outcome.results, outcome.message
-    except ValueError as error:
-        print(f"refs: {error}. Filters: #collection, course, project, term, area, in, topic, "
-              "section, kind, year, author, status, tag, read, queued.", file=sys.stderr)
-        return 2
+    with closing(index.connect(cfg)) as conn:
+        try:
+            if mode == "off" or not terms:
+                # Avoid importing anthropic/pydantic/pymupdf for local & --json queries.
+                found = index.search(conn, terms, filters, limit=None, semantic=True)
+                message = ""
+            else:
+                from . import ask
+                outcome = ask.search(cfg, conn, terms, filters, mode=mode)
+                found, message = outcome.results, outcome.message
+        except ValueError as error:
+            print(f"refs: {error}. Filters: #collection, course, project, term, area, in, topic, "
+                  "section, kind, year, author, status, tag, read, queued.", file=sys.stderr)
+            return 2
     results = found if args.all else found[:args.limit]
 
     if args.json:
@@ -265,19 +256,19 @@ def cmd_bib(args: argparse.Namespace) -> int:
     from . import bib, librarybib, works
 
     cfg = config.load()
-    conn = index.connect(cfg)
-    if args.library:
-        written = librarybib.write(cfg, conn)
-        print(f"{librarybib.path(cfg)} {'written' if written else 'already up to date'}.")
-        return 0
-    if not args.query:
-        print("Say which papers (`refs bib blp`, `refs bib project:bets`), or --library.", file=sys.stderr)
-        return 2
-    terms, filters = _split_query(args.query)
-    all_works = works.load_all(cfg)
-    # Only library works have BibTeX; with search words, keep the best `--limit`.
-    results = [r for r in index.search(conn, terms, filters, limit=None, semantic=True)
-               if r["work_id"] in all_works and "meta" in all_works[r["work_id"]]]
+    with closing(index.connect(cfg)) as conn:
+        if args.library:
+            written = librarybib.write(cfg, conn)
+            print(f"{librarybib.path(cfg)} {'written' if written else 'already up to date'}.")
+            return 0
+        if not args.query:
+            print("Say which papers (`refs bib blp`, `refs bib project:bets`), or --library.", file=sys.stderr)
+            return 2
+        terms, filters = _split_query(args.query)
+        all_works = works.load_all_readonly(cfg)
+        # Only library works have BibTeX; with search words, keep the best `--limit`.
+        results = [r for r in index.search(conn, terms, filters, limit=None, semantic=True)
+                   if r["work_id"] in all_works and "meta" in all_works[r["work_id"]]]
     if terms:
         results = results[:args.limit]
     # One entry per work, even when several of its files matched.
@@ -323,12 +314,12 @@ def cmd_bib(args: argparse.Namespace) -> int:
 
 def cmd_contexts(args: argparse.Namespace) -> int:
     cfg = config.load()
-    conn = index.connect(cfg)
-    rows = conn.execute(
-        "SELECT p.context, COUNT(DISTINCT p.hash) AS files, "
-        "COUNT(DISTINCT CASE WHEN f.kind='paper' THEN p.hash END) AS papers "
-        "FROM paths p JOIN files f ON f.hash = p.hash GROUP BY p.context ORDER BY p.context"
-    ).fetchall()
+    with closing(index.connect(cfg)) as conn:
+        rows = conn.execute(
+            "SELECT p.context, COUNT(DISTINCT p.hash) AS files, "
+            "COUNT(DISTINCT CASE WHEN f.kind='paper' THEN p.hash END) AS papers "
+            "FROM paths p JOIN files f ON f.hash = p.hash GROUP BY p.context ORDER BY p.context"
+        ).fetchall()
     if args.json:
         print(json.dumps([dict(r) for r in rows], indent=2))
         return 0
@@ -367,67 +358,68 @@ def cmd_collection(args: argparse.Namespace) -> int:
     cfg = config.load()
     if args.action == "new":
         return _new_collection(cfg, args, kind=args.kind)
-    conn = index.connect(cfg)
-    if args.action == "list":
-        rows = collection.listing(cfg, conn)
-        if args.json:
-            print(json.dumps(rows, indent=2, ensure_ascii=False))
-        elif rows:
-            _print_collections(rows)
-        else:
-            print("No collections yet. `refs project new <name>` makes one; "
-                  "`refs collection add <name> <search>` puts a paper in one.")
-        return 0
-    try:
-        if args.action == "delete":
-            if len(args.words) != 1:
-                print("Usage: refs collection delete NAME", file=sys.stderr)
-                return 2
-            count = collection.delete(cfg, args.words[0])
-            index.refresh_derived(cfg, conn)
-            conn.commit()
-            print(f"Deleted {collection.clean_name(args.words[0])} (taken out of {_plural(count, 'paper')}). "
-                  "Papers in it only because of their folder stay as they are.")
+    with closing(index.connect(cfg)) as conn:
+        if args.action == "list":
+            rows = collection.listing(cfg, conn)
+            if args.json:
+                print(json.dumps(rows, indent=2, ensure_ascii=False))
+            elif rows:
+                _print_collections(rows)
+            else:
+                print("No collections yet. `refs project new <name>` makes one; "
+                      "`refs collection add <name> <search>` puts a paper in one.")
             return 0
-        if args.action == "rename":
-            if len(args.words) != 2:
-                print("Usage: refs collection rename OLD NEW", file=sys.stderr)
+        try:
+            if args.action == "delete":
+                if len(args.words) != 1:
+                    print("Usage: refs collection delete NAME", file=sys.stderr)
+                    return 2
+                count = collection.delete(cfg, args.words[0])
+                index.refresh_derived(cfg, conn)
+                conn.commit()
+                print(f"Deleted {collection.clean_name(args.words[0])} (taken out of {_plural(count, 'paper')}). "
+                      "Papers in it only because of their folder stay as they are.")
+                return 0
+            if args.action == "rename":
+                if len(args.words) != 2:
+                    print("Usage: refs collection rename OLD NEW", file=sys.stderr)
+                    return 2
+                count = collection.rename(cfg, *args.words)
+                index.refresh_derived(cfg, conn)
+                conn.commit()
+                print(f"Renamed {args.words[0]} to {collection.clean_name(args.words[1])} "
+                      f"({_plural(count, 'paper')}). Papers in it only because of their folder stay as they are.")
+                return 0
+            # add / remove NAME SEARCH...
+            if len(args.words) < 2:
+                print(f"Usage: refs collection {args.action} NAME SEARCH...", file=sys.stderr)
                 return 2
-            count = collection.rename(cfg, *args.words)
-            index.refresh_derived(cfg, conn)
-            conn.commit()
-            print(f"Renamed {args.words[0]} to {collection.clean_name(args.words[1])} "
-                  f"({_plural(count, 'paper')}). Papers in it only because of their folder stay as they are.")
-            return 0
-        # add / remove NAME SEARCH...
-        if len(args.words) < 2:
-            print(f"Usage: refs collection {args.action} NAME SEARCH...", file=sys.stderr)
+            name = collection.clean_name(args.words[0])
+        except collection.Invalid as error:
+            print(f"refs: {error}.", file=sys.stderr)
             return 2
-        name = collection.clean_name(args.words[0])
-    except collection.Invalid as error:
-        print(f"refs: {error}.", file=sys.stderr)
-        return 2
-    all_works = works.load_all(cfg)
-    terms, filters = _split_query(args.words[1:])
-    found = [r for r in index.search(conn, terms, filters, limit=None, semantic=bool(terms))
-             if r["work_id"] in all_works and "meta" in all_works[r["work_id"]]]
-    if not args.all:
-        found = found[:1]
-    if not found:
-        print("No matching paper.", file=sys.stderr)
-        return 1
-    adding = args.action == "add"
-    changed = set(collection.change(cfg, [r["work_id"] for r in found], name, add=adding))
-    _after_collect(cfg, conn, [r["work_id"] for r in found], name, adding, changed)
-    all_works = works.load_all(cfg)
-    for item in found:
-        index.update_collections(conn, all_works[item["work_id"]])
-        state = ("added to " if adding else "taken out of ") if item["work_id"] in changed \
-            else ("already in " if adding else "not in ")
-        print(f"{state}{name}: {_headline(item)}  @{item['citekey']}")
-    if not adding and any(name in r["collections"] and r["work_id"] not in changed for r in found):
-        print("(A paper in it because of its folder stays in it until the file moves.)")
-    return 0
+        all_works = works.load_all_readonly(cfg)
+        terms, filters = _split_query(args.words[1:])
+        found = [r for r in index.search(conn, terms, filters, limit=None, semantic=bool(terms))
+                 if r["work_id"] in all_works and "meta" in all_works[r["work_id"]]]
+        if not args.all:
+            found = found[:1]
+        if not found:
+            print("No matching paper.", file=sys.stderr)
+            return 1
+        adding = args.action == "add"
+        changed = set(collection.change(cfg, [r["work_id"] for r in found], name, add=adding))
+        _after_collect(cfg, conn, [r["work_id"] for r in found], name, adding, changed)
+        for item in found:
+            updated = works.load_one(cfg, item["work_id"])
+            if updated is not None:
+                index.update_collections(conn, updated)
+            state = ("added to " if adding else "taken out of ") if item["work_id"] in changed \
+                else ("already in " if adding else "not in ")
+            print(f"{state}{name}: {_headline(item)}  @{item['citekey']}")
+        if not adding and any(name in r["collections"] and r["work_id"] not in changed for r in found):
+            print("(A paper in it because of its folder stays in it until the file moves.)")
+        return 0
 
 
 def _after_collect(cfg, conn, work_ids: list[str], name: str, adding: bool, changed) -> None:
@@ -512,47 +504,47 @@ def cmd_marks(args: argparse.Namespace) -> int:
     from . import annotations, ingest, works
 
     cfg = config.load()
-    conn = index.connect(cfg)
-    terms, filters = _split_query(args.query)
-    all_works = works.load_all(cfg)
-    found = [r for r in index.search(conn, terms, filters, limit=None, semantic=True) if r["work_id"] in all_works]
-    if not found:
-        print("No matching paper.", file=sys.stderr)
-        return 1
-    item = found[0]
-    copies = annotations.copies(cfg, conn, item["work_id"])
-    if not args.pull:
-        print(_headline(item) + f"  @{item['citekey']}")
-        for c in copies:
-            others = ", ".join(f"{n} by {a or 'no name'}" for a, n in c["others"].items())
-            mine = f"your marks on {c['your_pages']} pages" if c["your_pages"] else ""
-            print(f"  {c['where']:<20} {' · '.join(x for x in (mine, others) if x) or 'no marks'}"
-                  + (f" · last {c['latest'][:10]}" if c["latest"] else "") + (f"  ⚑ {c['flag']}" if c["flag"] else ""))
-            print(f"    {c['path']}")
-        return 0
-    wanted = args.pull.lstrip("#")
-    source = next((c["path"] for c in copies if c["path"] == args.pull or c["shared"] == wanted), None)
-    if source is None:
-        print(f"No copy of this paper in {args.pull}.", file=sys.stderr)
-        return 1
-    with ingest.exclusive(cfg):
-        try:
-            result = annotations.pull(cfg, conn, item["work_id"], source)
-        except annotations.Refused as error:
-            print(f"refs: {error}.", file=sys.stderr)
+    with closing(index.connect(cfg)) as conn:
+        terms, filters = _split_query(args.query)
+        all_works = works.load_all_readonly(cfg)
+        found = [r for r in index.search(conn, terms, filters, limit=None, semantic=True) if r["work_id"] in all_works]
+        if not found:
+            print("No matching paper.", file=sys.stderr)
             return 1
-        if result["added"]:
-            scanner.scan(cfg, conn)
-    print(f"Brought {result['added']} marks into the library copy"
-          + (f" ({result['skipped']} could not be redrawn)" if result["skipped"] else "")
-          + (f"; the previous version is in {result['backup']}." if result["backup"] else "."))
-    return 0
+        item = found[0]
+        copies = annotations.copies(cfg, conn, item["work_id"])
+        if not args.pull:
+            print(_headline(item) + f"  @{item['citekey']}")
+            for c in copies:
+                others = ", ".join(f"{n} by {a or 'no name'}" for a, n in c["others"].items())
+                mine = f"your marks on {c['your_pages']} pages" if c["your_pages"] else ""
+                print(f"  {c['where']:<20} {' · '.join(x for x in (mine, others) if x) or 'no marks'}"
+                      + (f" · last {c['latest'][:10]}" if c["latest"] else "") + (f"  ⚑ {c['flag']}" if c["flag"] else ""))
+                print(f"    {c['path']}")
+            return 0
+        wanted = args.pull.lstrip("#")
+        source = next((c["path"] for c in copies if c["path"] == args.pull or c["shared"] == wanted), None)
+        if source is None:
+            print(f"No copy of this paper in {args.pull}.", file=sys.stderr)
+            return 1
+        with ingest.exclusive(cfg):
+            try:
+                result = annotations.pull(cfg, conn, item["work_id"], source)
+            except annotations.Refused as error:
+                print(f"refs: {error}.", file=sys.stderr)
+                return 1
+            if result["added"]:
+                scanner.scan(cfg, conn)
+        print(f"Brought {result['added']} marks into the library copy"
+              + (f" ({result['skipped']} could not be redrawn)" if result["skipped"] else "")
+              + (f"; the previous version is in {result['backup']}." if result["backup"] else "."))
+        return 0
 
 
 def cmd_dupes(args: argparse.Namespace) -> int:
     cfg = config.load()
-    conn = index.connect(cfg)
-    results = [r for r in index.search(conn, [], {}, limit=None) if len(r["locations"]) > 1]
+    with closing(index.connect(cfg)) as conn:
+        results = [r for r in index.search(conn, [], {}, limit=None) if len(r["locations"]) > 1]
     if args.json:
         print(json.dumps(results, indent=2, ensure_ascii=False))
         return 0
@@ -566,9 +558,9 @@ def cmd_dupes(args: argparse.Namespace) -> int:
 
 def _best_match(args: argparse.Namespace) -> tuple[config.Config, dict | None]:
     cfg = config.load()
-    conn = index.connect(cfg)
-    terms, filters = _split_query(args.query)
-    results = index.search(conn, terms, filters, limit=1, semantic=True)
+    with closing(index.connect(cfg)) as conn:
+        terms, filters = _split_query(args.query)
+        results = index.search(conn, terms, filters, limit=1, semantic=True)
     return cfg, (results[0] if results else None)
 
 
@@ -599,80 +591,80 @@ def cmd_process(args: argparse.Namespace) -> int:
     from . import llm, pipeline, resolve
 
     cfg = config.load()
-    conn = index.connect(cfg)
     terms, filters = _split_query(args.query)
     if not terms and not filters and not args.all:
         print("Say which files (e.g. `refs process course:101 kind:paper`), or pass --all.",
               file=sys.stderr)
         return 2
-    # Works without a PDF have nothing to read.
-    files = [f for f in index.search(conn, terms, filters, limit=None) if f["locations"]]
-    # Each file is paid for once. A file is (re)done when it has no read record,
-    # when an earlier attempt failed part-way, or when asked: --relookup repeats
-    # only the free registry step, --redo starts from scratch.
-    previous = {f["hash"]: pipeline.load_read(cfg, f["hash"]) for f in files}
+    with closing(index.connect(cfg)) as conn:
+        # Works without a PDF have nothing to read.
+        files = [f for f in index.search(conn, terms, filters, limit=None) if f["locations"]]
+        # Each file is paid for once. A file is (re)done when it has no read record,
+        # when an earlier attempt failed part-way, or when asked: --relookup repeats
+        # only the free registry step, --redo starts from scratch.
+        previous = {f["hash"]: pipeline.load_read(cfg, f["hash"]) for f in files}
 
-    def needs_work(f: dict) -> bool:
-        old = previous[f["hash"]]
-        if args.relookup:                 # only files the model has already read
-            return old is not None and bool(old.get("reading"))
-        if old is None or args.redo:
-            return True
-        # A lookup that was skipped because OpenAlex's quota was used up is
-        # retried once OpenAlex is available again (the saved reading is reused).
-        waiting = old.get("pending") and not resolve.blocked_for("api.openalex.org")
-        return bool(waiting) or any("failed" in issue for issue in old["issues"])
+        def needs_work(f: dict) -> bool:
+            old = previous[f["hash"]]
+            if args.relookup:                 # only files the model has already read
+                return old is not None and bool(old.get("reading"))
+            if old is None or args.redo:
+                return True
+            # A lookup that was skipped because OpenAlex's quota was used up is
+            # retried once OpenAlex is available again (the saved reading is reused).
+            waiting = old.get("pending") and not resolve.blocked_for("api.openalex.org")
+            return bool(waiting) or any("failed" in issue for issue in old["issues"])
 
-    todo = [f for f in files if needs_work(f)]
-    if args.limit:
-        todo = todo[:args.limit]
-    print(f"{_plural(len(files), 'file')} selected, {len(todo):,} to process.")
-    if not todo:
+        todo = [f for f in files if needs_work(f)]
+        if args.limit:
+            todo = todo[:args.limit]
+        print(f"{_plural(len(files), 'file')} selected, {len(todo):,} to process.")
+        if not todo:
+            return 0
+        # A large run says what it costs first (budget.py); --yes skips the question.
+        from . import budget
+        if len(todo) > budget.BULK and not args.yes and not args.relookup:
+            question = f"Reading {len(todo):,} PDFs costs about ${budget.estimate(len(todo)):.2f}. Go ahead? [y/N] "
+            if not sys.stdin.isatty():
+                print(f"{question.split(' Go')[0]} Run again with --yes to go ahead.", file=sys.stderr)
+                return 1
+            if not input(question).strip().lower().startswith("y"):
+                print("Nothing was read.")
+                return 1
+
+        api = llm.client()
+        topics = pipeline.known_topics(cfg)
+        totals = {"input_tokens": 0, "output_tokens": 0}
+        statuses: dict[str, int] = {}
+
+        # A few files at a time: most of the wait is the network, not this computer.
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            jobs = {
+                pool.submit(pipeline.process_file, cfg, api, f["hash"], f["locations"][0]["path"],
+                            topics, None if args.redo else previous[f["hash"]]): f
+                for f in todo
+            }
+            for job in as_completed(jobs):
+                read = job.result()
+                statuses[read["status"]] = statuses.get(read["status"], 0) + 1
+                if not read["reused_reading"]:      # a reused reading costs nothing now
+                    for key in totals:
+                        totals[key] += read["usage"].get(key, 0)
+                    budget.record(conn, llm.cost(read["usage"]))     # counts toward the month
+                meta = pipeline.final_metadata(read)
+                kind = (read.get("reading") or {}).get("kind") or "?"
+                who = ", ".join(meta["surnames"][:3]) + (" et al." if len(meta["surnames"]) > 3 else "")
+                print(f"  {read['status']:<12} {kind:<11} {who} ({meta['year']}) {meta['title']}"
+                      if meta["title"] else
+                      f"  {read['status']:<12} {kind:<11} {read['path'].rsplit('/', 1)[-1]}")
+                for issue in read["issues"]:
+                    print(f"      ! {issue}")
+
+        print("\n" + ", ".join(f"{n} {status}" for status, n in sorted(statuses.items())))
+        print(f"Tokens: {totals['input_tokens']:,} in, {totals['output_tokens']:,} out. "
+              f"Cost at list price: ${llm.cost(totals):.4f} "
+              f"(${llm.cost(totals) / len(todo):.5f} per file).")
         return 0
-    # A large run says what it costs first (budget.py); --yes skips the question.
-    from . import budget
-    if len(todo) > budget.BULK and not args.yes and not args.relookup:
-        question = f"Reading {len(todo):,} PDFs costs about ${budget.estimate(len(todo)):.2f}. Go ahead? [y/N] "
-        if not sys.stdin.isatty():
-            print(f"{question.split(' Go')[0]} Run again with --yes to go ahead.", file=sys.stderr)
-            return 1
-        if not input(question).strip().lower().startswith("y"):
-            print("Nothing was read.")
-            return 1
-
-    api = llm.client()
-    topics = pipeline.known_topics(cfg)
-    totals = {"input_tokens": 0, "output_tokens": 0}
-    statuses: dict[str, int] = {}
-
-    # A few files at a time: most of the wait is the network, not this computer.
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        jobs = {
-            pool.submit(pipeline.process_file, cfg, api, f["hash"], f["locations"][0]["path"],
-                        topics, None if args.redo else previous[f["hash"]]): f
-            for f in todo
-        }
-        for job in as_completed(jobs):
-            read = job.result()
-            statuses[read["status"]] = statuses.get(read["status"], 0) + 1
-            if not read["reused_reading"]:      # a reused reading costs nothing now
-                for key in totals:
-                    totals[key] += read["usage"].get(key, 0)
-                budget.record(conn, llm.cost(read["usage"]))     # counts toward the month
-            meta = pipeline.final_metadata(read)
-            kind = (read.get("reading") or {}).get("kind") or "?"
-            who = ", ".join(meta["surnames"][:3]) + (" et al." if len(meta["surnames"]) > 3 else "")
-            print(f"  {read['status']:<12} {kind:<11} {who} ({meta['year']}) {meta['title']}"
-                  if meta["title"] else
-                  f"  {read['status']:<12} {kind:<11} {read['path'].rsplit('/', 1)[-1]}")
-            for issue in read["issues"]:
-                print(f"      ! {issue}")
-
-    print("\n" + ", ".join(f"{n} {status}" for status, n in sorted(statuses.items())))
-    print(f"Tokens: {totals['input_tokens']:,} in, {totals['output_tokens']:,} out. "
-          f"Cost at list price: ${llm.cost(totals):.4f} "
-          f"(${llm.cost(totals) / len(todo):.5f} per file).")
-    return 0
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
@@ -684,9 +676,9 @@ def cmd_eval(args: argparse.Namespace) -> int:
     from . import naming, pipeline
 
     cfg = config.load()
-    conn = index.connect(cfg)
-    terms, filters = _split_query(args.query)
-    files = index.search(conn, terms, filters, limit=None)
+    with closing(index.connect(cfg)) as conn:
+        terms, filters = _split_query(args.query)
+        files = index.search(conn, terms, filters, limit=None)
 
     counts: dict[str, int] = {}
     problems: list[str] = []
@@ -749,7 +741,6 @@ def cmd_add(args: argparse.Namespace) -> int:
     from . import capture, ingest, resolve, works
 
     cfg = config.load()
-    conn = index.connect(cfg)
     dump = cfg.absolute(cfg.dump)
     thing, source_url, target = args.thing, args.source_url, None
     # What the browser read off the page (the bookmarklet), if anything: the
@@ -775,52 +766,53 @@ def cmd_add(args: argparse.Namespace) -> int:
             path = capture.download_first(capture.open_copies(doi), dump)
         hint_ids = {**target.ids, **hint_ids}
 
-    # 2. No PDF could be fetched: save the paper itself, to be completed later.
-    if path is None:
-        record, _ = resolve.by_ids(target.ids) if target.ids else (None, None)
-        if record is None:
-            print("Could not identify a paper or find an open PDF from that. "
-                  f"Download the PDF yourself and save it into {cfg.dump}.")
-            return 1
-        work = works.create_stub(cfg, record.to_dict(), source_url)
-        if args.queue:
-            _queue(cfg, work)
-        # Index the stub now: its search row and vectors are only (re)built by
-        # a scan, and the folder watcher ignores .refs/, so without this the
-        # paper stays out of the list and search until something else scans.
+    with closing(index.connect(cfg)) as conn:
+        # 2. No PDF could be fetched: save the paper itself, to be completed later.
+        if path is None:
+            record, _ = resolve.by_ids(target.ids) if target.ids else (None, None)
+            if record is None:
+                print("Could not identify a paper or find an open PDF from that. "
+                      f"Download the PDF yourself and save it into {cfg.dump}.")
+                return 1
+            work = works.create_stub(cfg, record.to_dict(), source_url)
+            if args.queue:
+                _queue(cfg, work, conn=conn)
+            # Index the stub now: its search row and vectors are only (re)built by
+            # a scan, and the folder watcher ignores .refs/, so without this the
+            # paper stays out of the list and search until something else scans.
+            with ingest.exclusive(cfg):
+                scanner.scan(cfg, conn)
+            _collect_on_add(cfg, conn, work, args.to)
+            print(f"Saved without a PDF (no open copy found): {record.title} ({record.year})"
+                  + ("  [queued]" if args.queue else ""))
+            print(f"  @{work['citekey']} . Save the PDF into {cfg.dump} and it will attach itself.")
+            return 0
+
+        # 3. Index the new file, then read it, file it under its work and, inside
+        #    the dump, rename it (ingest.py; the folder watcher runs the same steps).
+        #    The lock keeps the watcher from reading the same new file in parallel.
+        rel = str(path.relative_to(cfg.dropbox_root))
         with ingest.exclusive(cfg):
             scanner.scan(cfg, conn)
-        _collect_on_add(cfg, conn, work, args.to)
-        print(f"Saved without a PDF (no open copy found): {record.title} ({record.year})"
-              + ("  [queued]" if args.queue else ""))
-        print(f"  @{work['citekey']} . Save the PDF into {cfg.dump} and it will attach itself.")
-        return 0
-
-    # 3. Index the new file, then read it, file it under its work and, inside
-    #    the dump, rename it (ingest.py; the folder watcher runs the same steps).
-    #    The lock keeps the watcher from reading the same new file in parallel.
-    rel = str(path.relative_to(cfg.dropbox_root))
-    with ingest.exclusive(cfg):
-        scanner.scan(cfg, conn)
-        row = conn.execute("SELECT hash FROM paths WHERE path=?", (rel,)).fetchone()
-        if row is None:
-            print(f"The file was saved to {rel} but could not be indexed.")
+            row = conn.execute("SELECT hash FROM paths WHERE path=?", (rel,)).fetchone()
+            if row is None:
+                print(f"The file was saved to {rel} but could not be indexed.")
+                return 1
+            [item] = ingest.ingest(cfg, conn, [(rel, row["hash"])], source_url=source_url,
+                                   check_complete=False, hint_ids=hint_ids)
+        if item.read is None:
+            print(f"Saved to {item.rel}, but not read: {item.skipped}.")
             return 1
-        [item] = ingest.ingest(cfg, conn, [(rel, row["hash"])], source_url=source_url,
-                               check_complete=False, hint_ids=hint_ids)
-    if item.read is None:
-        print(f"Saved to {item.rel}, but not read: {item.skipped}.")
-        return 1
 
-    if args.queue and item.work:
-        _queue(cfg, item.work)
-    print(f"Added {ingest.headline(item)}" + ("  [queued]" if args.queue and item.work else ""))
-    print(f"  {item.rel}" + (f"   @{item.work['citekey']}" if item.work else ""))
-    if item.work:
-        _collect_on_add(cfg, conn, item.work, args.to)
-    for issue in item.read["issues"]:
-        print(f"  ! {issue}")
-    return 0
+        if args.queue and item.work:
+            _queue(cfg, item.work, conn=conn)
+        print(f"Added {ingest.headline(item)}" + ("  [queued]" if args.queue and item.work else ""))
+        print(f"  {item.rel}" + (f"   @{item.work['citekey']}" if item.work else ""))
+        if item.work:
+            _collect_on_add(cfg, conn, item.work, args.to)
+        for issue in item.read["issues"]:
+            print(f"  ! {issue}")
+        return 0
 
 
 def _collect_on_add(cfg, conn, work: dict, names: list[str] | None) -> None:
@@ -843,15 +835,19 @@ def _collect_on_add(cfg, conn, work: dict, names: list[str] | None) -> None:
 
 
 def _queue(cfg, work: dict, on: bool = True, *, note: str | None = None,
-           for_collection: str | None = None, priority: str | None = None) -> None:
+           for_collection: str | None = None, priority: str | None = None, conn=None) -> None:
     """Put a work on the reading queue (or take it off), in its file and the index."""
     from . import reading, records, works
 
     reading.set_queued(work, on, note=note, for_collection=for_collection, priority=priority)
     records.write_json(works.works_dir(cfg) / f"{work['id']}.json", work)
-    conn = index.connect(cfg)
-    conn.execute("UPDATE files SET queued=? WHERE work_id=?", (work["user"].get("queued"), work["id"]))
-    conn.commit()
+    if conn is not None:
+        conn.execute("UPDATE files SET queued=? WHERE work_id=?", (work["user"].get("queued"), work["id"]))
+        conn.commit()
+    else:
+        with closing(index.connect(cfg)) as c:
+            c.execute("UPDATE files SET queued=? WHERE work_id=?", (work["user"].get("queued"), work["id"]))
+            c.commit()
 
 
 def cmd_queue(args: argparse.Namespace) -> int:
@@ -860,18 +856,21 @@ def cmd_queue(args: argparse.Namespace) -> int:
     from . import reading, works
 
     cfg = config.load()
-    conn = index.connect(cfg)
-    all_works = works.load_all(cfg)
+    all_works = works.load_all_readonly(cfg)
     if args.query:
-        terms, filters = _split_query(args.query)
-        found = [r for r in index.search(conn, terms, filters, limit=None, semantic=True)
-                 if r["work_id"] in all_works and "meta" in all_works[r["work_id"]]]
-        if not found:
-            print("No matching paper.", file=sys.stderr)
-            return 1
-        work = all_works[found[0]["work_id"]]
-        _queue(cfg, work, on=not args.remove, note=args.note,
-               for_collection=args.for_collection, priority="next" if args.next else None)
+        with closing(index.connect(cfg)) as conn:
+            terms, filters = _split_query(args.query)
+            found = [r for r in index.search(conn, terms, filters, limit=None, semantic=True)
+                     if r["work_id"] in all_works and "meta" in all_works[r["work_id"]]]
+            if not found:
+                print("No matching paper.", file=sys.stderr)
+                return 1
+            work = works.load_one(cfg, found[0]["work_id"])
+            if work is None:
+                print("No matching paper.", file=sys.stderr)
+                return 1
+            _queue(cfg, work, on=not args.remove, note=args.note,
+                   for_collection=args.for_collection, priority="next" if args.next else None, conn=conn)
         print(("Off the queue: " if args.remove else "Queued: ") + _headline(found[0])
               + f"  @{work['citekey']}")
         return 0
@@ -913,31 +912,31 @@ def cmd_highlights(args: argparse.Namespace) -> int:
     from . import highlights, notes, works
 
     cfg = config.load()
-    conn = index.connect(cfg)
-    all_works = works.load_all_readonly(cfg)
-    terms, filters = _split_query(args.query)
-    found = [r for r in index.search(conn, terms, filters, limit=5, semantic=True)
-             if r["work_id"] in all_works]
-    if not found:
-        print("No matching paper.", file=sys.stderr)
-        return 1
-    work = all_works[found[0]["work_id"]]
-    items = highlights.for_work(cfg, conn, work["id"])
-    if args.json:
-        print(json.dumps({"work_id": work["id"], "citekey": work["citekey"], "highlights": items},
-                         indent=2, ensure_ascii=False))
+    with closing(index.connect(cfg)) as conn:
+        all_works = works.load_all_readonly(cfg)
+        terms, filters = _split_query(args.query)
+        found = [r for r in index.search(conn, terms, filters, limit=5, semantic=True)
+                 if r["work_id"] in all_works]
+        if not found:
+            print("No matching paper.", file=sys.stderr)
+            return 1
+        work = all_works[found[0]["work_id"]]
+        items = highlights.for_work(cfg, conn, work["id"])
+        if args.json:
+            print(json.dumps({"work_id": work["id"], "citekey": work["citekey"], "highlights": items},
+                             indent=2, ensure_ascii=False))
+            return 0
+        if not items:
+            print(f"No highlights or comments found for @{work['citekey']}.")
+            return 0
+        if args.to_note:
+            cur = notes.read(cfg, work)
+            cols = index.update_collections(conn, work)
+            notes.pull_highlights(cfg, work, items, cur["version"], collections=cols)
+            print(f"Pulled {len(items)} highlights into {cur['file']}.")
+            return 0
+        print(highlights.format_markdown(items))
         return 0
-    if not items:
-        print(f"No highlights or comments found for @{work['citekey']}.")
-        return 0
-    if args.to_note:
-        cur = notes.read(cfg, work)
-        cols = index.update_collections(conn, work)
-        notes.pull_highlights(cfg, work, items, cur["version"], collections=cols)
-        print(f"Pulled {len(items)} highlights into {cur['file']}.")
-        return 0
-    print(highlights.format_markdown(items))
-    return 0
 
 
 def cmd_updates(args: argparse.Namespace) -> int:
@@ -975,40 +974,40 @@ def cmd_rename(args: argparse.Namespace) -> int:
     from . import rename, works
 
     cfg = config.load()
-    conn = index.connect(cfg)
-    if args.undo:
-        for original, was, action in rename.undo(cfg, args.undo):
-            if action == "copy":
-                print(f"trashed copy  {was}  (original stays at {original})")
-            else:
-                print(f"restored  {was}  ->  {original}")
-        scanner.scan(cfg, conn)
+    with closing(index.connect(cfg)) as conn:
+        if args.undo:
+            for original, was, action in rename.undo(cfg, args.undo):
+                if action == "copy":
+                    print(f"trashed copy  {was}  (original stays at {original})")
+                else:
+                    print(f"restored  {was}  ->  {original}")
+            scanner.scan(cfg, conn)
+            return 0
+
+        terms, filters = _split_query(args.query)
+        if not terms and not filters:
+            print("Say which files, e.g. `refs rename in:dump`.", file=sys.stderr)
+            return 2
+        all_works = works.load_all_readonly(cfg)
+        items = index.search(conn, terms, filters, limit=None)
+        proposals, copies, protected = rename.plan(cfg, conn, items, all_works)
+
+        if args.apply:
+            done = rename.apply_many(cfg, proposals)
+            scanner.scan(cfg, conn)
+            print(f"Renamed {len(done):,} of {len(proposals):,} files. "
+                  f"Undo with `refs rename --undo {len(done)}`.")
+        else:
+            for proposal in proposals:
+                print(f"{proposal.path}\n    -> {proposal.new_name}")
+            print(f"\n{_plural(len(proposals), 'file')} would be renamed"
+                  f"{f', {len(protected)} protected' if protected else ''}. "
+                  "Nothing was changed; add --apply to rename.")
+        if copies:
+            print(f"\nIdentical copies left as they are ({len(copies)}); you may want to delete them:")
+            for rel in copies:
+                print(f"  {rel}")
         return 0
-
-    terms, filters = _split_query(args.query)
-    if not terms and not filters:
-        print("Say which files, e.g. `refs rename in:dump`.", file=sys.stderr)
-        return 2
-    all_works = works.load_all(cfg)
-    items = index.search(conn, terms, filters, limit=None)
-    proposals, copies, protected = rename.plan(cfg, conn, items, all_works)
-
-    if args.apply:
-        done = rename.apply_many(cfg, proposals)
-        scanner.scan(cfg, conn)
-        print(f"Renamed {len(done):,} of {len(proposals):,} files. "
-              f"Undo with `refs rename --undo {len(done)}`.")
-    else:
-        for proposal in proposals:
-            print(f"{proposal.path}\n    -> {proposal.new_name}")
-        print(f"\n{_plural(len(proposals), 'file')} would be renamed"
-              f"{f', {len(protected)} protected' if protected else ''}. "
-              "Nothing was changed; add --apply to rename.")
-    if copies:
-        print(f"\nIdentical copies left as they are ({len(copies)}); you may want to delete them:")
-        for rel in copies:
-            print(f"  {rel}")
-    return 0
 
 
 def cmd_wanted(args: argparse.Namespace) -> int:
@@ -1016,7 +1015,7 @@ def cmd_wanted(args: argparse.Namespace) -> int:
     from . import works
 
     cfg = config.load()
-    waiting = [w for w in works.load_all(cfg).values() if not w["files"]]
+    waiting = [w for w in works.load_all_readonly(cfg).values() if not w["files"]]
     for work in sorted(waiting, key=lambda w: w["created"], reverse=True):
         meta = work["meta"]
         names = ", ".join(a["family"] for a in (meta.get("authors") or [])[:3])
@@ -1081,56 +1080,57 @@ def cmd_zotero_import(args: argparse.Namespace) -> int:
     from . import works, zotero
 
     cfg = config.load()
-    conn = index.connect(cfg)
     zotero_dir = Path(args.zotero_dir).expanduser()
     if not (zotero_dir / "zotero.sqlite").exists():
         print(f"No zotero.sqlite in {zotero_dir}.", file=sys.stderr)
         return 1
-    items = zotero.read_items(zotero.snapshot(zotero_dir))
+    with zotero.snapshot(zotero_dir) as zconn:
+        items = zotero.read_items(zconn)
 
-    known_paths = {r["path"]: r["hash"] for r in conn.execute("SELECT path, hash FROM paths")}
-    known_hashes = set(known_paths.values())
-    importer = works.Importer(cfg)
-    matched = unmatched = copied = 0
-    for item in items:
-        hashes = []
-        for attachment in item["attachments"]:
-            file_hash, on_disk, indexed = zotero.locate_attachment(
-                cfg, zotero_dir, attachment, known_paths, known_hashes)
-            if indexed:
-                hashes.append(file_hash)
-                matched += 1
-            elif on_disk is not None:
-                unmatched += 1
-                # A PDF that lives only inside Zotero: optionally copy it to the
-                # dump. Its content hash is attached to the work right away, so
-                # the copy belongs to the right paper without being re-identified.
-                if args.copy_pdfs and not args.dry_run:
-                    target = cfg.absolute(cfg.dump) / on_disk.name
-                    if not target.exists():
-                        shutil.copy2(on_disk, target)
-                        copied += 1
+    with closing(index.connect(cfg)) as conn:
+        known_paths = {r["path"]: r["hash"] for r in conn.execute("SELECT path, hash FROM paths")}
+        known_hashes = set(known_paths.values())
+        importer = works.Importer(cfg)
+        matched = unmatched = copied = 0
+        for item in items:
+            hashes = []
+            for attachment in item["attachments"]:
+                file_hash, on_disk, indexed = zotero.locate_attachment(
+                    cfg, zotero_dir, attachment, known_paths, known_hashes)
+                if indexed:
                     hashes.append(file_hash)
-        importer.add(
-            zotero.to_record(item), file_hashes=hashes,
-            external={"key": item["key"], "citekey": item["fields"].get("citationKey"),
-                      "added": item["added"]},
-            tags=item["tags"], collections=item["collections"], notes=item["notes"],
-        )
+                    matched += 1
+                elif on_disk is not None:
+                    unmatched += 1
+                    # A PDF that lives only inside Zotero: optionally copy it to the
+                    # dump. Its content hash is attached to the work right away, so
+                    # the copy belongs to the right paper without being re-identified.
+                    if args.copy_pdfs and not args.dry_run:
+                        target = cfg.absolute(cfg.dump) / on_disk.name
+                        if not target.exists():
+                            shutil.copy2(on_disk, target)
+                            copied += 1
+                        hashes.append(file_hash)
+            importer.add(
+                zotero.to_record(item), file_hashes=hashes,
+                external={"key": item["key"], "citekey": item["fields"].get("citationKey"),
+                          "added": item["added"]},
+                tags=item["tags"], collections=item["collections"], notes=item["notes"],
+            )
 
-    print(f"Zotero library at {zotero_dir}: {_plural(len(items), 'reference')} (trash excluded).")
-    print(f"  {importer.joined:,} already in the library (joined to the existing work)")
-    print(f"  {importer.created:,} new works")
-    print(f"  PDFs: {matched:,} already in Dropbox and linked; {unmatched:,} exist only inside Zotero"
-          + (f"; {copied:,} copied to {cfg.dump}" if copied else ""))
-    if args.dry_run:
-        print("Dry run: nothing was written.")
+        print(f"Zotero library at {zotero_dir}: {_plural(len(items), 'reference')} (trash excluded).")
+        print(f"  {importer.joined:,} already in the library (joined to the existing work)")
+        print(f"  {importer.created:,} new works")
+        print(f"  PDFs: {matched:,} already in Dropbox and linked; {unmatched:,} exist only inside Zotero"
+              + (f"; {copied:,} copied to {cfg.dump}" if copied else ""))
+        if args.dry_run:
+            print("Dry run: nothing was written.")
+            return 0
+        importer.save()
+        scanner.scan(cfg, conn)
+        if unmatched and not args.copy_pdfs:
+            print("Run again with --copy-pdfs to copy the Zotero-only PDFs into the dump.")
         return 0
-    importer.save()
-    scanner.scan(cfg, conn)
-    if unmatched and not args.copy_pdfs:
-        print("Run again with --copy-pdfs to copy the Zotero-only PDFs into the dump.")
-    return 0
 
 
 def cmd_service(args: argparse.Namespace) -> int:
