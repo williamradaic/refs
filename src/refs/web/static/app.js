@@ -230,7 +230,9 @@ function drawSidebar() {
   // section's menu) leaves out the ones at 0, except the one you are on.
   const review = (view, label, count) => (count == null || (side.quiet && !count && state.view !== view)) ? ""
     : nav(label, count, `data-view="${view}"`);
-  html = review("review", "needs review", data.presets.review);
+  const everything = (data.presets.review ?? 0) + (data.presets.renames ?? 0) + (data.presets.copies ?? 0);
+  html = review("triage", "everything", everything);
+  html += review("review", "needs review", data.presets.review);
   html += review("updates", "published", data.presets.updates ?? 0);
   html += review("renames", "renames", data.presets.renames);
   html += review("copies", "copies", data.presets.copies);
@@ -570,6 +572,7 @@ async function search(keepId = null, ask = "off") {
   const token = ++listToken;
   searchAbort?.abort();
   searchAbort = null;
+  if (!TRIAGE_VIEWS.has(state.view)) state.triage = null;      // leaving triage: next time it opens at the top
   if (REVIEW_VIEWS[state.view] && !state.context && !state.tag && !state.collection) {
     pushHash(state, null);
     return REVIEW_VIEWS[state.view](token);
@@ -1058,6 +1061,7 @@ async function drawDetail() {
   if (state.marked.size) { ++detailToken; renderBatch(); return; }
   const item = state.items[state.selected];
   if (!item) { $("detail").innerHTML = ""; return; }
+  if (item.tkind === "rename" || item.tkind === "copies") { ++detailToken; drawTriagePanel(item); return; }
   const token = ++detailToken;        // ignore a slow answer for a row we already left
 
   // Full metadata (first names, volume, pages, BibTeX, highlights, backlinks) exists only for works.
@@ -1234,6 +1238,10 @@ async function drawDetail() {
   html = head + `<nav class="dtabs" role="tablist">${usable.map((n) =>
     `<button class="dtab${n === on ? " on" : ""}" role="tab" data-tab="${n}" aria-selected="${n === on}"><span class="k">${n}</span> ${labels[n]}</button>`).join("")}</nav>`;
   html += usable.map((n) => `<section class="dpanel${n === on ? " on" : ""}" data-panel="${n}" role="tabpanel">${tab[n]}</section>`).join("");
+  // In triage, a record to review shows its choices above everything else.
+  if (item.tkind === "review") html = `<div class="tripanel"><p class="where">needs review · ${
+    state.items.filter((x) => x.tkind === "review").indexOf(item) + 1} of ${
+    state.items.filter((x) => x.tkind === "review").length}</p>${triageChoicesHtml(item)}</div>` + html;
   $("detail").innerHTML = html;
   $("detail").dataset.bibtex = bibtex;
   currentWork = work;
@@ -1819,56 +1827,6 @@ window.addEventListener("drop", async (event) => {
 // Each file whose name differs from the house convention (outside protected
 // folders such as canvas-sync, overleaf and Git repositories). Nothing is
 // renamed until you tick it and press "rename selected".
-async function showRenames(token) {
-  const data = await get("/api/renames");
-  if (token !== listToken) return;
-  state.items = [];
-  const props = data.proposals;
-  const known = new Set(props.map((p) => p.path));
-  for (const path of [...state.picked]) if (!known.has(path)) state.picked.delete(path);
-  $("count").textContent = `${props.length} renames`;
-
-  let html = `<div class="bar">
-    <button class="act" data-pick="all">select all</button>
-    <button class="act" data-pick="none">select none</button>
-    <button class="act" data-apply="1">rename selected (<span id="npicked">${state.picked.size}</span>)</button>
-    ${state.lastBatch ? `<button class="act" data-undo="${state.lastBatch}">undo the last ${state.lastBatch}</button>` : ""}
-  </div>`;
-  if (!props.length) html += `<div class="empty">every file already has its proper name.</div>`;
-  let folder = null;
-  for (const p of props) {
-    if (p.folder !== folder) {
-      folder = p.folder;
-      html += `<div class="topic folder"><span>${esc(folder)}</span>
-        <button class="act" data-pick-folder="${esc(folder)}">select folder</button></div>`;
-    }
-    const who = `${authorsShort(p.authors)} (${p.year ?? "n.d."}) ${p.title ?? ""}`;
-    html += `<label class="prop"><input type="checkbox" data-path="${esc(p.path)}"${state.picked.has(p.path) ? " checked" : ""}>
-      <span class="old" title="${esc(p.path.split("/").pop())}">${esc(p.path.split("/").pop())}</span>
-      <span class="new" title="${esc(p.new_name)}">→ ${esc(p.new_name)}</span>
-      <span class="who">${esc(who)}</span></label>`;
-  }
-  $("list").innerHTML = html;
-  $("detail").innerHTML = `<div class="label">Renames</div>
-    <p>Names built from the verified record: <code>surname-year-short-title.pdf</code>.
-    Files stay in their folders. Your old names stay searchable.</p>
-    <p class="where" style="margin-top:8px">${data.protected} more are in folders refs never renames
-    (folders another tool keeps in sync, set under settings, and Git repositories).</p>
-    <p class="where" style="margin-top:8px">A file in a folder you share with coauthors is
-    renamed for them too, through the shared folder.</p>`;
-}
-
-async function applyRenames() {
-  const paths = [...state.picked];
-  if (!paths.length) { say("tick the files to rename first"); return; }
-  say(`renaming ${paths.length} …`, 0);
-  const result = await post("/api/renames/apply", { paths });
-  state.picked.clear();
-  state.lastBatch = result.done ?? 0;
-  say(`renamed ${result.done} files`);
-  loadSidebar(); search();
-}
-
 async function undoBatch(count) {
   const result = await post("/api/undo", { count });
   state.lastBatch = 0;
@@ -2164,40 +2122,187 @@ function copySet(item, kept) {
   return html + `</div>`;
 }
 
-async function showCopies(token) {
-  const data = await get("/api/copies");
+// --- triage: one layout for every queue ---------------------------------------------------
+// Records that need review, files to rename and papers stored twice are all
+// proposals refs makes and you decide on. They share one list (grouped by
+// kind; "everything" or one kind) and one panel: the highlighted proposal,
+// what refs found, and the choices, numbered. ⏎ or 1 takes the first choice,
+// 2 and 3 the others, s skips, x ticks, A does every ticked one, u undoes the
+// last renames. A record to review keeps the paper's usual tabs under its
+// choices.
+
+const TRIAGE_KINDS = { copies: "copies", review: "needs review", rename: "renames" };
+const triageRows = () => (TRIAGE_VIEWS.has(state.view) ? state.items : []);
+const TRIAGE_VIEWS = new Set(["triage", "review", "renames", "copies"]);
+const triageTicks = new Set();          // row keys ticked for "accept ticked"
+const triKey = (r) => `${r.tkind}:${r.path ?? r.work_id ?? r.id}`;
+const who = (i) => `${i.authors?.length ? `${authorsShort(i.authors)} ` : ""}(${i.year ?? "n.d."}) ${i.title ?? ""}`;
+
+async function showTriage(token, only) {
+  const want = (kind) => !only || only === kind;
+  const [review, renames, copies] = await Promise.all([
+    want("review") ? get(`/api/search?q=&view=review&scope=${state.scope}&ask=off`) : null,
+    want("rename") ? get("/api/renames") : null,
+    want("copies") ? get("/api/copies") : null,
+  ]);
   if (token !== listToken) return;
-  state.items = [];
-  $("count").textContent = `${data.items.length} sets of copies`;
-  state.copies = data.items;
-  // Sets where nothing is lost (the same file, copies without marks of their
-  // own) can be cleared in one go; the rest want a look first.
-  const safe = data.items.filter((i) => i.advice?.verdict === "safe");
-  let html = data.items.length ? `<div class="bar">
-    ${safe.length ? `<button class="act" data-apply-safe="1" title="the sets where nothing is lost: the same file, or copies without marks of their own">clear the ${safe.length} safe sets</button>` : ""}
-    <span class="where">${data.items.length - safe.length} to look at</span></div>`
-    : `<div class="empty">no file is stored twice.</div>`;
+  // Copies that need a look first, then the ones where nothing is lost.
   const rank = { merge: 0, optional: 1, keep: 2, safe: 3 };
-  const ordered = [...data.items].sort((a, b) => (rank[a.advice?.verdict] ?? 9) - (rank[b.advice?.verdict] ?? 9));
-  html += ordered.map((item) => copySet(item, false)).join("");
-  if (data.kept.length) {
-    html += `<details class="kept"><summary class="topic">kept on purpose (${data.kept.length})</summary>
-      ${data.kept.map((item) => copySet(item, true)).join("")}</details>`;
+  const rows = [
+    ...(copies?.items ?? []).sort((a, b) => (rank[a.advice?.verdict] ?? 9) - (rank[b.advice?.verdict] ?? 9))
+      .map((c) => ({ ...c, tkind: "copies", sub: who(c),
+        prop: c.advice?.verdict === "safe" ? "trash the extra copy: nothing is lost"
+          : c.advice?.verdict === "merge" ? "bring marks over, then trash"
+          : c.advice?.verdict === "optional" ? "keep the published version; another may go"
+          : "keep all? refs has no advice" })),
+    ...(review?.items ?? []).map((i) => ({ ...i, tkind: "review", sub: who(i),
+      prop: `${i.venue_label ?? i.abbr ?? "no journal"} · check the record` })),
+    ...(renames?.proposals ?? []).map((r) => ({ ...r, id: r.path, locations: [{ path: r.path }], tkind: "rename",
+      sub: r.path.split("/").pop(), prop: `→ ${r.new_name}` })),
+  ];
+  for (const key of [...triageTicks]) if (!rows.some((r) => triKey(r) === key)) triageTicks.delete(key);
+  state.items = rows;
+  // After a decision the same queue comes back: stay at that place in it. A
+  // queue just opened starts at the top.
+  const again = state.triage?.view === state.view;
+  state.triage = { view: state.view, only, protected: renames?.protected ?? 0, kept: copies?.kept ?? [], safe: (copies?.items ?? [])
+    .filter((c) => c.advice?.verdict === "safe").length };
+  $("count").textContent = `${rows.length} proposal${rows.length === 1 ? "" : "s"}`;
+  drawTriageList();
+  select(again ? Math.min(state.selected, Math.max(0, rows.length - 1)) : 0, false);
+}
+
+function drawTriageList() {
+  const rows = state.items, t = state.triage;
+  const renames = rows.filter((r) => r.tkind === "rename").length;
+  let html = `<div class="bar">
+    <button class="act" data-tri-accept="1">accept ticked (${triageTicks.size}) <kbd>A</kbd></button>
+    ${renames ? `<button class="act" data-tri-rename-all="1">rename all ${renames}</button>` : ""}
+    ${t.safe ? `<button class="act" data-apply-safe="1" title="the sets where nothing is lost">clear the ${t.safe} safe copy sets</button>` : ""}
+    ${state.lastBatch ? `<button class="act" data-undo="${state.lastBatch}">undo the last ${state.lastBatch} <kbd>u</kbd></button>` : ""}
+  </div>`;
+  if (!rows.length) html += `<div class="empty">nothing to decide${t.only ? ` in ${TRIAGE_KINDS[t.only]}` : ""}.</div>`;
+  let kind = null;
+  rows.forEach((r, i) => {
+    if (r.tkind !== kind) {
+      kind = r.tkind;
+      const n = rows.filter((x) => x.tkind === kind).length;
+      html += `<div class="topic trihead"><span>${TRIAGE_KINDS[kind]} · ${n}</span></div>`;
+    }
+    html += `<div class="row tri${i === state.selected ? " sel" : ""}" data-i="${i}">
+      <span class="tick">${triageTicks.has(triKey(r)) ? "✓" : ""}</span>
+      <span class="kind k-${r.tkind}">${esc(TRIAGE_KINDS[r.tkind])}</span>
+      <span class="sub" title="${esc(r.sub)}">${esc(r.sub)}</span>
+      <span class="prop" title="${esc(r.prop)}">${esc(r.prop)}</span></div>`;
+  });
+  if (t.kept.length && (!t.only || t.only === "copies")) {
+    html += `<details class="kept"><summary class="topic">copies kept on purpose (${t.kept.length})</summary>
+      ${t.kept.map((item) => copySet(item, true)).join("")}</details>`;
   }
   $("list").innerHTML = html;
-  $("detail").innerHTML = `<div class="label">Copies</div>
-    <p>A paper stored more than once: the same file twice, a copy you marked up next to a clean one,
-    a working paper next to the published article. For each, refs says which copy to keep (★) and why:</p>
-    <dl class="meta">
-      <dt>your marks</dt><dd>the copy you highlighted is kept; one whose marks are all in it can go</dd>
-      <dt>the version</dt><dd>the published article over the working paper, a later draft over an earlier one: only suggested</dd>
-      <dt>place, name</dt><dd>the library copy, the tidy name, no "-2"</dd>
-    </dl>
-    <p class="where" style="margin-top:8px"><b>trash</b>: nothing is lost. <b>trash?</b>: another version you may
-    still want (a working paper can carry the appendix). <b>merge</b>: it has marks the kept copy lacks;
-    <b>bring its marks over</b> first. <b>do it</b> does what the set says, then gives the kept copy its tidy
-    name. Everything goes to the macOS Trash, from where it can be dragged back. <b>keep all</b> moves a set
-    to <b>kept on purpose</b> at the bottom, where <b>un-keep</b> brings it back.</p>`;
+}
+
+// The choices for a proposal: [label, run]. The first is what ⏎ does.
+function triageOptions(r) {
+  if (r.tkind === "copies") {
+    const doable = ["safe", "optional"].includes(r.advice?.verdict);
+    return [
+      doable && ["do what refs suggests: trash the others, tidy the name", () => triageCopies([r])],
+      ["keep every copy, on purpose", async () => { await post("/api/copies/keep", { hash: r.hash }); say("kept on purpose"); }],
+    ].filter(Boolean);
+  }
+  if (r.tkind === "rename") return [["rename it", () => triageRename([r])]];
+  const path = r.locations?.[0]?.path;
+  return [
+    ["accept the record as it is", () => changeWork("confirm", {}, "accepted as is")],
+    path && ["re-read the PDF", () => rereadPdfs({ workIds: [r.work_id], label: r.citekey ?? path.split("/").pop(), keepId: r.id })],
+  ].filter(Boolean);
+}
+
+// The panel for a copies or rename proposal (a record to review gets the
+// paper's own detail, with its choices on top: triageChoicesHtml).
+function triageChoicesHtml(r) {
+  const options = triageOptions(r);
+  return `<div class="trichoices"><div class="label">Choose</div>${options.map(([label], n) =>
+    `<button class="tri-opt${n === 0 ? " first" : ""}" data-tri-option="${n + 1}"><kbd>${n + 1}</kbd> ${esc(label)}${
+      n === 0 ? ` <kbd>⏎</kbd>` : ""}</button>`).join("")}
+    ${r.tkind === "review" ? `<button class="tri-opt" data-act="edit"><kbd>e</kbd> edit the fields</button>` : ""}
+    <p class="where">${r.tkind === "copies" ? "Trash means the macOS Trash: you can drag it back."
+      : r.tkind === "rename" ? "Files stay in their folders; old names stay searchable. u undoes the last renames."
+      : "Citekey, notes, collections and file stay put whichever you pick."} <kbd>s</kbd> skips to the next.</p></div>`;
+}
+function drawTriagePanel(r) {
+  const n = state.items.filter((x) => x.tkind === r.tkind).indexOf(r) + 1;
+  const total = state.items.filter((x) => x.tkind === r.tkind).length;
+  let html = `<div class="tripanel"><p class="where">${esc(TRIAGE_KINDS[r.tkind])} · ${n} of ${total}</p>`;
+  if (r.tkind === "rename") {
+    html += `<h1>${esc(r.title ?? r.sub)}</h1><p class="who">${esc(`${r.authors?.length ? authorsShort(r.authors) + " " : ""}(${r.year ?? "n.d."})`)}</p>
+      <div class="label">What refs found</div>
+      <dl class="meta"><dt>now</dt><dd class="path">${esc(r.sub)}</dd><dt>becomes</dt><dd class="path">${esc(r.new_name)}</dd>
+      <dt>folder</dt><dd>${esc(r.folder)}</dd></dl>`;
+    if (state.triage.protected) html += `<p class="where">${state.triage.protected} more files sit in folders refs never renames.</p>`;
+  } else {
+    html += `<h1>${esc(r.title ?? r.sub)}</h1><p class="who">${esc(`${r.authors?.length ? authorsShort(r.authors) + " " : ""}(${r.year ?? "n.d."})`)}</p>
+      <div class="label">What refs found</div>${copySet(r, false)}`;
+  }
+  $("detail").innerHTML = html + triageChoicesHtml(r) + `</div>`;
+  $("detail").dataset.bibtex = "";
+}
+
+async function triageChoose(n) {
+  const r = state.items[state.selected];
+  const option = r && triageOptions(r)[n - 1];
+  if (!option) return;
+  await option[1]();
+  loadSidebar(); search();
+}
+async function triageRename(rows) {
+  if (!rows.length) return;
+  say(`renaming ${rows.length} …`, 0);
+  const result = await post("/api/renames/apply", { paths: rows.map((r) => r.path) });
+  state.lastBatch = result.done ?? 0;
+  rows.forEach((r) => triageTicks.delete(triKey(r)));
+  say(`renamed ${result.done} file${result.done === 1 ? "" : "s"} · u undoes`);
+  loadSidebar(); search();
+}
+async function triageCopies(rows) {
+  const answer = await post("/api/copies/apply", { work_ids: rows.map((r) => r.work_id), optional: true });
+  if (answer.detail) { say(answer.detail, 9000); return; }
+  rows.forEach((r) => triageTicks.delete(triKey(r)));
+  say(`moved ${answer.trashed.length} ${answer.trashed.length === 1 ? "copy" : "copies"} to the Trash` +
+    (answer.refused.length ? `; ${answer.refused.length} refused (${answer.refused[0].why})` : ""), 9000);
+}
+async function triageAcceptTicked() {
+  const rows = state.items.filter((r) => triageTicks.has(triKey(r)));
+  if (!rows.length) { say("tick proposals with x first"); return; }
+  const copies = rows.filter((r) => r.tkind === "copies");
+  if (copies.length) await triageCopies(copies);
+  await triageRename(rows.filter((r) => r.tkind === "rename"));
+  loadSidebar(); search();
+}
+// The keys of the triage views; true when the key was theirs.
+function triageKey(event) {
+  if (!TRIAGE_VIEWS.has(state.view) || state.context || state.tag || state.collection) return false;
+  const r = state.items[state.selected], key = event.key;
+  if ((event.metaKey || event.ctrlKey) && key === "a") {
+    event.preventDefault();
+    state.items.filter((x) => x.tkind !== "review").forEach((x) => triageTicks.add(triKey(x)));
+    drawTriageList(); return true;
+  }
+  if (event.metaKey || event.ctrlKey || event.altKey || !r) return false;
+  if (key === "Enter" || /^[1-3]$/.test(key)) { triageChoose(key === "Enter" ? 1 : Number(key)); return true; }
+  if (key === "s") { select(state.selected + 1); return true; }
+  if (key === "x") {
+    if (r.tkind === "review") { say("a record to review wants a look: choose with 1–2 or e"); return true; }
+    const k = triKey(r);
+    triageTicks.has(k) ? triageTicks.delete(k) : triageTicks.add(k);
+    drawTriageList(); select(state.selected + 1); return true;
+  }
+  if (key === "A") { triageAcceptTicked(); return true; }
+  if (key === "u" && state.lastBatch) { undoBatch(state.lastBatch); return true; }
+  if (key === "e" && r.tkind === "review") { showTab(4); showEditor(); return true; }
+  if (key === "Escape" && triageTicks.size) { triageTicks.clear(); drawTriageList(); select(state.selected, false); return true; }
+  return false;
 }
 
 // --- module context (shared with settings.js, updates.js, importer.js, onboarding.js) ---
@@ -2217,8 +2322,10 @@ wireSettingsEvents(modCtx);
 wireImportEvents(modCtx);
 
 const REVIEW_VIEWS = {
-  renames: showRenames,
-  copies: showCopies,
+  triage: (token) => showTriage(token, null),
+  review: (token) => showTriage(token, "review"),
+  renames: (token) => showTriage(token, "rename"),
+  copies: (token) => showTriage(token, "copies"),
   downloads: showDownloads,
   inbox: showInbox,
   updates: (token) => showUpdates(token, modCtx),
@@ -2235,7 +2342,16 @@ $("list").addEventListener("change", (event) => {
   dlCount();
 });
 
-$("list").addEventListener("click", async (event) => {
+$("list").addEventListener("click", (event) => reviewClick(event));
+// The triage panel (in the detail pane) shows a set of copies with the same
+// buttons as the list; it is handled here, before the detail pane's own
+// handlers, which never see these clicks.
+$("detail").addEventListener("click", (event) => {
+  if (!event.target.closest(".tripanel .copyset")) return;
+  event.stopPropagation();
+  reviewClick(event);
+}, true);
+async function reviewClick(event) {
   const el = event.target.closest("button");
   if (!el) return;
   if (el.dataset.cfilter) {
@@ -2276,7 +2392,6 @@ $("list").addEventListener("click", async (event) => {
     await loadSidebar(); markSidebar(); search();
     return;
   }
-  else if (el.dataset.apply) await applyRenames();
   else if (el.dataset.undo) await undoBatch(Number(el.dataset.undo));
   else if (el.dataset.reveal) post("/api/open", { path: el.dataset.reveal, reveal: true });
   else if (el.dataset.keep) {
@@ -2310,10 +2425,13 @@ $("list").addEventListener("click", async (event) => {
     loadSidebar(); search();
   }
   else if (el.dataset.trash) await trashCopy(el.dataset.trash);
+  else if (el.dataset.triAccept) await triageAcceptTicked();
+  else if (el.dataset.triRenameAll) await triageRename(triageRows().filter((r) => r.tkind === "rename"));
+  else if (el.dataset.triOption) await triageChoose(Number(el.dataset.triOption));
   const counter = $("npicked");
   if (counter) counter.textContent = state.picked.size;
   dlCount();
-});
+}
 
 // --- file to… / copy to… --------------------------------------------------------------------------------
 
@@ -3226,6 +3344,7 @@ const BAR = {
   Triage: () => {
     const p = state.sidebar?.presets ?? {};
     return [
+      viewItem("triage", "Everything", (p.review ?? 0) + (p.renames ?? 0) + (p.copies ?? 0)), SEP,
       viewItem("review", "Needs review", p.review), viewItem("updates", "Published since", p.updates ?? 0),
       viewItem("renames", "Renames", p.renames), viewItem("copies", "Copies", p.copies),
       viewItem("downloads", "Downloads", p.downloads), viewItem("inbox", "Inbox", p.inbox),
@@ -3271,12 +3390,15 @@ const KEYSETS = {
   ticked: [["#", "add to collection"], ["F", "file to"], ["C", "copy to"], ["x", "tick"],
            ["⌘A", "tick all"], ["esc", "clear ticks"], [".", "menu"]],
   note:  [["esc", "save and leave"], ["⌘S", "save"]],
+  triage: [["j k", "move"], ["⏎", "accept"], ["1–3", "choose"], ["s", "skip"], ["x", "tick"], ["A", "accept ticked"],
+           ["u", "undo"], ["e", "edit"], ["?", "help"]],
   page:  [["/", "search"], ["a", "add"], [",", "settings"], ["w", "watcher"], ["?", "help"]],
 };
 function drawKeys() {
   const el = $("keys");
   if (!el) return;
   const set = document.activeElement?.id === "note" ? "note"
+    : TRIAGE_VIEWS.has(state.view) && !state.context && !state.tag && !state.collection ? "triage"
     : REVIEW_VIEWS[state.view] && !state.context && !state.tag && !state.collection ? "page"
     : state.marked.size ? "ticked" : "list";
   if (el.dataset.set === set) return;
@@ -3376,6 +3498,7 @@ document.addEventListener("keydown", async (event) => {
     }
     return;                                   // typing in a field: no shortcuts
   }
+  if (triageKey(event)) { event.preventDefault(); return; }
   if ((event.metaKey || event.ctrlKey) && event.key === "a" && state.items.length) {
     event.preventDefault();                   // select every row, not the page's text
     state.items.forEach((_, i) => markRow(i, true));

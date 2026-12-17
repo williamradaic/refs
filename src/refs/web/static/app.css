@@ -646,3 +646,25 @@ header { position: relative; }
 .mb u { text-decoration-color: var(--accent); text-underline-offset: 2px; }
 .mb:hover, .mb.ctxon { background: var(--fg); color: var(--bg); outline: 0; }
 @media (max-width: 1100px) { .menubar .mb { padding: 0 .6ch; } }
+
+/* --- triage: one layout for every queue ------------------------------------------------ */
+.row.tri { grid-template-columns: 2ch 12ch minmax(0, 1fr) minmax(0, 1.1fr); white-space: nowrap; cursor: default; }
+.row.tri > span { overflow: hidden; text-overflow: ellipsis; }
+.row.tri .tick { color: var(--accent); text-align: center; }
+.row.tri .prop { color: var(--dim); }
+.kind.k-review { color: var(--bad); }
+.kind.k-copies { color: var(--warn); }
+.kind.k-rename { color: var(--dim); }
+.trihead { padding: 8px 2ch 2px 1ch; color: var(--dim); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.tripanel { margin-bottom: 6px; }
+.tripanel .copyset .topic { display: none; }      /* the panel's heading already names the paper */
+.trichoices { display: flex; flex-direction: column; align-items: flex-start; }
+.tri-opt {
+  background: none; border: 0; border-left: 2px solid transparent; font: inherit; color: var(--link);
+  padding: 1px 1ch; cursor: pointer; text-align: left; width: 100%;
+}
+.tri-opt:hover { background: var(--sel); }
+.tri-opt.first { background: var(--sel); border-left-color: var(--accent); }
+.tri-opt kbd { margin: 0 .6ch; }
+.tri-opt kbd:first-child { margin-left: 0; }
+.trichoices .where { margin-top: 6px; }
