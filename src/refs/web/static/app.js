@@ -164,14 +164,17 @@ const SORTS = { custom: "my order", term: "by term", az: "A–Z", newest: "newes
 const SORT_CHOICES = { pinned: ["custom", "az", "newest", "recent", "size"],
   project: ["custom", "az", "newest", "recent", "size"], course: ["term", "az", "newest", "recent", "size"] };
 const SIDE_DEFAULT = { sort: { pinned: "custom", project: "custom", course: "term" },
-  folded: {}, hidden: [], empty: {}, quiet: false };
+  folded: {}, hidden: [], empty: {}, quiet: true, v: 2 };
 // Sections that cannot be hidden: the way to everything else, and to settings.
 const KEEP_SECTIONS = new Set(["library", "refs"]);
 
 function loadSide() {
   try {
     const saved = JSON.parse(localStorage.getItem("refs-sidebar"));
-    if (saved) return { ...structuredClone(SIDE_DEFAULT), ...saved, sort: { ...SIDE_DEFAULT.sort, ...saved.sort } };
+    // Before version 2 the Review section listed empty queues by default; a
+    // sidebar saved then takes on the new default once.
+    if (saved) return { ...structuredClone(SIDE_DEFAULT), ...saved, sort: { ...SIDE_DEFAULT.sort, ...saved.sort },
+      ...((saved.v ?? 1) < 2 ? { quiet: true, v: 2 } : {}) };
   } catch {}
   return structuredClone(SIDE_DEFAULT);
 }
@@ -263,7 +266,11 @@ function drawSidebar() {
     const entries = termed
       ? areas[area].sort((a, b) => termRank(b.term) - termRank(a.term))
       : areas[area];
+    const latest = termed ? newestTerm(entries) : null;
+    const older = entries.filter((c) => latest !== null && c.term && c.term !== latest);
+    const sectionKey = `area:${area}`;
     for (const { key, rest, count, term: t } of entries) {
+      if (latest !== null && t && t !== latest && !state.showOlder[sectionKey] && state.context !== key) continue;
       const grouped = Boolean(t) && rest.length > 1;
       if (grouped && t !== term) {
         term = t;
@@ -272,7 +279,9 @@ function drawSidebar() {
       const label = rest[rest.length - 1] ?? area;
       html += nav(label, count, `data-context="${esc(key)}"`, grouped);
     }
-    add(`area:${area}`, area, html);
+    if (older.length) html += olderLine(sectionKey, new Set(older.map((c) => c.term)).size,
+      older.reduce((n, c) => n + (c.count ?? 0), 0));
+    add(sectionKey, area, html);
   }
   const shown = new Set(listed);
   html = "";
@@ -315,6 +324,14 @@ function pinnedNav(list) {
 // behind a "N hidden" line at the end that shows them, dimmed.
 const topName = (name) => name.split("/")[0];
 state.showHidden = { project: false, course: false };   // the "N hidden" lines, unfolded
+state.showOlder = {};      // section key -> true when its "N older terms" line is unfolded
+// The newest term among some entries (null if none has one). Courses and
+// folders of older terms fold behind one line, so the sidebar shows this term.
+const newestTerm = (entries) => entries.map((e) => e.term).filter(Boolean)
+  .reduce((best, t) => (best === null || termRank(t) > termRank(best) ? t : best), null);
+// The line that unfolds older terms: "▸ 3 older terms (14)".
+const olderLine = (key, terms, works) => `<div class="nav more" data-show-older="${esc(key)}" title="courses and folders of earlier terms">` +
+  `<span>${state.showOlder[key] ? "▾" : "▸"} ${terms} older term${terms === 1 ? "" : "s"}</span><span class="n">${works}</span></div>`;
 
 // The top-level collections of a section, in the order shown (hidden ones too).
 function sectionTops(kind, list = state.sidebar?.collections ?? []) {
@@ -351,8 +368,16 @@ function collectionSection(kind, list) {
   let html = "", term;
   const away = list.filter((c) => (kind === "course") === (state.collectionInfo[topName(c.name)]?.kind === "course")
     && (tucked(c, kind) || tucked(state.collectionInfo[topName(c.name)] ?? c, kind))).length;
+  // By term, only the newest term's courses (and those with no term) are open;
+  // the earlier ones wait behind one line at the end.
+  const byTerm = kind === "course" && side.sort.course === "term";
+  const latest = byTerm ? newestTerm(tops.filter((c) => open || !tucked(c, kind))) : null;
+  const isOlder = (c) => latest !== null && c.term && c.term !== latest;
+  const older = tops.filter((c) => isOlder(c) && (open || !tucked(c, kind)));
   for (const top of tops) {
     if (tucked(top, kind) && !open) continue;
+    // An older course stays in view while it is the one you are on.
+    if (isOlder(top) && !state.showOlder.course && topName(state.collection ?? "") !== top.name) continue;
     // Courses by term: a heading per term (right-click it to hide the term's courses).
     if (kind === "course" && side.sort.course === "term" && (top.term ?? null) !== term) {
       term = top.term ?? null;
@@ -360,6 +385,8 @@ function collectionSection(kind, list) {
     }
     for (const c of withParts(top)) html += entry(c, top);
   }
+  if (older.length) html += olderLine("course", new Set(older.map((c) => c.term)).size,
+    older.reduce((n, c) => n + (c.works ?? 0), 0));
   if (away) html += `<div class="nav more" data-show-hidden="${kind}" title="hidden collections${
     side.empty[kind] ? " and empty ones" : ""}: click to show them">` +
     `<span>${open ? "▾" : "▸"} ${away} hidden</span><span class="n"></span></div>`;
@@ -388,6 +415,11 @@ $("side").addEventListener("click", (event) => {
   if (el.dataset.newcoll) { renderNewCollection(el.dataset.newcoll); return; }
   if (el.dataset.showHidden) {
     state.showHidden[el.dataset.showHidden] = !state.showHidden[el.dataset.showHidden];
+    drawSidebar();
+    return;
+  }
+  if (el.dataset.showOlder) {
+    state.showOlder[el.dataset.showOlder] = !state.showOlder[el.dataset.showOlder];
     drawSidebar();
     return;
   }
