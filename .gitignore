@@ -13,3 +13,7 @@ dist/
 
 # macOS
 .DS_Store
+
+# The native Mac app (mac/): SwiftPM build output and the built bundle
+mac/.build/
+mac/build/

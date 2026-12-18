@@ -74,6 +74,17 @@ select the view). Never capture your real library for them.
 | `doctor.py`, `agents.py`, `service.py`, `keys.py` | `refs doctor` and `uninstall`, the agent skill, the login service, the Keychain |
 | `web/app.py`, `web/static/` | the local server and JSON API; the page (plain HTML, CSS and JavaScript, no build step); `bookmarklet.html` builds the bookmarklet, `capture.html` is the window it opens |
 | `cli.py` | the `refs` command |
+| `mac/` | the native Mac app: an AppKit front end on the same JSON API (its own map is in `mac/README.md`) |
+
+## The Mac app
+
+`mac/` is a Swift package that builds `refs.app` with the Command Line Tools
+alone (`mac/scripts/build-app.sh`). It holds no library logic: it shows what
+the server's JSON API answers and posts the same changes the page posts, so
+an API change that the page needs is one the app needs too (`Engine.swift`
+and `Library.swift` are where the calls are). The screens it has not got yet
+are the page itself, shown in a window. `REFS_URL` points it at one of the
+servers above; `mac/README.md` has the rest.
 
 ## How it identifies files
 
