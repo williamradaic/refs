@@ -360,7 +360,7 @@ enum Menus {
                 side.prefs.hidden = []
                 side.savePrefs()
             },
-            entry("manage the sidebar… (web)") { WebWindowController.show(view: "sidebar") },
+            entry("manage the sidebar…") { Library.shared.go(view: "sidebar") },
         ]
         return make(title, entries)
     }

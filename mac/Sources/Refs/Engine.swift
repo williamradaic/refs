@@ -89,6 +89,7 @@ final class Engine {
     func post(_ path: String, _ body: JSONDict = [:]) async -> Reply {
         var request = URLRequest(url: url(path, [:]))
         request.httpMethod = "POST"
+        request.timeoutInterval = 900            // a batch preview or a folder dialog can take minutes to answer
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("1", forHTTPHeaderField: "X-Refs")      // what the engine checks before changing anything
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)

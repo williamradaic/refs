@@ -7,15 +7,108 @@ enum FormField {
     case check(String, String, Bool)                     // key, label, ticked ("1" or "")
 }
 
-/// A small form shown as a sheet on the main window: labels in a narrow column,
-/// fields beside them. `done(button, values)` returns a message to show (the
-/// sheet stays open) or nil (it closes).
-final class FormSheet: NSObject {
+/// A text field as the page's: no box, a thin line under it (the accent while typing).
+final class LineField: NSTextField {
+    convenience init(_ value: String, hint: String) {
+        self.init(string: value)
+        isBordered = false
+        isBezeled = false
+        drawsBackground = false
+        focusRingType = .none
+        font = Theme.font
+        textColor = Theme.fg
+        placeholderAttributedString = NSAttributedString(string: hint, attributes: [.font: Theme.font, .foregroundColor: Theme.faint])
+        cell?.usesSingleLineMode = true
+        cell?.isScrollable = true
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        (currentEditor() != nil ? Theme.accent : Theme.line).setFill()
+        NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
+    }
+    override func textDidBeginEditing(_ notification: Notification) { super.textDidBeginEditing(notification); needsDisplay = true }
+    override func textDidEndEditing(_ notification: Notification) { super.textDidEndEditing(notification); needsDisplay = true }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; return super.becomeFirstResponder() }
+}
+
+/// A check box and its label, drawn as the page's.
+final class TickButton: NSButton {
+    convenience init(_ label: String, on: Bool) {
+        self.init(frame: .zero)
+        setButtonType(.toggle)
+        isBordered = false
+        title = label
+        state = on ? .on : .off
+        focusRingType = .none
+        sizeToFit()
+    }
+    private var words: NSAttributedString { NSAttributedString(string: title, attributes: [.font: Theme.font, .foregroundColor: Theme.fg]) }
+    override var intrinsicContentSize: NSSize { NSSize(width: 20 + ceil(words.size().width), height: 20) }
+    override func draw(_ dirtyRect: NSRect) {
+        drawCheck(in: NSRect(x: 1, y: floor((bounds.height - 12) / 2), width: 12, height: 12), on: state == .on)
+        let text = words
+        text.draw(at: NSPoint(x: 20, y: floor((bounds.height - text.size().height) / 2)))
+    }
+    override var isFlipped: Bool { true }
+}
+
+/// One of a few choices, as a row of pills.
+final class PillChoice: NSView {
+    private(set) var value: String
+    private let options: [String]
+    private var boxes: [(String, NSRect)] = []
+
+    init(_ options: [String], value: String) {
+        self.options = options
+        self.value = value
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+
+    private func label(_ option: String) -> NSAttributedString {
+        NSAttributedString(string: option, attributes: [.font: Theme.small, .foregroundColor: option == value ? Theme.accent : Theme.dim])
+    }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: options.reduce(CGFloat(0)) { $0 + ceil(label($1).size().width) + 10 + 6 }, height: 20)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        boxes = []
+        var x: CGFloat = 0
+        for option in options {
+            let text = label(option)
+            let size = text.size()
+            let box = NSRect(x: x + 0.5, y: 1.5, width: ceil(size.width) + 9, height: ceil(size.height) + 1)
+            if option == value { Theme.sel.setFill(); box.fill() }
+            (option == value ? Theme.accent : Theme.line).setStroke()
+            NSBezierPath(rect: box).stroke()
+            text.draw(at: NSPoint(x: x + 5, y: 2))
+            boxes.append((option, box.insetBy(dx: -2, dy: -3)))
+            x += box.width + 7
+        }
+    }
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if let hit = boxes.first(where: { $0.1.contains(point) }) { value = hit.0; needsDisplay = true }
+    }
+}
+
+/// A small form shown as a sheet on the main window, in the page's manner:
+/// labels in a narrow column, underlined fields, text buttons. ⏎ takes the
+/// first button, esc cancels. `done(button, values)` returns a message to show
+/// (the sheet stays open) or nil (it closes).
+final class FormSheet: NSObject, NSWindowDelegate {
     private static var current: FormSheet?
     private let sheet: NSWindow
-    private var controls: [(String, NSControl)] = []
+    private var values: [(String, () -> String)] = []
     private let problem = makeLabel(color: Theme.bad)
     private let done: (Int, [String: String]) async -> String?
+    private lazy var fieldEditor: NSTextView = {
+        let editor = NSTextView()
+        editor.isFieldEditor = true
+        editor.insertionPointColor = Theme.accent
+        return editor
+    }()
 
     static func show(title: String, note: String = "", fields: [FormField], buttons: [String], focus: String? = nil,
                      done: @escaping (Int, [String: String]) async -> String?) {
@@ -31,68 +124,59 @@ final class FormSheet: NSObject {
         sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         super.init()
         sheet.backgroundColor = Theme.bg
+        sheet.delegate = self
 
         var rows: [[NSView]] = []
-        let heading = makeLabel(title, font: Theme.title)
-        rows.append([NSGridCell.emptyContentView, heading])
+        rows.append([NSGridCell.emptyContentView, makeLabel(title, font: Theme.title)])
         if !note.isEmpty {
             let text = NSTextField(wrappingLabelWithString: note)
             text.font = Theme.font
             text.textColor = Theme.dim
-            text.preferredMaxLayoutWidth = 440
+            text.preferredMaxLayoutWidth = 460
             rows.append([NSGridCell.emptyContentView, text])
         }
-        var first: NSControl?
+        var first: NSView?
         for field in fields {
             switch field {
             case let .text(key, label, value, hint):
-                let input = NSTextField(string: value)
-                input.font = Theme.font
-                input.placeholderString = hint
-                input.widthAnchor.constraint(equalToConstant: 440).isActive = true
-                controls.append((key, input))
+                let input = LineField(value, hint: hint)
+                input.widthAnchor.constraint(equalToConstant: 460).isActive = true
+                values.append((key, { input.stringValue }))
                 rows.append([makeLabel(label, color: Theme.dim), input])
-                if key == focus || first == nil { first = key == focus ? input : first ?? input }
+                if key == focus || first == nil { first = input }
             case let .choice(key, label, value, options):
-                let popup = NSPopUpButton(frame: .zero, pullsDown: false)
-                popup.addItems(withTitles: options)
-                popup.selectItem(withTitle: value)
-                popup.font = Theme.font
-                controls.append((key, popup))
-                rows.append([makeLabel(label, color: Theme.dim), popup])
+                let pills = PillChoice(options, value: value)
+                values.append((key, { pills.value }))
+                rows.append([makeLabel(label, color: Theme.dim), pills])
             case let .check(key, label, on):
-                let box = NSButton(checkboxWithTitle: label, target: nil, action: nil)
-                box.font = Theme.font
-                box.state = on ? .on : .off
-                controls.append((key, box))
+                let box = TickButton(label, on: on)
+                values.append((key, { box.state == .on ? "1" : "" }))
                 rows.append([NSGridCell.emptyContentView, box])
             }
         }
         problem.lineBreakMode = .byWordWrapping
         problem.maximumNumberOfLines = 3
-        problem.preferredMaxLayoutWidth = 440
+        problem.preferredMaxLayoutWidth = 460
         rows.append([NSGridCell.emptyContentView, problem])
 
         let bar = NSStackView()
         bar.orientation = .horizontal
-        bar.spacing = 10
-        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelled))
-        cancel.keyEquivalent = "\u{1b}"
-        bar.addArrangedSubview(cancel)
-        for (n, title) in buttons.enumerated().reversed() {
-            let button = NSButton(title: title, target: self, action: #selector(pressed(_:)))
-            button.tag = n
+        bar.spacing = 2 * Theme.ch
+        for (n, title) in buttons.enumerated() {
+            let button = LinkButton(title.lowercased()) { [weak self] in self?.pressed(n) }
             if n == 0 { button.keyEquivalent = "\r" }
             bar.addArrangedSubview(button)
         }
+        let cancel = LinkButton("cancel") { [weak self] in self?.finish() }
+        cancel.keyEquivalent = "\u{1b}"
+        bar.addArrangedSubview(cancel)
         rows.append([NSGridCell.emptyContentView, bar])
 
         let grid = NSGridView(views: rows)
-        grid.rowSpacing = 8
-        grid.columnSpacing = 10
-        grid.column(at: 0).xPlacement = .trailing
+        grid.rowSpacing = 9
+        grid.columnSpacing = Theme.ch
+        grid.column(at: 0).xPlacement = .leading
         grid.rowAlignment = .firstBaseline
-        grid.cell(for: bar)?.xPlacement = .trailing
         grid.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
         content.addSubview(grid)
@@ -107,29 +191,19 @@ final class FormSheet: NSObject {
         if let first { sheet.initialFirstResponder = first }
     }
 
-    private var values: [String: String] {
-        var out: [String: String] = [:]
-        for (key, control) in controls {
-            if let popup = control as? NSPopUpButton { out[key] = popup.titleOfSelectedItem ?? "" }
-            else if let box = control as? NSButton { out[key] = box.state == .on ? "1" : "" }
-            else { out[key] = control.stringValue }
-        }
-        return out
-    }
+    func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? { fieldEditor }
 
-    @objc private func pressed(_ sender: NSButton) {
-        let tag = sender.tag
-        let values = self.values
+    private func pressed(_ button: Int) {
+        var typed: [String: String] = [:]
+        for (key, read) in values { typed[key] = read() }
         Task { @MainActor in
-            if let message = await self.done(tag, values) {
+            if let message = await self.done(button, typed) {
                 self.problem.stringValue = message
             } else {
                 self.finish()
             }
         }
     }
-
-    @objc private func cancelled() { finish() }
 
     private func finish() {
         sheet.sheetParent?.endSheet(sheet)
@@ -251,11 +325,15 @@ enum HelpPanel {
       What you set with r (unread → reading → skimmed ◔ → read) always wins.
       ▸ = on the queue (★ = pinned to Up next).
 
-    still the web page
+    triage (the sidebar's Triage section)
 
-      triage (renames, copies, downloads, inbox, published), batch import, the
-      sidebar page, settings and the first-run screens open the web page in a
-      window of their own.
+      j / k  ⏎  1 2 3      move; take the first choice; take a numbered one
+      s                    skip to the next       x   tick       A   accept the ticked ones
+      u                    undo the last renames  e   edit a record's fields
+      renames              tidy names for files (surname-year-title.pdf)
+      copies               the same PDF in several places: trash a copy or keep all
+      downloads / inbox    x or a click ticks; take the ticked ones into the library
+
     """
 
     static func show() {

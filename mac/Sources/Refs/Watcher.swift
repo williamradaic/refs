@@ -39,7 +39,7 @@ final class Watcher {
             let lib = Library.shared
             guard let status = try? await Engine.shared.get("api/changes"), !status.isEmpty else {
                 self.status = nil
-                lib.window?.header.setWatch("○ no answer", color: Theme.bad, tip: "the refs engine does not answer", progress: nil, busy: false)
+                lib.window?.header.setWatch(dot: "○", "no answer", dotColor: Theme.bad, textColor: Theme.bad, tip: "the refs engine does not answer", progress: nil, busy: false)
                 WatcherPanel.refresh()
                 return
             }
@@ -84,7 +84,7 @@ final class Watcher {
             ])
         } else if status["limit_reached"] as? Bool == true {
             footer?.setNotice("this month's reading limit is reached; new PDFs wait.", buttons: [
-                ("raise it", { WebWindowController.show(view: "settings") }),
+                ("raise it", { Library.shared.go(view: "settings") }),
             ])
         } else {
             footer?.setNotice("", buttons: [])
@@ -94,21 +94,21 @@ final class Watcher {
     private func renderChip(_ status: JSONDict) {
         guard let header = Library.shared.window?.header else { return }
         if status["watching"] as? Bool != true {
-            header.setWatch("○ not watching", color: Theme.dim,
+            header.setWatch(dot: "○", "not watching", dotColor: Theme.faint,
                             tip: "this refs does not follow your folders (--no-watch, or another refs already does)", progress: nil, busy: false)
         } else if let p = status["progress"] as? JSONDict {
             let stage = p["stage"] as? String ?? ""
             let (done, total) = (p["done"] as? Int ?? 0, p["total"] as? Int ?? 0)
             let counted = total > 0 && ["scanning", "reading"].contains(stage)
             let file = (p["file"] as? String).map { ($0 as NSString).lastPathComponent + "\n" } ?? ""
-            header.setWatch("◐ \(stage)\(counted ? " \(done)/\(total)" : " …")", color: Theme.accent, tip: file + "click for details (w)",
-                            progress: counted ? min(1, CGFloat(done) / CGFloat(total)) : nil, busy: true)
+            header.setWatch(dot: "◐", "\(stage)\(counted ? " \(done)/\(total)" : " …")", dotColor: Theme.accent, textColor: Theme.accent,
+                            tip: file + "click for details (w)", progress: counted ? min(1, CGFloat(done) / CGFloat(total)) : nil, busy: true)
         } else if status["pending"] as? Bool == true {
-            header.setWatch("◌ changes seen", color: Theme.dim, tip: "waiting for the folders to settle, then a pass runs", progress: nil, busy: false)
+            header.setWatch(dot: "◌", "changes seen", dotColor: Theme.ok, tip: "waiting for the folders to settle, then a pass runs", progress: nil, busy: false)
         } else {
             let roots = (status["roots"] as? [String] ?? []).joined(separator: ", ")
             let last = (status["last_pass"] as? String).map { "; last pass \(String($0.dropFirst(11).prefix(5)))" } ?? ""
-            header.setWatch("● watching", color: Theme.ok, tip: "following \(roots)\(last)\nclick for details (w)", progress: nil, busy: false)
+            header.setWatch(dot: "●", "watching", dotColor: Theme.ok, tip: "following \(roots)\(last)\nclick for details (w)", progress: nil, busy: false)
         }
     }
 }

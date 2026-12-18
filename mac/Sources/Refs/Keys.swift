@@ -16,6 +16,17 @@ enum Keys {
         if let text = window.firstResponder as? NSTextView, text.isEditable { return false }
         let flags = event.modifierFlags.intersection([.command, .control, .option])
         guard flags.isEmpty else { return false }
+        if let page = lib.page {
+            let named: [UInt16: String] = [125: "down", 126: "up", 36: "return", 76: "return", 53: "esc"]
+            let key = named[event.keyCode] ?? event.charactersIgnoringModifiers ?? ""
+            if page.key(key) { return true }
+            // What else works on a page: the keys that are about the app, and, on
+            // a row that is a paper, the keys that are about that paper.
+            let always: Set<String> = ["/", "a", "?", "t", "w", ",", "R", "m", "u"]
+            let onPaper: Set<String> = ["o", "p", "f", "y", "b", "r", "q", "Q", "n", "1", "2", "3", "4", "#"]
+            guard always.contains(key) || (page.currentItem != nil && onPaper.contains(key)) else { return key.count == 1 }
+            return run(key)
+        }
         switch event.keyCode {
         case 125: lib.select(lib.selected + 1); return true          // ↓
         case 126: lib.select(lib.selected - 1); return true          // ↑
@@ -75,7 +86,7 @@ enum Keys {
         case "t": Theme.toggle()
         case "?": HelpPanel.show()
         case "w": WatcherPanel.toggle(from: nil)
-        case ",": WebWindowController.show(view: "settings")
+        case ",": lib.go(view: "settings")
         default: return false
         }
         return true
@@ -105,7 +116,7 @@ final class MainMenu: NSObject, NSMenuDelegate {
         let app = NSMenu()
         app.addItem(withTitle: "About refs", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
-        app.addItem(ActionItem("Settings…") { WebWindowController.show(view: "settings") }.with(key: ",", [.command]))
+        app.addItem(ActionItem("Settings…") { Library.shared.go(view: "settings") }.with(key: ",", [.command]))
         app.addItem(.separator())
         app.addItem(withTitle: "Hide refs", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let others = app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
@@ -117,7 +128,7 @@ final class MainMenu: NSObject, NSMenuDelegate {
 
         add(bar, "File", dynamic {[
             entry("Add a paper…", key: "a") { Keys.run("a") },
-            entry("Batch import… (web)") { WebWindowController.show(view: "import") },
+            entry("Batch import…") { lib.go(view: "import") },
             .sep,
             entry("Scan the folders now", key: "R") { Keys.run("R") },
             entry("Folder watcher", key: "w") { Keys.run("w") },
@@ -126,7 +137,9 @@ final class MainMenu: NSObject, NSMenuDelegate {
             entry("Open refs in the browser") { NSWorkspace.shared.open(Engine.shared.pageBase) },
         ]}, extra: { menu in
             menu.addItem(.separator())
-            menu.addItem(ActionItem("Save Note") { lib.window?.detail.saveNote() }.with(key: "s", [.command]))
+            menu.addItem(ActionItem("Save") {
+                if let settings = lib.page as? SettingsPage { settings.save() } else { lib.window?.detail.saveNote() }
+            }.with(key: "s", [.command]))
             menu.addItem(NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
         })
 
@@ -193,15 +206,16 @@ final class MainMenu: NSObject, NSMenuDelegate {
         add(bar, "Triage", dynamic {
             let presets = lib.sidebar?["presets"] as? JSONDict ?? [:]
             func count(_ key: String) -> Int { presets[key] as? Int ?? 0 }
-            func view(_ view: String, _ label: String, _ n: Int?, web: Bool = true) -> Entry? {
+            func view(_ view: String, _ label: String, _ n: Int?) -> Entry? {
                 guard let n else { return nil }
-                return entry("\(label)  (\(n))\(web ? " (web)" : "")") { lib.go(view: view) }
+                let here = lib.view == view && lib.collection == nil && lib.context == nil && lib.tag == nil
+                return entry("\(label)  (\(n))", ticked: here) { lib.go(view: view) }
             }
             return [view("triage", "Everything", count("review") + count("renames") + count("copies")), .sep,
-                    view("review", "Needs review", count("review"), web: false), view("updates", "Published since", count("updates")),
+                    view("review", "Needs review", count("review")), view("updates", "Published since", count("updates")),
                     view("renames", "Renames", count("renames")), view("copies", "Copies", count("copies")),
                     view("downloads", "Downloads", presets["downloads"] as? Int), view("inbox", "Inbox", presets["inbox"] as? Int),
-                    count("unprocessed") > 0 ? view("unprocessed", "Not identified", count("unprocessed"), web: false) : nil]
+                    count("unprocessed") > 0 ? view("unprocessed", "Not identified", count("unprocessed")) : nil]
         })
 
         let windowMenu = NSMenu()

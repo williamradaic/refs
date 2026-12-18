@@ -73,6 +73,10 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         table.action = #selector(clicked)
         table.refusesFirstResponder = true
         table.owner = self
+        // A project is dragged among the projects, a pin among the pins.
+        table.registerForDraggedTypes([SidebarView.dragType])
+        table.setDraggingSourceOperationMask(.move, forLocal: true)
+        table.draggingDestinationFeedbackStyle = .regular
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = true
@@ -175,7 +179,7 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate {
                 .filter { !$0.isEmpty }.joined(separator: " · ")
             let movable = c.name == top.name && kind == "project"
             return .nav(label: label, count: String(c.works), target: .collection(c.name, group: movable ? "project" : nil),
-                        indent: CGFloat(4 + 2 * depth), dim: away, tip: "#\(c.name): \(about); right-click for more")
+                        indent: CGFloat(4 + 2 * depth), dim: away, tip: "#\(c.name): \(about)\(movable ? "; drag to move, right-click for more" : "; right-click for more")")
         }
         var out: [SideRow] = []
         let away = list.filter { c in
@@ -228,13 +232,13 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         body.append(nav("read", count("read"), .view("read")))
         body.append(nav("no pdf yet", count("wanted"), .view("wanted")))
         body.append(.nav(label: "batch import", count: "+", target: .view("import"), indent: 2, dim: false,
-                         tip: "import a .bib, list of DOIs/URLs, or syllabus (opens the web page)"))
+                         tip: "import a .bib, list of DOIs/URLs, or syllabus"))
         built.append(("library", "Library", body))
 
         built.append(("pinned", "Pinned", lib.collections.filter(\.pinned)
             .sorted(by: sorter(prefs.sort["pinned"] ?? "custom", pinned: true)).map { c in
                 .nav(label: c.name + (c.shared ? " ⇄" : ""), count: String(c.works), target: .collection(c.name, group: "pinned"),
-                     indent: 2, dim: c.hidden, tip: "#\(c.name) (pinned): right-click for more")
+                     indent: 2, dim: c.hidden, tip: "#\(c.name) (pinned): drag to move, right-click for more")
             }))
 
         // Things that want a decision from you. "Only what needs a decision"
@@ -309,8 +313,8 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate {
             return nav(tag, pair.last as? Int, .tag(tag))
         }))
         built.append(("refs", "refs", [
-            .nav(label: "sidebar", count: "", target: .view("sidebar"), indent: 2, dim: false, tip: "every collection, to pin or hide many at once (opens the web page)"),
-            .nav(label: "settings", count: ",", target: .view("settings"), indent: 2, dim: false, tip: "folders, notes, AI, API key (opens the web page)"),
+            .nav(label: "sidebar", count: "", target: .view("sidebar"), indent: 2, dim: false, tip: "every collection, to pin or hide many at once; every section's options"),
+            .nav(label: "settings", count: ",", target: .view("settings"), indent: 2, dim: false, tip: "folders, notes, AI, API key"),
         ]))
 
         // Each section: a heading (click folds it, right-click has its options),
@@ -380,6 +384,85 @@ final class SidebarView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+    // --- moving: drag a project among the projects, a pin among the pins --------------------
+
+    private static let dragType = NSPasteboard.PasteboardType("me.radaic.refs.sidebar-row")
+
+    /// The group ("project" or "pinned") and name of a row that can be moved.
+    private func movable(_ row: Int) -> (group: String, name: String)? {
+        guard rows.indices.contains(row), case let .nav(_, _, .collection(name, group?), _, _, _) = rows[row] else { return nil }
+        return (group, name)
+    }
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard let (group, name) = movable(row) else { return nil }
+        let item = NSPasteboardItem()
+        item.setString("\(group)\t\(name)", forType: SidebarView.dragType)
+        return item
+    }
+
+    /// A drag that ends anywhere (dropped, or let go outside) leaves the rows as they are drawn from the data.
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        tableView.reloadData()
+    }
+
+    private func dragged(_ info: NSDraggingInfo) -> (group: String, name: String)? {
+        guard let parts = info.draggingPasteboard.string(forType: SidebarView.dragType)?.components(separatedBy: "\t"), parts.count == 2 else { return nil }
+        return (parts[0], parts[1])
+    }
+
+    /// Where a drop at `row` would put it: before the next movable row of the
+    /// same group at or after `row`, or at the end when dropped just under the last one.
+    private func target(_ group: String, at row: Int) -> (before: String?, valid: Bool) {
+        let mine = rows.indices.filter { movable($0)?.group == group }
+        guard let first = mine.first, let last = mine.last else { return (nil, false) }
+        // A project's parts sit under it: the group reaches down to the row before the section's "+ new" line or its end.
+        var end = last
+        while end + 1 < rows.count, case let .nav(_, _, .collection(_, nil), _, _, _) = rows[end + 1] { end += 1 }
+        guard row >= first, row <= end + 1 else { return (nil, false) }
+        return (mine.first { $0 >= row }.flatMap { movable($0)?.name }, true)
+    }
+
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation dropOperation: NSTableView.DropOperation) -> NSDragOperation {
+        guard let (group, _) = dragged(info) else { return [] }
+        let row = dropOperation == .on ? row + 1 : row
+        guard target(group, at: row).valid else { return [] }
+        tableView.setDropRow(row, dropOperation: .above)
+        return .move
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
+        guard let (group, name) = dragged(info) else { return false }
+        return move(name, in: group, toRow: row)
+    }
+
+    /// Where each row would take a dragged project, for the script runner.
+    func dropPlan(_ group: String) -> String {
+        rows.indices.map { row -> String in
+            let place = target(group, at: row)
+            return "\(row):\(place.valid ? "before \(place.before ?? "(end)")" : "-")"
+        }.joined(separator: " ")
+    }
+
+    /// Put a project (or a pin) where a drop at `row` would: the engine keeps the order.
+    @discardableResult
+    func move(_ name: String, in group: String, toRow row: Int) -> Bool {
+        let place = target(group, at: row)
+        guard place.valid, place.before != name else { return false }
+        var order = groupOrder(group).filter { $0 != name }
+        if let before = place.before, let at = order.firstIndex(of: before) { order.insert(name, at: at) } else { order.append(name) }
+        prefs.sort[group] = "custom"              // the section switches to "my order"
+        prefs.save()
+        Task { @MainActor in
+            let reply = await Engine.shared.post("api/collections/arrange", ["names": order, "field": group == "pinned" ? "pinned" : "order"])
+            if let problem = reply.detail { Library.shared.say(problem, 8) }
+            Library.shared.dropCollectionCache()
+            Library.shared.loadSidebar()
+        }
+        return true
+    }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let id = NSUserInterfaceItemIdentifier("siderow")
@@ -468,7 +551,11 @@ final class SideCell: NSView {
         case let .label(_, title, folded, sort):
             // Small capitals, then a rule to the edge.
             let attrs: [NSAttributedString.Key: Any] = [.font: Theme.small, .foregroundColor: Theme.dim, .kern: 1.3]
-            let text = NSMutableAttributedString(string: "\(folded ? "▸" : "▾") \(title.uppercased())", attributes: attrs)
+            // The fold mark shows while folded, or under the pointer.
+            if folded || hovering {
+                ((folded ? "▸" : "▾") as NSString).draw(at: NSPoint(x: 0.6 * ch, y: bounds.height - 18), withAttributes: [.font: Theme.small, .foregroundColor: Theme.dim])
+            }
+            let text = NSMutableAttributedString(string: title.uppercased(), attributes: attrs)
             text.append(NSAttributedString(string: sort, attributes: [.font: Theme.small, .foregroundColor: Theme.faint]))
             let size = text.size()
             let y = bounds.height - size.height - 4

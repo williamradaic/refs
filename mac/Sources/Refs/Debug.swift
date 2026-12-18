@@ -87,6 +87,13 @@ enum DebugScript {
                 case "webstate": print("web \(await WebWindowController.describe())")
                 case "form": CollectionForm.show(kind: argument.isEmpty ? "project" : argument)
                 case "pdfs": print("pdfs \(PDFWindowController.summary)")
+                case "dropplan": print("dropplan \(lib.window?.sidebar.dropPlan(argument) ?? "")")
+                case "sidemove":            // sidemove:project=thesis@12 — as a drop of thesis at row 12 would
+                    let pair = argument.split(separator: "=", maxSplits: 1).map(String.init)
+                    let what = pair.count > 1 ? pair[1].split(separator: "@").map(String.init) : []
+                    if what.count == 2, let row = Int(what[1]) { print("sidemove \(lib.window?.sidebar.move(what[0], in: pair[0], toRow: row) ?? false)") }
+                case "sideorder": print("sideorder \(lib.window?.sidebar.groupOrder(argument) ?? [])")
+                case "frames": print("frames \(lib.window?.detail.frames ?? "")")
                 case "lights": print("lights \(lib.window?.trafficLights ?? "")")
                 case "shotframe": snapshot(lib.window?.window, to: argument, frame: true)      // with the title bar's buttons
                 case "shotsheet": snapshot(lib.window?.window?.attachedSheet, to: argument)
@@ -111,7 +118,8 @@ enum DebugScript {
         if name.hasPrefix("cmd+") { flags.insert(.command); name.removeFirst(4) }
         if name.hasPrefix("shift+") { flags.insert(.shift); name.removeFirst(6) }
         let (code, characters) = named[name] ?? (0, name)
-        guard let window = NSApp.keyWindow else { print("press: no key window"); return }
+        // Another app may hold the keyboard (the app was started in the background): the main window then.
+        guard let window = NSApp.keyWindow ?? Library.shared.window?.window else { print("press: no window"); return }
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                                             windowNumber: window.windowNumber, context: nil, characters: characters,

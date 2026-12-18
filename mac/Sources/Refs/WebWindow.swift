@@ -1,15 +1,14 @@
 import AppKit
 import WebKit
 
-/// The screens that are not native yet (triage queues, batch import, the
-/// sidebar page, settings, the first-run screens) are the engine's own web
-/// page, shown in a window of this app. One window, reused; closing it
-/// reloads the library, since those screens change it.
+/// The engine's own web page, shown in a window of this app. Every screen of
+/// the app is native now; this is kept for the first-run set-up, which runs
+/// once and is the page's (onboarding.js). Closing it reloads the library.
 final class WebWindowController: NSWindowController, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate {
     private static var shared: WebWindowController?
     private let web: WKWebView
 
-    static func show(view: String) {
+    static func show(view: String, title: String? = nil) {
         let controller = shared ?? WebWindowController()
         shared = controller
         // By its loopback address: plain HTTP to a name (refs.localhost) is refused inside an app.
@@ -17,7 +16,7 @@ final class WebWindowController: NSWindowController, NSWindowDelegate, WKUIDeleg
         parts.path = "/"
         parts.fragment = "v=\(view)"
         controller.web.load(URLRequest(url: parts.url!))
-        controller.window?.title = "refs — \(view) (web)"
+        controller.window?.title = title ?? "refs — \(view) (web)"
         controller.window?.makeKeyAndOrderFront(nil)
     }
 

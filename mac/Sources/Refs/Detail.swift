@@ -28,6 +28,9 @@ final class DetailView: NSView, NSTextViewDelegate {
     private let editorScroll = NSScrollView()
     private let noteBar = RichView(inset: NSSize(width: 14, height: 4))
     private let editorFrame = Fill(Theme.line)
+    private let tabs = TabStrip()
+    /// A page's own text is shown (not a paper): no header, no tabs.
+    private var pageMode = false
 
     private(set) var shownId: String?            // the list item shown
     private(set) var work: JSONDict?
@@ -83,7 +86,8 @@ final class DetailView: NSView, NSTextViewDelegate {
         noteBar.onAction = { [weak self] name, argument in self?.handle(name, argument) }
         body.menuFor = { name, argument in Menus.detail(name, argument) }
         head.menuFor = { name, argument in Menus.detail(name, argument) }
-        for view in [head, bodyScroll, editorFrame, editorScroll, noteBar] as [NSView] { addSubview(view) }
+        tabs.onPick = { [weak self] n in self?.showTab(n) }
+        for view in [head, tabs, bodyScroll, editorFrame, editorScroll, noteBar] as [NSView] { addSubview(view) }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -97,22 +101,34 @@ final class DetailView: NSView, NSTextViewDelegate {
     override func layout() {
         super.layout()
         let width = bounds.width
-        let headHeight = min(head.height(forWidth: width), bounds.height * 0.7)
+        let headHeight = pageMode ? 0 : min(head.height(forWidth: width), bounds.height * 0.7)
         head.frame = NSRect(x: 0, y: 0, width: width, height: headHeight)
-        let rest = NSRect(x: 0, y: headHeight, width: width, height: max(0, bounds.height - headHeight))
-        let onNote = tab == 2 && usable.contains(2) && noteAvailable && Library.shared.marked.isEmpty
+        head.isHidden = pageMode
+        let showTabs = !pageMode && usable.count > 1 && Library.shared.marked.isEmpty
+        tabs.isHidden = !showTabs
+        tabs.frame = NSRect(x: 0, y: headHeight, width: width, height: showTabs ? TabStrip.height : 0)
+        let top = headHeight + (showTabs ? TabStrip.height : 0)
+        let rest = NSRect(x: 0, y: top, width: width, height: max(0, bounds.height - top))
+        let onNote = showTabs && tab == 2 && usable.contains(2) && noteAvailable
         bodyScroll.isHidden = onNote
         for view in [editorScroll, editorFrame, noteBar] as [NSView] { view.isHidden = !onNote }
         if onNote {
             let barHeight = min(noteBar.height(forWidth: width), rest.height * 0.4)
-            let box = NSRect(x: 14, y: rest.minY + 4, width: max(0, width - 28), height: max(40, rest.height - barHeight - 10))
+            let box = NSRect(x: 14, y: rest.minY + 6, width: max(0, width - 28), height: max(40, rest.height - barHeight - 12))
             editorFrame.frame = box
             editorScroll.frame = box.insetBy(dx: 1, dy: 1)
             noteBar.frame = NSRect(x: 0, y: box.maxY + 2, width: width, height: barHeight)
         } else {
             bodyScroll.frame = rest
             body.frame.size.width = bodyScroll.contentSize.width
+            // The text starts at the top of its pane (AppKit can leave it lower after the pane above changes height).
+            if body.frame.origin != .zero { body.setFrameOrigin(.zero) }
         }
+    }
+
+    /// Where the pane's parts sit, for the script runner.
+    var frames: String {
+        "head \(head.frame) tabs \(tabs.frame) scroll \(bodyScroll.frame) clip \(bodyScroll.contentView.bounds) body \(body.frame) origin \(body.textContainerOrigin)"
     }
 
     private var noteAvailable: Bool { noteData?["available"] as? Bool ?? false }
@@ -124,8 +140,12 @@ final class DetailView: NSView, NSTextViewDelegate {
     /// highlights and backlinks exist only for works, and are fetched here.
     func show() {
         let lib = Library.shared
-        if !lib.marked.isEmpty { token += 1; flushNote(); renderBatch(); return }
+        // A page draws the pane itself (showPage), except for a row that is a paper.
+        if lib.page != nil, lib.current == nil { return }
+        if !lib.marked.isEmpty, lib.page == nil { token += 1; flushNote(); pageMode = false; renderBatch(); return }
         guard let item = lib.current else { token += 1; flushNote(); clear(); return }
+        pageMode = false
+        body.textContainerInset = NSSize(width: 14, height: 4)
         if item.id != shownId { flushNote() }
         token += 1
         let mine = token
@@ -146,8 +166,24 @@ final class DetailView: NSView, NSTextViewDelegate {
         }
     }
 
+    /// A page's own text in the pane (what a queue is, its choices, its options).
+    func showPage(_ text: NSAttributedString) {
+        token += 1
+        flushNote()
+        shownId = nil; work = nil; bibtex = ""
+        usable = [1]
+        pageMode = true
+        body.textContainerInset = NSSize(width: 14, height: 10)
+        let at = bodyScroll.contentView.bounds.origin
+        body.set(text)
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        bodyScroll.contentView.scroll(to: at)
+    }
+
     private func clear() {
         shownId = nil; work = nil; bibtex = ""
+        pageMode = false
         usable = [1]
         head.set(NSAttributedString())
         body.set(NSAttributedString())
@@ -158,6 +194,7 @@ final class DetailView: NSView, NSTextViewDelegate {
 
     private func render(_ item: Item) {
         let lib = Library.shared
+        let fresh = shownId != item.id
         shownId = item.id
         let meta = work?["meta"] as? JSONDict ?? [:]
         let user = work?["user"] as? JSONDict ?? [:]
@@ -165,7 +202,8 @@ final class DetailView: NSView, NSTextViewDelegate {
 
         // The header: what the paper is, its keys, your reading.
         let h = Rich()
-        if let why = item.why { h.add("✦ \(why)", Theme.accent).nl() }
+        lib.page?.prefix(for: item, into: h)
+        if let why = item.why { h.add("✦ \(why)", Theme.accent, font: Theme.foot).nl() }
         h.para(after: 4).add(item.title ?? "untitled", font: Theme.title).nl().para()
         let people = meta["authors"] as? [JSONDict] ?? []
         let authors = people.isEmpty ? item.authors.joined(separator: ", ")
@@ -178,32 +216,35 @@ final class DetailView: NSView, NSTextViewDelegate {
         if !place.isEmpty { h.dim(place).nl() }
         h.para(before: 4)
         if item.citekey != nil {
-            h.act(lib.preferredCitekey(item, work: work).key, "citekey", color: Theme.fg, tip: "copy the citekey").kbd("y").add("  ")
+            h.act(lib.preferredCitekey(item, work: work).key, "citekey", color: Theme.fg, tip: "copy the citekey").kbd("y").add("   ")
         }
-        if !bibtex.isEmpty { h.act("bibtex", "bibtex").kbd("b").add("  ") }
+        if !bibtex.isEmpty { h.act("bibtex", "bibtex").kbd("b").add("   ") }
         if item.hasPDF { h.act("pdf", "open").kbd("⏎") } else { h.add("no pdf", Theme.faint) }
         h.nl().para()
         if work != nil { readingStrip(h, item, user) }
         // A record that wants a decision says so above the tabs, whichever is open.
         if status == "needs-review" {
-            h.para(before: 6).add("! needs review · the PDF's metadata and the best registry match disagree  ", Theme.bad)
-                .act("see the record", "tab:4").kbd("4").nl().para()
+            h.box(border: Theme.bad, fill: Theme.bad.withAlphaComponent(0.07), before: 8) { b in
+                b.add("! needs review · the PDF's metadata and the best registry match disagree  ", Theme.bad, font: Theme.foot)
+                    .act("see the record", "tab:4", font: Theme.foot).kbd("4")
+            }
         }
+        head.set(h.trimmed())
 
         let hasNote = !((noteData?["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         usable = [1] + (work != nil && noteData != nil ? [2] : []) + (work != nil ? [3] : []) + [4]
         if !usable.contains(tab) { tab = 1 }
-        let labels = [1: "overview", 2: "note" + (hasNote ? " ✎" : ""),
-                      3: "highlights" + (highlights.isEmpty ? "" : " \(highlights.count)"),
-                      4: "record" + (status == "needs-review" ? " !" : "")]
-        h.para(before: 10)
-        for n in usable {
-            let on = n == tab
-            h.act("\(n) \(labels[n]!)", "tab:\(n)", color: on ? Theme.accent : Theme.dim, font: on ? Theme.bold : Theme.font,
-                  bg: on ? Theme.sel : nil).add("  ")
+        tabs.tabs = usable.map { n in
+            switch n {
+            case 2: return TabStrip.Tab(n: 2, label: "note", mark: hasNote ? "✎" : "")
+            case 3: return TabStrip.Tab(n: 3, label: "highlights", mark: highlights.isEmpty ? "" : String(highlights.count))
+            case 4: return TabStrip.Tab(n: 4, label: "record", mark: status == "needs-review" ? "!" : "", markColor: Theme.bad)
+            default: return TabStrip.Tab(n: 1, label: "overview")
+            }
         }
-        head.set(h.trimmed())
+        tabs.on = tab
 
+        let at = bodyScroll.contentView.bounds.origin
         switch tab {
         case 3: body.set(highlightsTab(item).trimmed())
         case 4: body.set(recordTab(item, meta, user, status).trimmed())
@@ -212,39 +253,41 @@ final class DetailView: NSView, NSTextViewDelegate {
         loadNote()
         needsLayout = true
         layoutSubtreeIfNeeded()
-        if tab != 2 { body.scroll(.zero) }
+        // The same paper redrawn (a tag added, a status changed) stays where it was scrolled to.
+        bodyScroll.contentView.scroll(to: fresh ? .zero : at)
     }
 
-    /// Your reading: the four states, the queue, the log.
+    /// Your reading: the four states, the queue, the log, between two rules.
     private func readingStrip(_ h: Rich, _ item: Item, _ user: JSONDict) {
         let current = item.readStatus ?? "unread"
         let glyphs = ["unread": "○", "reading": "◐", "skimmed": "◔", "read": "●"]
-        h.para(before: 6)
+        h.rule(before: 8, after: 5)
         for state in Library.readOrder {
-            let on = current == state
-            h.act(" \(glyphs[state]!) \(state) ", "setread:\(state)", color: on ? Theme.accent : Theme.dim, bg: on ? Theme.sel : nil,
-                  tip: "set status: \(state)").add(" ")
+            h.pill("\(glyphs[state]!) \(state)", "setread:\(state)", on: current == state, tip: "set status: \(state)").add(" ")
         }
         if item.readSource == "detected", let auto = work?["read_auto"] as? JSONDict {
-            h.dim("· markup on \(auto["pages"] as? Int ?? 0)/\(auto["of"] as? Int ?? 0)p")
+            h.add(" · markup on \(auto["pages"] as? Int ?? 0)/\(auto["of"] as? Int ?? 0)p", Theme.dim, font: Theme.foot)
         }
-        h.nl().para()
+        h.nl().para(before: 4)
+        let small = Theme.foot
         if item.isQueued {
             let next = item.queuePriority == "next"
-            h.act("▸ queued", "queue", color: Theme.accent, tip: "take off the queue (q)").add("  ")
-                .act(next ? "★ up next" : "☆ up next", "qpin", color: next ? Theme.accent : Theme.link,
+            h.act("▸ queued", "queue", color: Theme.accent, font: small, tip: "take off the queue (q)").add("  ")
+                .act(next ? "★ up next" : "☆ up next", "qpin", color: next ? Theme.accent : Theme.link, font: next ? Theme.bold : small,
                      tip: "pin to 'up next' at the top of the queue").add("  ")
-            if let forName = item.queueFor { h.dim("#\(forName)  ") }
-            if let note = item.queueNote { h.add("— \(note)  ", Theme.dim).act("edit", "qnote") }
-            else { h.act("why did I queue this?", "qnote", tip: "a 1-line reason (Q)") }
-            h.add("  ").act("+ log read", "logread").nl()
+            if let forName = item.queueFor { h.add("#\(forName)  ", Theme.dim, font: small) }
+            if let note = item.queueNote { h.act("— \(note)", "qnote", color: Theme.dim, font: small, tip: "edit the reason (Q)", wraps: true) }
+            else { h.act("why did I queue this?", "qnote", color: Theme.faint, font: small, tip: "a 1-line reason (Q)") }
+            h.add("  ").act("+ log read", "logread", font: small).nl()
         } else {
-            h.act("+ queue", "queue", tip: "put on the reading queue (q; Q to add a reason)").add("  ").act("+ log read", "logread").nl()
+            h.act("+ queue", "queue", font: small, tip: "put on the reading queue (q; Q to add a reason)").add("  ")
+                .act("+ log read", "logread", font: small).nl()
         }
+        h.para()
         for read in (user["reads"] as? [JSONDict] ?? []).reversed().prefix(6) {
-            h.dim(read["at"] as? String ?? "").add(" \(read["status"] as? String ?? "")")
-            if let context = read["context"] as? String, !context.isEmpty { h.add(" ").act("#\(context)", "coll-show:\(context)") }
-            if let note = read["note"] as? String, !note.isEmpty { h.dim(" — \(note)") }
+            h.add(read["at"] as? String ?? "", Theme.dim, font: small).add(" \(read["status"] as? String ?? "")", Theme.dim, font: small)
+            if let context = read["context"] as? String, !context.isEmpty { h.add(" ", font: small).act("#\(context)", "coll-show:\(context)", font: small) }
+            if let note = read["note"] as? String, !note.isEmpty { h.add(" — \(note)", Theme.dim, font: small) }
             h.nl()
         }
     }
@@ -257,8 +300,12 @@ final class DetailView: NSView, NSTextViewDelegate {
             r.label("Collections", first: true)
             let own = Set(item.ownCollections)
             for name in item.collections {
-                if own.contains(name) { r.act("#\(name)", "coll-show:\(name)").act(" ×", "coll-out:\(name)", color: Theme.dim, tip: "take it out of \(name)") }
-                else { r.act("#\(name)", "coll-show:\(name)", tip: "its PDF is in \(name)'s folder: moving the file changes this") }
+                if own.contains(name) {
+                    r.chip("#\(name)", "coll-show:\(name)").chip(" ×", "coll-out:\(name)", color: Theme.dim, tip: "take it out of \(name)")
+                } else {
+                    r.chip("#\(name)", "coll-show:\(name)", color: Theme.dim, dotted: true,
+                           tip: "its PDF is in \(name)'s folder: moving the file changes this")
+                }
                 r.add("  ")
             }
             r.act("add to…", "coll-add", tip: "key: #").nl()
@@ -266,16 +313,18 @@ final class DetailView: NSView, NSTextViewDelegate {
         r.label("Tags", first: item.workId == nil)
         let userTags = user["tags"] as? [String] ?? item.userTags
         let autoTags = work != nil ? (work?["tags"] as? [String] ?? []) : item.tags
-        for tag in userTags { r.act(tag, "tag:\(tag)", color: Theme.accent).act(" ×", "utag-del:\(tag)", color: Theme.dim, tip: "remove personal tag").add("  ") }
+        for tag in userTags {
+            r.chip(tag, "tag:\(tag)", line: Theme.accent).chip(" ×", "utag-del:\(tag)", color: Theme.dim, line: Theme.accent, tip: "remove personal tag").add("  ")
+        }
         for tag in autoTags {
-            r.act(tag, "tag:\(tag)")
-            if work != nil { r.act(" ×", "atag-hide:\(tag)", color: Theme.faint, tip: "hide auto tag") }
+            r.chip(tag, "tag:\(tag)")
+            if work != nil { r.chip(" ×", "atag-hide:\(tag)", color: Theme.line, tip: "hide auto tag") }
             r.add("  ")
         }
         if userTags.isEmpty && autoTags.isEmpty { r.dim("none") }
         r.nl()
         if work != nil {
-            r.act("+ personal tag", "utag-add")
+            r.act("+ personal tag", "utag-add", color: Theme.faint)
             let hidden = (user["hidden_tags"] as? [Any])?.count ?? 0
             if hidden > 0 { r.add("  ").act("restore \(hidden) hidden", "atag-restore") }
             r.nl()
@@ -298,7 +347,7 @@ final class DetailView: NSView, NSTextViewDelegate {
         } else if locations.count == 1, copyAt[locations[0].path]?["where"] as? String == "library" {
             let path = locations[0].path
             r.act("open", "file-open:\(path)").add("  ").act("preview.app", "file-preview:\(path)").add("  ")
-                .act("finder", "file-reveal:\(path)").add("  ").act(locations[0].fileName, "file:\(path)", color: Theme.dim, tip: path).nl()
+                .act("finder", "file-reveal:\(path)").add("  ").act(locations[0].fileName, "file:\(path)", color: Theme.dim, font: Theme.foot, tip: path).nl()
         } else {
             for loc in locations {
                 let copy = copyAt[loc.path]
@@ -312,10 +361,10 @@ final class DetailView: NSView, NSTextViewDelegate {
                     .act("finder", "file-reveal:\(loc.path)").nl()
             }
         }
-        // The overview ends with the record in one line.
+        // The overview ends with the record in one line, under a rule.
         let source = (meta["source"] as? String).map { $0 == "pdf" ? "read from the pdf" : "via \($0)" }
         let quiet = status == "verified" || status == "confirmed"
-        r.para(before: 10)
+        r.rule(before: 12, after: 4)
         if !quiet { r.add("\(statusGlyph[status] ?? "·") ", statusColor(status)) }
         r.dim([status, source, item.added.map { "added \($0)" }].compactMap { $0 }.joined(separator: " · ") + " · ")
             .act("full record", "tab:4").kbd("4")
@@ -332,9 +381,9 @@ final class DetailView: NSView, NSTextViewDelegate {
         if parts.isEmpty { parts.append("no marks") }
         if let latest = copy["latest"] as? String, !latest.isEmpty { parts.append("last \(String(latest.prefix(10)))") }
         let flag = copy["flag"] as? String
-        r.add(parts.joined(separator: " · "), flag != nil ? Theme.warn : Theme.dim)
+        r.add(parts.joined(separator: " · "), flag != nil ? Theme.warn : Theme.dim, font: Theme.foot)
         if let flag, let path = copy["path"] as? String {
-            r.add("  ⚑ \(flag)  ", Theme.warn).act("bring them into the library copy", "pull:\(path)")
+            r.add("  ⚑ \(flag)  ", Theme.warn, font: Theme.foot).act("bring them into the library copy", "pull:\(path)", font: Theme.foot)
         }
         r.nl()
     }
@@ -346,16 +395,18 @@ final class DetailView: NSView, NSTextViewDelegate {
             return r.dim("No highlights or comments in \(item.hasPDF ? "the PDF" : "a PDF") yet.")
         }
         r.label("Highlights (\(highlights.count))", first: true)
-        if noteAvailable { r.act("pull into note", "hl-pull").nl() }
+        if noteAvailable { r.act("pull into note", "hl-pull", font: Theme.foot).nl() }
+        let small = Theme.foot
+        let indent = 8 * ("0" as NSString).size(withAttributes: [.font: small]).width
         for h in highlights {
-            r.para(indent: 7 * Theme.ch, before: 4)
-            r.dim("p.\(h["page"] as? Int ?? 0)".padding(toLength: 5, withPad: " ", startingAt: 0))
+            r.para(indent: indent, before: 5)
+            r.add("p.\(h["page"] as? Int ?? 0)".padding(toLength: 6, withPad: " ", startingAt: 0), Theme.dim, font: small)
             let color = (h["color"] as? String).flatMap { NSColor(css: $0) }
-            r.add("● ", color ?? Theme.faint)
-            if let quote = h["quote"] as? String, !quote.isEmpty { r.add("“\(quote)”") }
+            r.add("■ ", color ?? Theme.faint, font: small)
+            if let quote = h["quote"] as? String, !quote.isEmpty { r.add("“\(quote)”", font: small) }
             r.nl()
             if let comment = h["comment"] as? String, !comment.isEmpty {
-                r.para(indent: 7 * Theme.ch).add("       ").add(comment, Theme.accent).nl()
+                r.para(indent: indent).add("        ", font: small).add(comment, Theme.accent, font: small).nl()
             }
         }
         return r.para()
@@ -404,7 +455,8 @@ final class DetailView: NSView, NSTextViewDelegate {
             for name in former { r.dim(name).nl() }
         }
         if !bibtex.isEmpty {
-            r.label("BibTeX").add(bibtex, Theme.dim, font: Theme.foot).nl()
+            r.label("BibTeX")
+            r.box(before: 2) { b in b.add(self.bibtex.trimmingCharacters(in: .newlines), Theme.dim, font: Theme.foot) }
             r.para(before: 6).act("copy \(lib.preferredCitekey(item, work: work).key)", "citekey").add("  ").act("copy bibtex", "bibtex")
             if let target = appendBibTarget(item) { r.add("  ").act("append to #\(target) .bib", "append-bib:\(target)") }
         }
@@ -430,7 +482,8 @@ final class DetailView: NSView, NSTextViewDelegate {
         usable = [1]
         let h = Rich()
         h.para(after: 4).add("\(items.count) selected", font: Theme.title).nl().para()
-        h.dim("⌘-click or x adds or removes a row, ⇧-click a range, esc clears. The selection stays while you search, so you can gather papers from several searches.").nl()
+        h.add("⌘-click or ", Theme.dim).kbd("x").add(" adds or removes a row, ⇧-click a range, ", Theme.dim).kbd("esc")
+            .add(" clears. The selection stays while you search, so you can gather papers from several searches.", Theme.dim).nl()
         h.para(before: 6).act("add to collection…", "batch:collect").add("  ")
         if let collection = lib.collection {
             h.act("take out of #\(collection)", "batch:uncollect").add("  ")
@@ -456,7 +509,7 @@ final class DetailView: NSView, NSTextViewDelegate {
 
     @discardableResult
     func showTab(_ n: Int) -> Bool {
-        guard usable.contains(n), Library.shared.marked.isEmpty else { return false }
+        guard !pageMode, usable.contains(n), Library.shared.marked.isEmpty || Library.shared.page != nil else { return false }
         if tab == 2, n != 2 { flushNote() }
         tab = n
         UserDefaults.standard.set(n, forKey: "detailTab")
@@ -495,6 +548,7 @@ final class DetailView: NSView, NSTextViewDelegate {
 
     private func drawNoteBar() {
         let r = Rich()
+        let small = Theme.foot
         if noteAvailable {
             if let uri = noteData?["uri"] as? String { r.act("open in obsidian", "url:\(uri)").add("  ") }
             r.act("sync properties", "note-sync", tip: "refresh refs-managed YAML properties without touching your own").add("  ")
@@ -502,14 +556,14 @@ final class DetailView: NSView, NSTextViewDelegate {
                 r.add("changed in Obsidian, not saved.  ", Theme.bad).act("discard mine, load Obsidian's", "note-reload")
             } else { r.dim(noteState) }
             if !backlinks.isEmpty {
-                r.nl().dim("referenced in: ")
+                r.nl().add("referenced in: ", Theme.dim, font: small)
                 for (n, link) in backlinks.enumerated() {
-                    if n > 0 { r.dim(" · ") }
-                    r.act("[[\(link["title"] as? String ?? "")]]", "url:\(link["uri"] as? String ?? "")", tip: link["file"] as? String)
+                    if n > 0 { r.add(" · ", Theme.dim, font: small) }
+                    r.act("[[\(link["title"] as? String ?? "")]]", "url:\(link["uri"] as? String ?? "")", font: small, tip: link["file"] as? String)
                 }
             }
         } else {
-            r.dim("Notes are off: no Obsidian vault is set (or it was not found). Set obsidian_vault in ~/.config/refs/config.toml.")
+            r.dim("Notes are off: no Obsidian vault is set (or it was not found). Set one under settings (Notes → Obsidian vault).")
         }
         noteBar.set(r.trimmed())
         needsLayout = true
@@ -593,6 +647,7 @@ final class DetailView: NSView, NSTextViewDelegate {
 
     private func handle(_ name: String, _ argument: String) {
         let lib = Library.shared
+        if let page = lib.page, page.detailAction(name, argument) { return }
         let item = lib.current
         let id = work?["id"] as? String
         /// Change the record (edit, confirm, a DOI), then reload the paper where it is.

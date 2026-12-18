@@ -286,10 +286,12 @@ final class PaperTable: NSTableView {
 final class ListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     let table = PaperTable()
     private let scroll = NSScrollView()
-    private let workspace = RichView(inset: NSSize(width: Theme.ch, height: 6))
+    private let workspace = RichView(inset: NSSize(width: Theme.ch, height: 7))
     private let workspaceBack = Fill(Theme.bg, rule: .maxY)
     private let empty = makeLabel("nothing here.", color: Theme.dim)
     private var syncing = false
+    /// What takes the pane's place while a page (triage, settings, …) is shown.
+    let page = PageView()
 
     init() {
         super.init(frame: .zero)
@@ -315,8 +317,8 @@ final class ListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
             column.isHidden = spec.id == "mt" || hidden.contains(spec.id)
             table.addTableColumn(column)
         }
-        table.headerView = HeadView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
-        table.rowHeight = Theme.rowHeight
+        table.headerView = HeadView(frame: NSRect(x: 0, y: 0, width: 100, height: 28))
+        table.rowHeight = Theme.listRow
         table.intercellSpacing = NSSize(width: Theme.ch, height: 0)
         table.backgroundColor = Theme.bg
         table.style = .plain
@@ -344,7 +346,8 @@ final class ListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         scroll.scrollerStyle = .overlay
         workspace.onAction = { [weak self] name, argument in self?.workspaceAction(name, argument) }
         workspaceBack.addSubview(workspace)
-        for view in [workspaceBack, scroll, empty] as [NSView] { addSubview(view) }
+        for view in [workspaceBack, scroll, empty, page] as [NSView] { addSubview(view) }
+        page.isHidden = true
         workspaceBack.isHidden = true
         empty.isHidden = true
         // The flexible column (the title) takes the width the others leave.
@@ -354,8 +357,17 @@ final class ListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     override var isFlipped: Bool { true }
 
+    /// Swap the list of papers for a page's view, or back.
+    func show(page on: Bool) {
+        page.isHidden = !on
+        scroll.isHidden = on
+        if on { workspaceBack.isHidden = true; empty.isHidden = true }
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
+        page.frame = bounds
         var y: CGFloat = 0
         if !workspaceBack.isHidden {
             let height = workspace.height(forWidth: bounds.width) + 1
@@ -365,7 +377,7 @@ final class ListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         }
         scroll.frame = NSRect(x: 0, y: y, width: bounds.width, height: max(0, bounds.height - y))
         let size = empty.fittingSize
-        empty.frame = NSRect(x: Theme.ch, y: y + 24 + 3 * Theme.rowHeight, width: size.width, height: size.height)
+        empty.frame = NSRect(x: Theme.ch, y: y + 28 + 3 * Theme.listRow, width: size.width, height: size.height)
         fitTitleColumn()
     }
 
@@ -449,7 +461,7 @@ final class ListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { itemIndex(forRow: row) == nil }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { itemIndex(forRow: row) != nil }
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        itemIndex(forRow: row) == nil ? Theme.rowHeight + 8 : Theme.rowHeight
+        itemIndex(forRow: row) == nil ? Theme.listRow + 8 : Theme.listRow
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -488,9 +500,9 @@ final class ListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         switch column {
         case "mt":
             if let why = i.why { plain("✦", Theme.accent, tip: "Haiku: \(why)") }
-            else if i.match == "meaning" { plain("≈", Theme.dim, tip: "found by meaning: none of your words is in it") }
-            else if i.match == "both" { plain("=", Theme.dim, tip: "matched your words, and by meaning") }
-            else if i.match == "words" { plain("=", Theme.dim, tip: "matched your words") }
+            else if i.match == "meaning" { plain("≈", Theme.faint, tip: "found by meaning: none of your words is in it") }
+            else if i.match == "both" { plain("=", Theme.faint, tip: "matched your words, and by meaning") }
+            else if i.match == "words" { plain("=", Theme.faint, tip: "matched your words") }
             else { plain("", Theme.dim) }
         case "rd":
             let status = i.readStatus
@@ -656,29 +668,37 @@ final class ListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
             "wanted": all.filter { !$0.hasPDF }.count,
         ]
         let r = Rich()
-        r.add("#\(name)", Theme.accent, font: Theme.bold)
+        // The name, what it is, and reading progress at the right edge.
+        let top = NSMutableParagraphStyle()
+        top.minimumLineHeight = 20
+        top.tabStops = [NSTextTab(textAlignment: .right, location: max(120, bounds.width - 3 * Theme.ch))]
+        top.lineBreakMode = .byTruncatingTail
         let badges = [info?.term, info?.shared == true ? "shared ⇄" : nil, info?.bibFile.map { ($0 as NSString).lastPathComponent }]
             .compactMap { $0 }.joined(separator: " · ")
-        if !badges.isEmpty { r.dim("  " + badges) }
         let total = counts["all"]!
         let progress = total == 0 ? "no papers yet"
             : "\(counts["read"]!)/\(total) read" + (counts["skimmed"]! > 0 ? " · \(counts["skimmed"]!) skimmed" : "")
               + (counts["queued"]! > 0 ? " · \(counts["queued"]!) queued" : "")
-        r.dim("  " + progress).nl()
-        r.act("+ add to #\(name)", "ws:add").add("  ").act("import list/.bib", "ws:import")
-        if let bib = info?.bibFile { r.add("  ").act("append to .bib", "ws:append-bib", tip: "append all papers in #\(name) to \(bib)") }
-        if total > 0 { r.add("  ").act("copy BibTeX", "ws:bibtex") }
-        if info?.folder != nil { r.add("  ").act("open folder", "ws:folder") }
+        let line = NSMutableAttributedString(string: "#\(name)", attributes: [.font: NSFont(descriptor: Theme.bold.fontDescriptor, size: 14) ?? Theme.bold,
+                                                                                .foregroundColor: Theme.fg])
+        if !badges.isEmpty { line.append(NSAttributedString(string: "  " + badges, attributes: [.font: Theme.font, .foregroundColor: Theme.dim])) }
+        line.append(NSAttributedString(string: "\t" + progress + "\n", attributes: [.font: Theme.foot, .foregroundColor: Theme.dim]))
+        line.addAttribute(.paragraphStyle, value: top, range: NSRange(location: 0, length: line.length))
+        r.out.append(line)
+        let small = Theme.foot
+        r.act("+ add to #\(name)", "ws:add", font: small).add("  ", font: small).act("import list/.bib", "ws:import", font: small)
+        if let bib = info?.bibFile { r.add("  ", font: small).act("append to .bib", "ws:append-bib", font: small, tip: "append all papers in #\(name) to \(bib)") }
+        if total > 0 { r.add("  ", font: small).act("copy BibTeX", "ws:bibtex", font: small) }
+        if info?.folder != nil { r.add("  ", font: small).act("open folder", "ws:folder", font: small) }
         if lib.collectionFilter == "wanted", counts["wanted"]! > 0, !lib.proxy.isEmpty {
-            r.add("  ").act("open next \(min(5, counts["wanted"]!)) via proxy", "ws:proxy5",
-                           tip: "open up to 5 papers without PDFs through your library proxy")
+            r.add("  ", font: small).act("open next \(min(5, counts["wanted"]!)) via proxy", "ws:proxy5", font: small,
+                                        tip: "open up to 5 papers without PDFs through your library proxy")
         }
-        r.nl()
+        r.nl().para(before: 5)
         let pills = [("all", "all"), ("queued", "queued"), ("unread", "unread"), ("reading", "reading"), ("skimmed", "skimmed"),
                      ("read", "read"), ("wanted", "no pdf")]
         for (key, label) in pills where key == "all" || counts[key]! > 0 || lib.collectionFilter == key {
-            let on = lib.collectionFilter == key
-            r.act(" \(label) \(counts[key]!) ", "filter:\(key)", color: on ? Theme.accent : Theme.dim, bg: on ? Theme.sel : nil).add(" ")
+            r.pill(label, "filter:\(key)", on: lib.collectionFilter == key, count: String(counts[key]!)).add(" ")
         }
         workspace.set(r.trimmed())
         workspaceBack.isHidden = false
@@ -693,7 +713,9 @@ final class ListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         case "add":
             lib.setAdding(true, prefill: "#\(collection) ")
             lib.say("paste a link, DOI, arXiv or NBER id before #\(collection)")
-        case "import": WebWindowController.show(view: "import")
+        case "import":
+            ImportPage.shared.collection = collection
+            lib.go(view: "import")
         case "bibtex":
             Task { @MainActor in
                 let data = try? await Engine.shared.get("api/collections/bibtex", ["name": collection])

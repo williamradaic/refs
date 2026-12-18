@@ -30,25 +30,34 @@ The app connects to the engine on port 8377, which the login service
 (`refs service install`) keeps running. If nothing answers there, it starts
 `refs serve` itself and stops it again when you quit.
 
-## What is native, and what is still the page
+## What it covers
 
-| Native | Still the web page, in a window of the app |
+Every screen of the page is native:
+
+| Screen | What it does |
 |---|---|
-| Sidebar: library views, pins, triage counts, projects, courses, folders, fields; fold, sort, hide, pin, move, rename, delete from the right-click menus | Triage queues: renames, copies, downloads, inbox, published |
-| The list: every column (reorder, resize, hide, sort), reading-list headings, ranked search with the "how it matched" column, ticking rows | Batch import |
-| Search bar and add bar (`/`, `a`, `#collection` with Tab) | The sidebar page (pin or hide many at once) |
-| A collection's workspace bar: progress, filter pills, add, append to .bib, copy BibTeX, open folder, proxy | Settings |
-| Detail pane: reading status, queue and reasons, reading log, the four tabs, collections, tags, files, record, BibTeX | First-run screens |
-| Reading notes, saved to Obsidian with the same conflict check | |
-| `needs review` and `not identified`, as plain lists | |
-| Pickers: add to collection (`#`), file to / copy to (`F`, `C`), merge | |
-| Forms: edit the record, fetch by DOI, log a reading, new or edited collection | |
-| The folder watcher's chip and panel, and the notices about held batches | |
-| A PDF viewer (`⏎`): find in the PDF, zoom, papers as tabs | |
+| Sidebar | library views, pins, triage counts, projects, courses, folders, fields; fold, sort, hide, pin, rename, delete from the right-click menus; drag a project among the projects, a pin among the pins |
+| The list | every column (reorder, resize, hide, sort), reading-list headings, ranked search with the "how it matched" column, ticking rows |
+| Search and add bars | `/`, `a`, `#collection` with Tab |
+| A collection's workspace | progress, filter pills, add, import, append to .bib, copy BibTeX, open folder, proxy |
+| Detail pane | reading status, queue and reasons, reading log, the four tabs, collections, tags, files, record, BibTeX |
+| Reading notes | saved to Obsidian with the same conflict check |
+| Triage | needs review, renames and copies in one layout (`⏎`, `1`–`3`, `s`, `x`, `A`, `u`, `e`); published updates; "not identified" as a plain list |
+| Downloads and inbox | tick, take into the library or a folder, trash what refs already has |
+| Batch import | paste or load a `.bib`, DOIs, URLs or a syllabus; preview and match; import |
+| Settings | every setting of `config.toml`, the API key, "find names in my PDFs" |
+| The sidebar page | pin or hide many collections at once; each section's options |
+| Pickers and forms | add to collection (`#`), file to / copy to (`F`, `C`), merge; edit the record, fetch by DOI, log a reading, new or edited collection |
+| The folder watcher | its chip and panel, and the notices about held batches |
+| A PDF viewer | `⏎`: find in the PDF, zoom, papers as tabs |
 
 Every single-key shortcut of the page works the same (`?` lists them). The
 menu bar holds the same menus as the page's (File, Edit, View, Paper, Go,
 Triage), each entry with its key.
+
+Two things stay the page's: the first-run set-up (it runs once, and opens in a
+window of the app when refs was never set up), and the bookmarklet page, which
+belongs in the browser.
 
 ### What the app adds
 
@@ -65,9 +74,9 @@ Triage), each entry with its key.
 
 ### Known gaps
 
-- Projects cannot be dragged to reorder them in the sidebar; use *move up*,
-  *move down* and *move to the top* in a project's menu.
 - The viewer does not annotate. Mark papers up in Preview (`p`).
+- Text fields inside the pages (a setting's value, "and put them in") are
+  asked for in the box that takes the keyboard, not typed in place.
 
 ## How it is built
 
@@ -83,14 +92,19 @@ and a dense, keyboard-driven table is what AppKit's own table view is for.
 | `MainWindow.swift` | the window: top bar (search, count, watcher), three panes, bottom line |
 | `Sidebar.swift` | the sidebar's rows and preferences |
 | `ListView.swift` | the list: columns, cells, headings, the workspace bar |
-| `Detail.swift` | the detail pane, its tabs, the note editor, what each click does |
-| `Rich.swift` | styled text with clickable actions (the page's blue text buttons) |
+| `Detail.swift`, `Tabs.swift` | the detail pane, its tabs, the note editor, what each click does |
+| `Rich.swift` | styled text with clickable actions (the page's blue text buttons), pills, key hints, check boxes, rules |
+| `Pages.swift` | what a page is, and the view the pages share (a bar of actions, then rows) |
+| `Triage.swift` | needs review, renames and copies |
+| `Intake.swift` | Downloads, the inbox, published updates |
+| `Importer.swift` | batch import |
+| `SettingsPage.swift` | settings, and the sidebar page |
 | `Palette.swift` | the box that takes the keyboard: pickers and one-line questions |
 | `Forms.swift` | form sheets, the new-collection form, the help panel |
 | `Menus.swift` | every menu's entries (shared by the menu bar, right-click and `.`) |
 | `Keys.swift` | the single-key shortcuts, and the menu bar |
 | `PDFWindow.swift` | the PDF viewer |
-| `WebWindow.swift` | the screens that are still the web page |
+| `WebWindow.swift` | the page in a window, for the first-run set-up |
 | `Watcher.swift` | following the folder watcher |
 | `Theme.swift` | colours, type, light and dark |
 | `Debug.swift` | a script runner for testing without a person at the keyboard |

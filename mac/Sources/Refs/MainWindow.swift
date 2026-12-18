@@ -20,6 +20,11 @@ final class LinkButton: NSButton {
         sizeToFit()
     }
 
+    func set(_ title: NSAttributedString) {
+        attributedTitle = title
+        sizeToFit()
+    }
+
     @objc private func fire() { handler?() }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
 }
@@ -37,7 +42,7 @@ func makeLabel(_ text: String = "", color: NSColor = Theme.fg, font: NSFont = Th
 // --- the top bar: brand, prompt, search, count, the watcher ------------------------------
 
 final class HeaderBar: Fill, NSTextFieldDelegate {
-    static let height: CGFloat = 34
+    static let height: CGFloat = 36
     /// Where the bar's own contents start, past the traffic lights.
     static let lightsWidth: CGFloat = 84
     private let brand = LinkButton("refs", color: Theme.fg, font: Theme.bold) { Library.shared.goHome() }
@@ -45,7 +50,7 @@ final class HeaderBar: Fill, NSTextFieldDelegate {
     let field = NSTextField()
     private let count = makeLabel(color: Theme.dim)
     private var watch: LinkButton!
-    private let progress = Fill(Theme.accent)
+    private let progress = Fill(Theme.ok)
     private var typing: DispatchWorkItem?
     private var progressShare: CGFloat? = nil
     private var progressShown = false
@@ -116,9 +121,12 @@ final class HeaderBar: Fill, NSTextFieldDelegate {
         needsLayout = true
     }
 
-    /// The watcher's chip: a dot and a few words; a thin bar while a pass runs.
-    func setWatch(_ text: String, color: NSColor, tip: String, progress share: CGFloat?, busy: Bool) {
-        watch.set(text, color: color)
+    /// The watcher's chip: a dot that carries the colour, then a few quiet
+    /// words; a thin bar along the bottom edge while a pass runs.
+    func setWatch(dot: String, _ text: String, dotColor: NSColor, textColor: NSColor = Theme.dim, tip: String, progress share: CGFloat?, busy: Bool) {
+        let title = NSMutableAttributedString(string: dot + " ", attributes: [.font: Theme.font, .foregroundColor: dotColor])
+        title.append(NSAttributedString(string: text, attributes: [.font: Theme.font, .foregroundColor: textColor]))
+        watch.set(title)
         watch.toolTip = tip
         progressShare = share
         progress.isHidden = !busy
@@ -131,6 +139,8 @@ final class HeaderBar: Fill, NSTextFieldDelegate {
         let lib = Library.shared
         guard !lib.adding else { return }
         lib.query = field.stringValue.trimmingCharacters(in: .whitespaces)
+        // A search typed on a page (settings, a triage queue) is a search of the papers.
+        if lib.page != nil, !lib.query.isEmpty { lib.view = "all"; lib.leavePage(); lib.window?.sidebar.mark() }
         typing?.cancel()
         // Wait for a short pause in typing (the page waits 120 ms; the app redraws
         // faster, so it can afford to ask sooner).
@@ -195,7 +205,7 @@ final class HeaderBar: Fill, NSTextFieldDelegate {
 // --- the bottom line: the keys that work where you are, messages, notices ----------------
 
 final class FooterBar: Fill {
-    static let height: CGFloat = 26
+    static let height: CGFloat = 30
     private let keys = KeyHints()
     private let message = makeLabel(color: Theme.accent, font: Theme.foot)
     private let notice = makeLabel(color: Theme.dim, font: Theme.foot)
@@ -259,10 +269,10 @@ final class FooterBar: Fill {
     func drawKeys() {
         let lib = Library.shared
         let editingNote = lib.window?.detail.isEditingNote ?? false
-        let set = editingNote ? "note" : lib.marked.isEmpty ? "list" : "ticked"
+        let set = editingNote ? "note" : lib.page != nil ? "page:\(lib.page!.view)" : lib.marked.isEmpty ? "list" : "ticked"
         guard set != keySet else { return }
         keySet = set
-        keys.hints = FooterBar.keySets[set] ?? []
+        keys.hints = lib.page != nil && !editingNote ? lib.page!.keys : FooterBar.keySets[set] ?? []
     }
 
     /// Reading that waits for you: a large batch, or the monthly limit.
@@ -422,6 +432,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         index == 0 ? 60 * Theme.ch : proposed - 24 * Theme.ch
     }
     func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { false }
+
+    /// Every text field of the window types with the accent's caret, as the page's do.
+    private lazy var fieldEditor: NSTextView = {
+        let editor = NSTextView()
+        editor.isFieldEditor = true
+        editor.insertionPointColor = Theme.accent
+        return editor
+    }()
+    func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? { fieldEditor }
 
     /// The close, minimise and zoom buttons, centred in the top bar. The bar is
     /// taller than a standard title bar, where AppKit centres them, so they

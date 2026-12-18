@@ -45,19 +45,113 @@ final class Rich {
     /// shows the text decides what each name does.
     @discardableResult
     func act(_ label: String, _ action: String, color: NSColor = Theme.link, font: NSFont = Theme.font,
-             bg: NSColor? = nil, tip: String? = nil) -> Rich {
+             bg: NSColor? = nil, tip: String? = nil, wraps: Bool = false) -> Rich {
         var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: style,
                                                     .link: action as NSString, .cursor: NSCursor.pointingHand]
         if let bg { attrs[.backgroundColor] = bg }
         if let tip { attrs[.toolTip] = tip }
-        // An action's words stay on one line: its spaces do not break.
+        // An action's words stay on one line (its spaces do not break), unless it is a sentence that `wraps`.
+        out.append(NSAttributedString(string: wraps ? label : label.replacingOccurrences(of: " ", with: "\u{00A0}"), attributes: attrs))
+        return self
+    }
+
+    private func attach(_ cell: NSTextAttachmentCell, action: String? = nil, tip: String? = nil) {
+        let attachment = NSTextAttachment()
+        attachment.attachmentCell = cell
+        let text = NSMutableAttributedString(attachment: attachment)
+        var attrs: [NSAttributedString.Key: Any] = [.paragraphStyle: style, .font: Theme.font]
+        if let action { attrs[.link] = action as NSString; attrs[.cursor] = NSCursor.pointingHand }
+        if let tip { attrs[.toolTip] = tip }
+        text.addAttributes(attrs, range: NSRange(location: 0, length: text.length))
+        out.append(text)
+    }
+
+    /// A key hint after an action, as the page's <kbd>: the key in a thin box.
+    @discardableResult
+    func kbd(_ key: String) -> Rich {
+        add("\u{2009}")
+        attach(BoxCell(NSAttributedString(string: key, attributes: [.font: Theme.small, .foregroundColor: Theme.fg]),
+                       font: Theme.small, border: Theme.line, pad: 4))
+        return self
+    }
+
+    /// A pill: a bordered choice, in the accent while it is the one chosen.
+    /// `count` follows the label, fainter.
+    @discardableResult
+    func pill(_ label: String, _ action: String, on: Bool, count: String? = nil, tip: String? = nil) -> Rich {
+        let text = NSMutableAttributedString(string: label, attributes: [.font: Theme.small, .foregroundColor: on ? Theme.accent : Theme.dim])
+        if let count {
+            text.append(NSAttributedString(string: " " + count, attributes: [.font: Theme.small, .foregroundColor: on ? Theme.accent : Theme.faint]))
+        }
+        attach(BoxCell(text, font: Theme.small, border: on ? Theme.accent : Theme.line, fill: on ? Theme.sel : nil), action: action, tip: tip)
+        return self
+    }
+
+    /// A check box and its label; a click on either runs the action.
+    @discardableResult
+    func check(_ label: String, _ action: String, on: Bool, enabled: Bool = true, font: NSFont = Theme.font) -> Rich {
+        attach(CheckCell(on: on, enabled: enabled), action: enabled ? action : nil)
+        if enabled { act(" " + label, action, color: Theme.fg, font: font) } else { add(" " + label, Theme.faint, font: font) }
+        return self
+    }
+
+    /// A chip: a name on a thin underline (a collection, a tag). `own` ones are
+    /// yours; the others come from somewhere else (a folder, a built-in) and are dotted.
+    @discardableResult
+    func chip(_ label: String, _ action: String?, color: NSColor = Theme.link, line: NSColor = Theme.line, dotted: Bool = false,
+              tip: String? = nil) -> Rich {
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: Theme.font, .foregroundColor: color, .paragraphStyle: style, .underlineColor: line,
+            .underlineStyle: (dotted ? NSUnderlineStyle([.single, .patternDot]) : NSUnderlineStyle.single).rawValue]
+        if let action { attrs[.link] = action as NSString; attrs[.cursor] = NSCursor.pointingHand }
+        if let tip { attrs[.toolTip] = tip }
         out.append(NSAttributedString(string: label.replacingOccurrences(of: " ", with: "\u{00A0}"), attributes: attrs))
         return self
     }
 
-    /// A key hint after an action, as the page's <kbd>.
+    /// A rule across the pane (the page's thin borders between parts): the top
+    /// edge of an otherwise empty block.
     @discardableResult
-    func kbd(_ key: String) -> Rich { add(" \(key) ", Theme.dim, font: Theme.small, bg: Theme.bar) }
+    func rule(before: CGFloat = 6, after: CGFloat = 4) -> Rich {
+        let block = NSTextBlock()
+        block.setContentWidth(100, type: .percentageValueType)
+        block.setBorderColor(Theme.line)
+        block.setWidth(1, type: .absoluteValueType, for: .border, edge: .minY)
+        block.setWidth(before, type: .absoluteValueType, for: .margin, edge: .minY)
+        block.setWidth(max(0, after - 2), type: .absoluteValueType, for: .margin, edge: .maxY)
+        let p = NSMutableParagraphStyle()
+        p.textBlocks = [block]
+        p.minimumLineHeight = 1
+        p.maximumLineHeight = 1
+        out.append(NSAttributedString(string: "\n", attributes: [.font: NSFont.systemFont(ofSize: 1), .paragraphStyle: p]))
+        return self
+    }
+
+    /// A bordered box around what `body` adds: a banner, a block of BibTeX.
+    @discardableResult
+    func box(border: NSColor = Theme.line, fill: NSColor? = nil, before: CGFloat = 6, _ body: (Rich) -> Void) -> Rich {
+        let block = NSTextBlock()
+        block.setContentWidth(100, type: .percentageValueType)
+        block.setBorderColor(border)
+        block.setWidth(1, type: .absoluteValueType, for: .border)
+        block.setWidth(7, type: .absoluteValueType, for: .padding)
+        block.setWidth(3, type: .absoluteValueType, for: .padding, edge: .minY)
+        block.setWidth(4, type: .absoluteValueType, for: .padding, edge: .maxY)
+        block.setWidth(before, type: .absoluteValueType, for: .margin, edge: .minY)
+        block.backgroundColor = fill
+        let inner = Rich()
+        body(inner)
+        let text = NSMutableAttributedString(attributedString: inner.trimmed())
+        text.append(NSAttributedString(string: "\n", attributes: [.font: Theme.font]))
+        // Every paragraph inside carries the block.
+        text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            let p = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+            p.textBlocks = [block]
+            text.addAttribute(.paragraphStyle, value: p, range: range)
+        }
+        out.append(text)
+        return self
+    }
 
     /// A section label: small capitals with a rule running to the edge, like a
     /// titled border in a terminal UI. The rule is a struck-through tab that
@@ -94,6 +188,88 @@ final class Rich {
         let copy = NSMutableAttributedString(attributedString: out)
         while copy.string.hasSuffix("\n") { copy.deleteCharacters(in: NSRange(location: copy.length - 1, length: 1)) }
         return copy
+    }
+}
+
+/// Draws a check box as the page's: a small square, filled with the accent when on.
+func drawCheck(in box: NSRect, on: Bool, enabled: Bool = true) {
+    let square = NSRect(x: floor(box.minX) + 0.5, y: floor(box.minY) + 0.5, width: 11, height: 11)
+    if on {
+        (enabled ? Theme.accent : Theme.faint).setFill()
+        NSBezierPath(rect: square.insetBy(dx: -0.5, dy: -0.5)).fill()
+        let tick = NSBezierPath()
+        tick.move(to: NSPoint(x: square.minX + 2.5, y: square.midY + 0.5))
+        tick.line(to: NSPoint(x: square.minX + 4.5, y: square.maxY - 3))
+        tick.line(to: NSPoint(x: square.maxX - 2.5, y: square.minY + 2.5))
+        tick.lineWidth = 1.5
+        Theme.bg.setStroke()
+        tick.stroke()
+    } else {
+        (enabled ? Theme.dim : Theme.line).setStroke()
+        NSBezierPath(rect: square).stroke()
+    }
+}
+
+/// Something drawn in a line of text that can be clicked: its link (an action)
+/// is on the character that holds it, and a click runs it.
+class InlineCell: NSTextAttachmentCell {
+    override func wantsToTrackMouse() -> Bool { true }
+    override func trackMouse(with theEvent: NSEvent, in cellFrame: NSRect, of controlView: NSView?, atCharacterIndex charIndex: Int,
+                             untilMouseUp flag: Bool) -> Bool {
+        guard let view = controlView as? RichView, let storage = view.textStorage, charIndex < storage.length,
+              let link = storage.attribute(.link, at: charIndex, effectiveRange: nil) else { return true }
+        view.fire(link)
+        return true
+    }
+}
+
+/// A small bordered box of text in a line: a pill (a filter, a reading state)
+/// or a key hint.
+final class BoxCell: InlineCell {
+    private let label: NSAttributedString
+    private let border: NSColor
+    private let fill: NSColor?
+    private let face: NSFont
+    private let pad: CGFloat
+
+    init(_ label: NSAttributedString, font: NSFont, border: NSColor, fill: NSColor? = nil, pad: CGFloat = 5) {
+        self.label = label
+        self.face = font
+        self.border = border
+        self.fill = fill
+        self.pad = pad
+        super.init(textCell: "")
+    }
+    required init(coder: NSCoder) { fatalError() }
+
+    private var textSize: NSSize { label.size() }
+    override func cellSize() -> NSSize { NSSize(width: ceil(textSize.width) + 2 * pad, height: ceil(textSize.height) + 2) }
+    // The box's text sits on the line's baseline.
+    override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: face.descender - 1) }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        let box = NSRect(x: floor(cellFrame.minX) + 0.5, y: floor(cellFrame.minY) + 0.5, width: floor(cellFrame.width) - 1, height: floor(cellFrame.height) - 1)
+        if let fill { fill.setFill(); box.fill() }
+        border.setStroke()
+        NSBezierPath(rect: box).stroke()
+        label.draw(at: NSPoint(x: cellFrame.minX + pad, y: cellFrame.minY + 1))
+    }
+}
+
+/// A check box in a line of text.
+final class CheckCell: InlineCell {
+    private let on: Bool
+    private let usable: Bool
+    init(on: Bool, enabled: Bool = true) {
+        self.on = on
+        self.usable = enabled
+        super.init(textCell: "")
+    }
+    required init(coder: NSCoder) { fatalError() }
+    override func cellSize() -> NSSize { NSSize(width: 13, height: 12) }
+    override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: -1.5) }
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        drawCheck(in: cellFrame, on: on, enabled: usable)
     }
 }
 
@@ -136,6 +312,10 @@ final class RichView: NSTextView, NSTextViewDelegate {
 
     func set(_ text: NSAttributedString) {
         textStorage?.setAttributedString(text)
+        // Lay the new text out now and repaint: text with blocks in it (rules,
+        // boxes) is otherwise laid out lazily, and the pane keeps showing the last one.
+        if let container = textContainer { layoutManager?.ensureLayout(for: container) }
+        needsDisplay = true
     }
 
     /// The height the text needs at a width.
@@ -153,9 +333,14 @@ final class RichView: NSTextView, NSTextViewDelegate {
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        fire(link)
+        return true
+    }
+
+    /// Run a link's action (also called by the boxes drawn in the text).
+    func fire(_ link: Any) {
         let (name, argument) = RichView.split(link)
         onAction?(name, argument)
-        return true
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

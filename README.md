@@ -173,7 +173,7 @@ refs service restart
 
 ### Native Mac app (in progress)
 
-`mac/` holds a native AppKit app with the same library, keys and workflows as the page, on the same engine: `mac/scripts/build-app.sh --install` builds `refs.app` (Command Line Tools only, no Xcode) and puts it in `/Applications`. The everyday views are native; triage, batch import and settings still open the page in a window. See [mac/README.md](mac/README.md).
+`mac/` holds a native AppKit app with the same library, keys and workflows as the page, on the same engine: `mac/scripts/build-app.sh --install` builds `refs.app` (Command Line Tools only, no Xcode) and puts it in `/Applications`. Every screen is native (only the first-run set-up is still the page's). See [mac/README.md](mac/README.md).
 
 ### Onboarding wizard
 On first run, the page walks you through six steps (or run `refs init` in the terminal):

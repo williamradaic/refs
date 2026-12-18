@@ -120,6 +120,14 @@ final class Palette: NSObject, NSTextFieldDelegate, NSTableViewDataSource, NSTab
 
     func windowDidResignKey(_ notification: Notification) { close() }
 
+    private lazy var fieldEditor: NSTextView = {
+        let editor = NSTextView()
+        editor.isFieldEditor = true
+        editor.insertionPointColor = Theme.accent
+        return editor
+    }()
+    func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? { fieldEditor }
+
     private func layout() {
         let rows = min(choices.count, 14)
         let showHint = source != nil && choices.isEmpty
@@ -274,7 +282,9 @@ enum Pickers {
 
     /// "file to…" / "copy to…": every folder refs knows. Tab fills in the
     /// highlighted folder's path; a name typed after it is a new folder.
-    static func folder(for paths: [String], mode: String) {
+    /// `onPick(folder, create)`: what choosing a folder does when it is not
+    /// filing library PDFs (Downloads takes files in from outside the library).
+    static func folder(for paths: [String], mode: String, onPick: ((String, Bool) -> Void)? = nil) {
         guard !paths.isEmpty else { return }
         let lib = Library.shared
         let what = paths.count > 1 ? "\(paths.count) PDFs " : ""
@@ -304,6 +314,7 @@ enum Pickers {
         } tab: { choice in
             choice.create ? nil : choice.value + "/"
         } done: { choice in
+            if let onPick { onPick(choice.value, choice.create); return }
             lib.file(paths, into: choice.value, mode: mode, create: choice.create)
         }
     }

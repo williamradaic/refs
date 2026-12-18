@@ -82,8 +82,9 @@ select the view). Never capture your real library for them.
 alone (`mac/scripts/build-app.sh`). It holds no library logic: it shows what
 the server's JSON API answers and posts the same changes the page posts, so
 an API change that the page needs is one the app needs too (`Engine.swift`
-and `Library.swift` are where the calls are). The screens it has not got yet
-are the page itself, shown in a window. `REFS_URL` points it at one of the
+and `Library.swift` are where the calls are; each page of `Pages.swift` makes
+its own). Only the first-run set-up is still the page, shown in a window.
+`REFS_URL` points it at one of the
 servers above; `mac/README.md` has the rest.
 
 ## How it identifies files

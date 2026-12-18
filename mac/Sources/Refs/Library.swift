@@ -44,6 +44,9 @@ final class Library {
     private var collectionList: [CollectionInfo]?     // /api/collections, dropped after any change
     private var folderList: [String]?                 // /api/folders, dropped after any filing
 
+    /// The page shown in place of the list (a triage queue, Downloads, settings, …), if any.
+    private(set) var page: Page?
+    var lastBatch = 0               // how many files the last "rename" in triage renamed (u undoes them)
     var lastFiled = 0               // how many files the last file to… / copy to… moved (u undoes them)
     var adding = false              // the bar is in "add a paper" mode
 
@@ -67,7 +70,11 @@ final class Library {
 
     // --- small helpers -----------------------------------------------------------------
 
-    var current: Item? { items.indices.contains(selected) ? items[selected] : nil }
+    /// The highlighted paper: a row of the list, or the paper a page's row stands for.
+    var current: Item? {
+        if let page { return page.currentItem }
+        return items.indices.contains(selected) ? items[selected] : nil
+    }
 
     func say(_ text: String, _ seconds: Double = 4) { window?.footer.say(text, seconds) }
 
@@ -77,14 +84,28 @@ final class Library {
         query.split(whereSeparator: \.isWhitespace).contains { !$0.contains(":") && !$0.hasPrefix("#") && $0 != "?" }
     }
 
-    /// Screens that are still the web page's: they open in a window of their own.
-    static let webViews: Set<String> = ["triage", "renames", "copies", "downloads", "inbox", "updates",
-                                        "import", "settings", "sidebar"]
+    /// The views that are pages of their own rather than lists of papers.
+    static func makePage(_ view: String) -> Page? {
+        switch view {
+        case "triage": return TriagePage(view: view, only: nil)
+        case "review": return TriagePage(view: view, only: "review")
+        case "renames": return TriagePage(view: view, only: "rename")
+        case "copies": return TriagePage(view: view, only: "copies")
+        case "downloads": return DownloadsPage()
+        case "inbox": return InboxPage()
+        case "updates": return UpdatesPage()
+        case "import": return ImportPage.shared
+        case "settings": return SettingsPage()
+        case "sidebar": return SidebarPage()
+        default: return nil
+        }
+    }
 
     // --- sidebar ----------------------------------------------------------------------
 
-    func loadSidebar() {
+    func loadSidebar(then: (() -> Void)? = nil) {
         Task { @MainActor in
+            defer { then?() }
             guard let data = try? await Engine.shared.get("api/sidebar") else { return }
             self.sidebar = data
             let (dumpWas, proxyWas) = (self.dump, self.proxy)
@@ -108,8 +129,15 @@ final class Library {
 
     /// The folder the engine's relative paths start from, so a PDF opens
     /// straight from disk instead of through the engine.
+    private var offeredSetup = false
+
     func loadLibraryRoot() {
         Task { @MainActor in
+            // A refs that was never set up: its first-run screens are the page's, shown in a window.
+            if !self.offeredSetup, let state = try? await Engine.shared.get("api/onboarding"), state["needed"] as? Bool == true {
+                self.offeredSetup = true
+                WebWindowController.show(view: "all", title: "refs — set up")
+            }
             guard let data = try? await Engine.shared.get("api/settings"),
                   let fields = data["fields"] as? [JSONDict],
                   let root = fields.first(where: { $0["kind"] as? String == "library" })?["value"] as? String,
@@ -118,24 +146,49 @@ final class Library {
         }
     }
 
-    /// Choose what the list shows, as a click in the sidebar does.
+    /// Choose what the middle pane shows, as a click in the sidebar does: a
+    /// list of papers, or one of the pages.
     func go(view: String = "all", collection: String? = nil, context: String? = nil, tag: String? = nil) {
-        if Library.webViews.contains(view), collection == nil, context == nil, tag == nil {
-            WebWindowController.show(view: view)
-            return
-        }
+        window?.detail.flushNote()
+        page?.leave()
         self.view = view
         self.collection = collection
         self.collectionFilter = "all"
         self.context = context
         self.tag = tag
+        let wanted = collection == nil && context == nil && tag == nil ? Library.makePage(view) : nil
+        if let wanted {
+            page = wanted
+            items = []; rows = []; raw = []; collectionAll = nil; selected = 0
+            listToken += 1                      // an answer still on its way belongs to the list that was left
+            searchTask?.cancel()
+            window?.list.show(page: true)
+            window?.window?.makeFirstResponder(nil)       // the list is hidden: keys go to the page, not to a field
+            window?.sidebar.mark()
+            window?.header.setCount("")
+            window?.detail.showPage(NSAttributedString())
+            wanted.load()
+            return
+        }
+        leavePage()
         window?.sidebar.mark()
         search(instant: true)
+    }
+
+    /// Back from a page to the list of papers.
+    func leavePage() {
+        guard page != nil else { return }
+        page?.leave()
+        page = nil
+        window?.list.show(page: false)
+        window?.window?.makeFirstResponder(window?.list.table)
+        window?.footer.drawKeys()
     }
 
     func goHome() {
         query = ""
         collection = nil; context = nil; tag = nil; view = "all"
+        leavePage()
         setAdding(false)
         window?.header.setQuery("")
         window?.sidebar.mark()
@@ -184,6 +237,8 @@ final class Library {
     /// `instant`: a move in the sidebar, which shows the view's last answer
     /// while the engine is asked again.
     func search(keep keepId: String? = nil, ask: String = "off", instant: Bool = false) {
+        // On a page, "load the list again" means the page (after a change made from it).
+        if let page { page.load(); return }
         listToken += 1
         let token = listToken
         searchTask?.cancel()
@@ -405,7 +460,7 @@ final class Library {
     }
 
     func select(_ index: Int, scroll: Bool = true) {
-        guard !items.isEmpty else { return }
+        guard page == nil, !items.isEmpty else { return }
         selected = max(0, min(items.count - 1, index))
         window?.list.showSelection(scroll: scroll)
         window?.detail.show()
@@ -793,14 +848,16 @@ final class Library {
         }
     }
 
+    /// u: undo the last filing, or the last renames made in triage.
     func undoFiling() {
-        guard lastFiled > 0 else { return }
-        let count = lastFiled
+        let count = lastFiled > 0 ? lastFiled : lastBatch
+        guard count > 0 else { return }
         Task { @MainActor in
             let reply = await Engine.shared.post("api/undo", ["count": count])
             if let detail = reply.detail { self.say(detail, 8); return }
             self.lastFiled = 0
-            self.say("undid \(reply["restored"] as? Int ?? 0) \(count == 1 ? "change" : "changes")")
+            self.lastBatch = 0
+            self.say("undone: \(reply["restored"] as? Int ?? 0) of \(count)")
             self.loadSidebar()
             self.search(keep: self.current?.id)
         }

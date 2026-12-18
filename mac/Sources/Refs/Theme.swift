@@ -60,7 +60,8 @@ enum Theme {
 
     /// Width of one character: columns and indents are sized in characters, as on the page.
     static let ch: CGFloat = ("0" as NSString).size(withAttributes: [.font: font]).width
-    static let rowHeight: CGFloat = 21
+    static let rowHeight: CGFloat = 21           // a sidebar entry, a line of a picker
+    static let listRow: CGFloat = 23             // a paper in the list (the page's 1.6 line plus a pixel above and below)
 
     // --- light / dark ---------------------------------------------------------
     // nil follows the system; `t` flips to the other one and remembers it.
