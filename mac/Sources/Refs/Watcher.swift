@@ -31,7 +31,8 @@ final class Watcher {
     }
 
     func check() {
-        guard NSApp.isActive, !asking else { return }
+        // In the background nothing is asked, except the first time (so the chip never stays blank).
+        guard NSApp.isActive || status == nil, !asking else { return }
         asking = true
         Task { @MainActor in
             defer { self.asking = false }

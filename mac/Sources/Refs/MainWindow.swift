@@ -426,5 +426,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     func windowDidBecomeKey(_ notification: Notification) {
         detail.refreshNoteIfClean()
         Watcher.shared.check()
+        if Library.shared.sidebar != nil { Library.shared.loadSidebar() }     // counts that were worked out meanwhile (downloads, inbox)
     }
 }

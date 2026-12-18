@@ -369,12 +369,13 @@ final class ListView: NSView, NSTableViewDataSource, NSTableViewDelegate {
         fitTitleColumn()
     }
 
-    /// The title column takes the room the other columns leave (at least 30 characters).
+    /// The title column takes the room the other columns leave.
     private func fitTitleColumn() {
         guard let title = table.tableColumn(withIdentifier: .init("title")), !title.isHidden else { return }
         let others = table.tableColumns.filter { !$0.isHidden && $0 !== title }.reduce(CGFloat(0)) { $0 + $1.width + table.intercellSpacing.width }
         let room = scroll.contentSize.width - others - table.intercellSpacing.width
-        let width = max(30 * Theme.ch, room)
+        // With many columns shown in a narrow pane, the title gives way before a column is pushed out of view.
+        let width = max(14 * Theme.ch, room)
         if abs(title.width - width) > 0.5 { title.width = width }
     }
 

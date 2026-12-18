@@ -87,8 +87,11 @@ final class Library {
         Task { @MainActor in
             guard let data = try? await Engine.shared.get("api/sidebar") else { return }
             self.sidebar = data
+            let (dumpWas, proxyWas) = (self.dump, self.proxy)
             self.dump = data["dump"] as? String ?? self.dump
             self.proxy = data["proxy"] as? String ?? ""
+            // The detail pane names the library folder and the proxy: redraw it if it got there first.
+            if dumpWas != self.dump || proxyWas != self.proxy { self.window?.detail.show() }
             self.collections = (data["collections"] as? [JSONDict] ?? []).map(CollectionInfo.init)
             self.collectionInfo = Dictionary(self.collections.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
             self.window?.sidebar.reload()
