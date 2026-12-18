@@ -10,6 +10,7 @@ import AppKit
 ///   query:taxes         type in the search bar
 ///   shot:/tmp/a.png     save the main window's contents as a PNG
 ///   shotkey:/tmp/b.png  the same for the window that has the keyboard
+///   shotframe:/tmp/c.png  the main window with its title bar buttons;  lights  prints where they sit
 ///   size:1400x900       resize the main window
 ///   press:j             a real key press, sent through the app's event queue
 ///                       (also press:return, press:esc, press:up, press:down, press:tab)
@@ -86,6 +87,8 @@ enum DebugScript {
                 case "webstate": print("web \(await WebWindowController.describe())")
                 case "form": CollectionForm.show(kind: argument.isEmpty ? "project" : argument)
                 case "pdfs": print("pdfs \(PDFWindowController.summary)")
+                case "lights": print("lights \(lib.window?.trafficLights ?? "")")
+                case "shotframe": snapshot(lib.window?.window, to: argument, frame: true)      // with the title bar's buttons
                 case "shotsheet": snapshot(lib.window?.window?.attachedSheet, to: argument)
                 case "shot": snapshot(lib.window?.window, to: argument)
                 case "shotkey": snapshot(NSApp.keyWindow, to: argument)
@@ -131,8 +134,8 @@ enum DebugScript {
         }
     }
 
-    private static func snapshot(_ window: NSWindow?, to path: String) {
-        guard let view = window?.contentView else { return }
+    private static func snapshot(_ window: NSWindow?, to path: String, frame: Bool = false) {
+        guard let view = frame ? window?.contentView?.superview : window?.contentView else { return }
         view.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)

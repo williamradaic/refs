@@ -38,6 +38,8 @@ func makeLabel(_ text: String = "", color: NSColor = Theme.fg, font: NSFont = Th
 
 final class HeaderBar: Fill, NSTextFieldDelegate {
     static let height: CGFloat = 34
+    /// Where the bar's own contents start, past the traffic lights.
+    static let lightsWidth: CGFloat = 84
     private let brand = LinkButton("refs", color: Theme.fg, font: Theme.bold) { Library.shared.goHome() }
     private let prompt = makeLabel("/", color: Theme.accent, font: Theme.bold)
     let field = NSTextField()
@@ -83,7 +85,8 @@ final class HeaderBar: Fill, NSTextFieldDelegate {
             let size = view.fittingSize
             view.frame = NSRect(x: x, y: floor((h - size.height) / 2), width: width, height: size.height)
         }
-        var x: CGFloat = 80                       // room for the window's close, minimise and zoom buttons
+        // Room for the window's close, minimise and zoom buttons; in full screen there are none.
+        var x: CGFloat = window?.styleMask.contains(.fullScreen) == true ? 2 * Theme.ch : HeaderBar.lightsWidth
         place(brand, x: x, width: brand.fittingSize.width); x += brand.frame.width + Theme.ch
         place(prompt, x: x, width: prompt.fittingSize.width); x += prompt.frame.width + Theme.ch
         var right = bounds.width - 2 * Theme.ch
@@ -408,6 +411,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         split.setPosition(27 * Theme.ch, ofDividerAt: 0)
         split.setPosition(split.bounds.width - 50 * Theme.ch, ofDividerAt: 1)
         split.autosaveName = "panes"
+        placeTrafficLights()
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -419,11 +423,51 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     }
     func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { false }
 
+    /// The close, minimise and zoom buttons, centred in the top bar. The bar is
+    /// taller than a standard title bar, where AppKit centres them, so they
+    /// would sit a few points high. The title bar's own container is made as
+    /// tall as the bar and the buttons centred in it, with the same margin on
+    /// the left as above and below. AppKit lays the title bar out again when
+    /// the window is resized or leaves full screen: this is run again then.
+    func placeTrafficLights() {
+        guard let window, !window.styleMask.contains(.fullScreen),
+              let close = window.standardWindowButton(.closeButton),
+              let container = close.superview?.superview else { return }
+        let height = HeaderBar.height
+        var frame = container.frame
+        frame.size.height = height
+        frame.origin.y = window.frame.height - height
+        container.frame = frame
+        close.superview?.frame = container.bounds
+        let margin = round((height - close.frame.height) / 2)
+        let pitch: CGFloat = 20                      // the system's distance from one button to the next
+        for (n, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
+            guard let button = window.standardWindowButton(kind) else { continue }
+            button.setFrameOrigin(NSPoint(x: margin + 2 + CGFloat(n) * pitch, y: margin))
+        }
+    }
+
+    func windowDidResize(_ notification: Notification) { placeTrafficLights() }
+    func windowDidEnterFullScreen(_ notification: Notification) { header.needsLayout = true }
+    func windowDidExitFullScreen(_ notification: Notification) { header.needsLayout = true; placeTrafficLights() }
+    func windowDidBecomeMain(_ notification: Notification) { placeTrafficLights() }
+
+    /// The buttons' frames from the top of the window, for the script runner.
+    var trafficLights: String {
+        guard let window else { return "" }
+        return [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { kind -> String? in
+            guard let button = window.standardWindowButton(kind) else { return nil }
+            let box = button.convert(button.bounds, to: nil)
+            return String(format: "x %.0f–%.0f, centre %.1f from the top", box.minX, box.maxX, window.frame.height - box.midY)
+        }.joined(separator: " | ") + String(format: " (bar centre %.1f)", HeaderBar.height / 2)
+    }
+
     /// ⌘F in the library is the search bar.
     @objc func find(_ sender: Any?) { Keys.run("/") }
 
     /// Coming back to the window (from Obsidian, say): show what changed meanwhile.
     func windowDidBecomeKey(_ notification: Notification) {
+        placeTrafficLights()
         detail.refreshNoteIfClean()
         Watcher.shared.check()
         if Library.shared.sidebar != nil { Library.shared.loadSidebar() }     // counts that were worked out meanwhile (downloads, inbox)
