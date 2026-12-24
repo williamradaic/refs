@@ -119,7 +119,10 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
                 pages=info.pages, known_topics=known_topics or [],
             )
         except Exception as error:             # API failure, refusal, cut-off output
-            result["issues"].append(f"reading failed: {type(error).__name__}: {error}")
+            # The service's own errors are already sentences; others need their name.
+            what = str(error) if isinstance(error, (llm.ServiceError, llm.ReadingError)) \
+                else f"{type(error).__name__}: {error}"
+            result["issues"].append(f"reading failed: {what}")
             result["usage"] = getattr(error, "usage", {})
             return save()
         result["usage"], result["model"] = usage, providers.of(cfg).model

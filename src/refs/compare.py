@@ -99,6 +99,9 @@ def run(cfg: Config, papers: list[tuple[str, dict]], settings: list[tuple[object
             score.authors += authors
             score.year += reading.year == raw.get("year")
             score.described += bool(reading.description)
+            if title and authors and reading.year != raw.get("year"):
+                score.misses.append(f"{name}: year {reading.year or 'not given'}, the registry has "
+                                    f"{raw.get('year') or 'none'}")
             if not (title and authors):
                 score.misses.append(f"{name}: read {reading.title!r} by "
                                     f"{', '.join(a.family for a in reading.authors) or 'nobody'}")

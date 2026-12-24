@@ -281,7 +281,7 @@ class Compatible:
                     code = problem.get("code")
                     status = code if isinstance(code, int) else 502
                 failure = ServiceError(_explain(self.provider, status, problem or {}), status)
-                if status not in _RETRY_STATUS or (problem or {}).get("code") == "insufficient_quota":
+                if status not in _RETRY_STATUS and not _momentary(problem) or _spent(status, problem or {}):
                     raise failure
                 try:
                     wait = max(wait, min(60.0, float(response.headers.get("retry-after", 0))))
@@ -319,12 +319,39 @@ def _bad_key(status: int, message: str) -> bool:
     return status == 401 or status == 400 and "api key" in message.lower()
 
 
+def _limit_source(error: dict | None) -> str:
+    metadata = (error or {}).get("metadata")
+    return str(metadata.get("limit_source") or "") if isinstance(metadata, dict) else ""
+
+
+def _momentary(error: dict | None) -> bool:
+    """OpenRouter's "too many paid requests at once for this balance": it passes."""
+    return _limit_source(error) == "openrouter_in_flight_budget"
+
+
+def _spent(status: int, error: dict) -> str | None:
+    """"credit" or "limit" when money is the problem, so that asking again cannot
+    help. OpenAI sends both as 429, like a momentary rate limit; Google answers
+    402, or 429 with a sentence about credits."""
+    code, said = str(error.get("code") or ""), str(error.get("message") or "").lower()
+    if code.endswith(("_spend_limit_exceeded", "_usage_limit_exceeded")) \
+            or _limit_source(error) == "openrouter_key_limit":
+        return "limit"
+    if _momentary(error):
+        return None
+    if status == 402 or "insufficient_quota" in (code, error.get("type")) or code == "credit_balance_exhausted" \
+            or status == 429 and "credits are depleted" in said:
+        return "credit"
+    return None
+
+
 def _explain(provider: Provider, status: int, error: dict) -> str:
     said = " ".join(str(error.get("message") or "").split())[:300]
     if _bad_key(status, said):                    # (some repeat part of the key: not passed on)
         return f"{provider.company} rejected the API key"
-    if status == 402 or error.get("code") == "insufficient_quota":
-        return f"the {provider.company} account is out of credit"
+    if spent := _spent(status, error):
+        return (f"the {provider.company} account is out of credit" if spent == "credit"
+                else f"a spending limit set at {provider.company} is reached")
     if status == 429:
         return f"{provider.company}'s rate limit is reached"
     return f"{provider.company} answered {status}: {said or 'no reason given'}"

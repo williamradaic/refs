@@ -826,6 +826,9 @@ def cmd_compare(args: argparse.Namespace) -> int:
         budget.record(conn, sum(s.dollars for s in scores))      # counts toward the month
     print(f"\nOf {_plural(len(papers), 'paper')}, how many each setting read as the registry has them:\n")
     print("\n".join(compare.table(scores, len(papers))))
+    for s in scores:
+        if not s.read and not args.misses:           # a refused key, no credit: say why
+            print(f"\n{s.choice.model} read none. {s.misses[0] if s.misses else ''}")
     if args.misses:
         for s in scores:
             print(f"\n{s.choice.model}, effort {s.effort}: {len(s.misses)} differ")
