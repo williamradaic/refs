@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from refs import ask, config, index, query, records, scan
+from refs import ask, bert, config, embed, index, query, records, scan
 
 ICE = "papers-dump/sullivan-2020-split-apart.pdf"
 BLP = "phd/coursework/2026-fall/220a/readings/03-demand/berry-1995-automobile-prices.pdf"
@@ -248,3 +248,24 @@ def test_search_loads_surnames_at_most_once_and_only_for_semantic(lib, monkeypat
     assert calls == 0
     index.search(lib.conn, ["automobile", "demand", "market"], {}, semantic=True)
     assert calls == 1
+
+
+# --- Without the model ------------------------------------------------------------------
+
+def test_searching_does_not_wait_for_the_model(lib, monkeypatch, tmp_path):
+    # Say, the first search after an update that needs another copy of the model.
+    embed.set_encoder(None)
+    monkeypatch.setattr(embed, "CACHE_DIR", tmp_path / "models")
+    monkeypatch.setattr(bert, "download", lambda *_: pytest.fail("a search downloaded the model"))
+    assert embed.rank(lib.conn, "frozen desserts") == []
+    assert titles(index.search(lib.conn, ["automobile", "prices"], semantic=True)) == [
+        "Automobile Prices in Market Equilibrium"]
+
+
+def test_a_scan_fetches_a_missing_model(lib, monkeypatch, tmp_path):
+    asked = []
+    embed.set_encoder(None)
+    monkeypatch.setattr(embed, "CACHE_DIR", tmp_path / "models")
+    monkeypatch.setattr(embed, "encoder", asked.append)
+    assert scan.scan(lib.cfg, lib.conn).embedded == 0        # nothing new to embed
+    assert asked == [lib.cfg.embedding_model]
