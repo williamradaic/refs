@@ -571,7 +571,8 @@ class Importer:
         self.created = self.joined = 0
 
     def add(self, record: dict, *, file_hashes: list[str], external: dict,
-            tags: list[str], collections: list[str], notes: list[str]) -> dict:
+            tags: list[str], collections: list[str], notes: list[str],
+            highlights: list[dict] = ()) -> dict:
         surnames = [a["family"] for a in record.get("authors") or [] if a.get("family")]
         keys = record_keys(record)
 
@@ -581,7 +582,9 @@ class Importer:
             wid = "w" + secrets.token_hex(5)
             self.works[wid] = {
                 "id": wid,
-                "citekey": make_citekey(surnames, record.get("year"), record.get("title") or "", self.taken),
+                # The key you already cite it by, when it can be one.
+                "citekey": external["citekey"] if usable_citekey(external.get("citekey"), self.taken)
+                else make_citekey(surnames, record.get("year"), record.get("title") or "", self.taken),
                 "created": external.get("added") or datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "keys": [], "files": [],
                 "meta": {**{k: record.get(k) for k in EDITABLE}, "source": record.get("source"),
@@ -591,7 +594,7 @@ class Importer:
                 "user": {"read_status": "unread", "tags": [], "notes": ""},
             }
             self.works[wid]["meta"]["venue"] = venues.clean(record.get("venue"))
-            self.taken.add(self.works[wid]["citekey"])
+            self.taken |= {self.works[wid]["citekey"], self.works[wid]["citekey"].lower()}
             self.created += 1
         else:
             self.joined += 1
@@ -615,8 +618,15 @@ class Importer:
         for note in notes:
             if note not in user.get("notes", ""):
                 user["notes"] = (user.get("notes", "") + "\n\n" + note).strip()
+        # Marks made in Zotero's reader that are not in a PDF here (zotero.py).
+        have = {h["id"] for h in user.get("highlights", [])}
+        if new := [h for h in highlights if h["id"] not in have]:
+            user["highlights"] = [*user.get("highlights", []), *new]
+        # Two references can be one paper: remember the PDFs of both.
+        if pdfs := {**((user.get("zotero") or {}).get("pdfs") or {}), **(external.get("pdfs") or {})}:
+            external = {**external, "pdfs": pdfs}
         user["zotero"] = external
-        if external.get("citekey"):
+        if external.get("citekey") and external["citekey"] != work["citekey"]:
             work["aliases"] = list(dict.fromkeys([*work.get("aliases", []), external["citekey"]]))
         return work
 
@@ -729,6 +739,9 @@ def merge(cfg: Config, keep_id: str, drop_id: str) -> dict:
         ku["former_names"] = former
     if du.get("notes") and du["notes"] not in (ku.get("notes") or ""):
         ku["notes"] = ((ku.get("notes") or "") + "\n\n" + du["notes"]).strip()
+    if du.get("highlights"):
+        have = {h["id"] for h in ku.get("highlights", [])}
+        ku["highlights"] = [*ku.get("highlights", []), *(h for h in du["highlights"] if h["id"] not in have)]
     if not ku.get("source_url") and du.get("source_url"):
         ku["source_url"] = du["source_url"]
     if du.get("reads"):

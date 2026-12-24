@@ -7,13 +7,14 @@ const ob = {
   step: 0, info: null, library: null, survey: null, open: new Set(),
   roots: new Set(), dump: "papers-dump", exclude: new Set(), noLlm: new Set(),
   vault: "", vaultFolder: "refs", read: "dump", saving: false, startedPass: null,
+  zotero: { folder: "", found: null, error: "", bring: true, copy: true },
 };
-const OB_STEPS = ["welcome", "library", "papers", "dump", "private", "notes", "reading", "progress"];
+const OB_STEPS = ["welcome", "library", "papers", "dump", "zotero", "private", "notes", "reading", "progress"];
 let obStatus = null;
 let obLibrary = null;             // how many papers and unidentified PDFs setup ended with
 const obHasKey = () => ob.info.api_key !== "missing";
 // What to read, unless you chose: everything when it is free or cheap.
-const obReadDefault = () => (!obHasKey() || obPdfs() * ob.info.cost_per_pdf <= 5 ? "all" : "dump");
+const obReadDefault = () => (!obHasKey() || obToRead() * ob.info.cost_per_pdf <= 5 ? "all" : "dump");
 
 const obUnder = (path, folders) => [...folders].some((f) => path === f || path.startsWith(f + "/"));
 function obPdfs() {
@@ -25,6 +26,12 @@ function obPdfs() {
   if (ob.survey) walk(ob.survey.tree);
   return n;
 }
+// The Zotero step is there only when there is a Zotero library to bring in.
+const obSkipped = (name) => name === "zotero" && !ob.zotero.folder;
+const obBringing = () => Boolean(ob.zotero.folder && ob.zotero.bring && ob.zotero.found);
+const obZoteroPdfs = () => (obBringing() && ob.zotero.copy ? ob.zotero.found.pdfs : 0);
+const obToRead = () => obPdfs() + obZoteroPdfs();
+const megabytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
 const obRules = () => (ob.survey?.term_rules ?? []).filter((r) => obUnder(r.split("/{term}")[0], ob.roots));
 const dollars = (x) => (x < 0.01 ? "under $0.01" : `about $${x < 10 ? x.toFixed(2) : Math.round(x)}`);
 
@@ -51,7 +58,8 @@ function drawOnboarding() {
   const back = ob.step > 1 && name !== "progress" ? `<button class="act" data-ob-back="1">back</button>` : "";
   const next = (label = "next", disabled = false) =>
     `<button class="act primary" data-ob-next="1"${disabled ? " disabled" : ""}>${label}</button>`;
-  const dots = OB_STEPS.slice(1, -1).map((_, i) => `<span class="${i + 1 <= ob.step ? "on" : ""}">·</span>`).join("");
+  const dots = OB_STEPS.slice(1, -1).filter((s) => !obSkipped(s))
+    .map((s) => `<span class="${OB_STEPS.indexOf(s) <= ob.step ? "on" : ""}">·</span>`).join("");
   let body = "";
 
   if (name === "welcome") {
@@ -97,7 +105,11 @@ function drawOnboarding() {
     body = `<h1>Where should new papers go?</h1>
       <p class="where">The quick-add folder. Papers you add in refs are saved here, and refs gives them tidy names. Created if it does not exist, inside the library folder.</p>
       <div class="adder"><input id="ob-dump" value="${esc(ob.dump)}" spellcheck="false" autocomplete="off"></div>
+      ${ob.zotero.folder ? "" : `<p class="where">Coming from Zotero? Setup is the one time refs can bring that library in, and it is not in the usual place on this Mac.
+        <button class="act" data-ob-choose="zotero">choose Zotero's data folder…</button></p>`}
       <div class="ob-nav">${back}${next()}</div>`;
+  } else if (name === "zotero") {
+    body = obZoteroHtml(back, next);
   } else if (name === "private") {
     const shown = (ob.survey?.suggestions ?? []).filter((s) => obUnder(s.path, ob.roots));
     const row = (path, kind) => {
@@ -127,7 +139,7 @@ function drawOnboarding() {
         <div class="adder"><input id="ob-vault-folder" value="${esc(ob.vaultFolder)}" spellcheck="false"></div>` : ""}
       <div class="ob-nav">${back}${next()}</div>`;
   } else if (name === "reading") {
-    const n = obPdfs();
+    const n = obToRead();
     const cost = n * info.cost_per_pdf;
     const minutes = Math.max(1, Math.round(n * 4 / 60));
     const key = { set: "found in the macOS Keychain", environment: "from ANTHROPIC_API_KEY" }[info.api_key];
@@ -145,7 +157,7 @@ function drawOnboarding() {
         <button class="act" data-ob-key="1">check and save</button></div>`}
       <div class="label">What to identify</div>
       <div class="ob-choices">
-        ${option("all", `everything: ${n.toLocaleString()} PDFs now`, withKey ? `${dollars(cost)}, ${minutes} min or so, then each new PDF` : "free, then each new PDF")}
+        ${option("all", `everything: ${obZoteroPdfs() ? "up to " : ""}${n.toLocaleString()} PDFs now`, withKey ? `${dollars(cost)}, ${minutes} min or so, then each new PDF` : "free, then each new PDF")}
         ${option("dump", "only papers I add from now on", "the others are listed as “not identified yet”")}
         ${option("none", "nothing for now", "read later with <code>refs process</code>")}
       </div>
@@ -156,6 +168,41 @@ function drawOnboarding() {
     body = obProgressHtml();
   }
   box.innerHTML = `<div class="ob-page"><div class="ob-dots">${dots}</div>${body}</div>`;
+}
+
+function obZoteroHtml(back, next) {
+  const z = ob.zotero;
+  const other = `<button class="act" data-ob-choose="zotero">choose another folder…</button>`;
+  if (z.error) {
+    return `<h1>Bring in your Zotero library?</h1><p class="bad">${esc(z.error)}</p>
+      <div class="acts"><button class="act" data-ob-zotero="again">try again</button>${other}</div>
+      <div class="ob-nav">${back}${next("go on without it")}</div>`;
+  }
+  if (!z.found) return `<h1>Reading your Zotero library …</h1><p class="where">in ${esc(z.folder)}</p><div class="ob-nav">${back}</div>`;
+  const f = z.found;
+  const n = (count, one, many) => (count ? `<li>${count.toLocaleString()} ${count === 1 ? one : many}</li>` : "");
+  const left = [f.other && `${f.other.toLocaleString()} ${f.other === 1 ? "item that is" : "items that are"} not papers or books (web pages, for example)`,
+    f.loose_notes && `${f.loose_notes.toLocaleString()} ${f.loose_notes === 1 ? "note" : "notes"} without a reference`,
+    f.missing && `${f.missing.toLocaleString()} ${f.missing === 1 ? "PDF whose file is" : "PDFs whose files are"} not on this Mac`].filter(Boolean);
+  return `<h1>Bring in your Zotero library?</h1>
+    <p class="where">${esc(z.folder)} ${other}</p>
+    <ul class="ob-list">
+      ${n(f.references, "reference", "references")}
+      ${n(f.pdfs, "PDF", "PDFs")}
+      ${n(f.highlights, "highlight or comment made in Zotero's reader", "highlights and comments made in Zotero's reader")}
+      ${n(f.notes, "note", "notes")}
+      ${n(f.collections, "collection", "collections")}
+    </ul>
+    <p class="where">Tags and citation keys come too. ${left.length ? `Left in Zotero: ${left.join("; ")}.` : ""}
+      This is offered only now, during setup. Zotero itself is not changed.</p>
+    <div class="ob-choices">
+      <label><input type="radio" name="ob-zotero" value="yes"${z.bring ? " checked" : ""}> bring it in</label>
+      <label><input type="radio" name="ob-zotero" value="no"${z.bring ? "" : " checked"}> start without it</label>
+    </div>
+    ${z.bring && f.pdfs ? `<div class="ob-choices"><label><input type="checkbox" data-ob-zotero-copy="1"${z.copy ? " checked" : ""}>
+      copy the PDFs that are only in Zotero into ${esc(ob.dump)} <span class="badge">· up to ${megabytes(f.bytes)}</span></label></div>
+      ${f.highlights ? `<p class="where">Your highlights are drawn into those copies, so any PDF program shows them. PDFs already in your folders are not altered: refs lists their highlights with the paper.</p>` : ""}` : ""}
+    <div class="ob-nav">${back}${next()}</div>`;
 }
 
 function obProgressHtml() {
@@ -169,6 +216,7 @@ function obProgressHtml() {
   if (!finished) {
     const what = !p ? "starting …"
       : p.stage === "scanning" ? `scanning: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} PDFs`
+      : p.stage === "zotero" ? `bringing in your Zotero library: ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`
       : p.stage === "indexing" ? "building the search index (downloading 70 MB search model first time)"
       : p.stage === "filing" ? "filing what was read and updating the index"
       : `${s.reader === "identifiers" ? "looking up printed identifiers" : "reading with Claude"}: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} PDFs`;
@@ -196,8 +244,14 @@ function obProgressHtml() {
 function obOutcome(s) {
   const n = (count, one, many) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
   let html = blockedHtml(s.blocked, ob.info.program);
+  if (s.zotero?.state === "failed") {
+    html += `<div class="blocked"><p class="bad">Your Zotero library was not brought in: ${esc(s.zotero.error)}.</p>
+      <div class="acts"><button class="act" data-ob-zotero="retry">try again</button>
+        <button class="act" data-ob-zotero="skip">go on without it</button></div></div>`;
+  }
+  if (s.zotero?.state === "done") html += s.zotero.lines.map((line) => `<p>${esc(line)}</p>`).join("");
   const { all = 0, unprocessed = 0 } = obLibrary ?? {};
-  if (all) html += `<p>${n(all, "paper", "papers")} identified.</p>`;
+  if (all) html += `<p>${n(all, "paper", "papers")} ${s.zotero?.state === "done" ? "in your library" : "identified"}.</p>`;
   if (unprocessed) {
     const why = s.held ? `They wait for your OK, because reading them costs about $${s.held.dollars.toFixed(2)}: “read them” is at the bottom of the page.`
       : ob.read !== "all" ? "You chose not to identify them now."
@@ -216,6 +270,17 @@ async function obCount() {
   ob.survey = null; drawOnboarding();
   const answer = await fetch(`/api/onboarding/survey?root=${encodeURIComponent(ob.library)}`);
   ob.survey = await answer.json();
+  drawOnboarding();
+}
+
+async function obReadZotero() {
+  const z = ob.zotero;
+  z.found = null; z.error = ""; drawOnboarding();
+  const folder = z.folder;
+  const answer = await fetch(`/api/onboarding/zotero?folder=${encodeURIComponent(folder)}`)
+    .then((r) => r.json(), () => ({ error: "refs did not answer." }));
+  if (folder !== z.folder) return;            // another folder was chosen meanwhile
+  if (answer.error) z.error = answer.error; else z.found = answer;
   drawOnboarding();
 }
 
@@ -255,7 +320,8 @@ async function obNext() {
     ob.vaultFolder = $("ob-vault-folder")?.value.trim() || "refs";
   }
   if (name === "reading") return obFinish();
-  ob.step++;
+  do ob.step++; while (obSkipped(OB_STEPS[ob.step]));
+  if (OB_STEPS[ob.step] === "zotero" && !ob.zotero.found) return obReadZotero();
   if (OB_STEPS[ob.step] === "reading" && !ob.readChosen) {
     ob.read = obReadDefault();
   }
@@ -274,7 +340,8 @@ async function obFinish() {
   };
   const response = await fetch("/api/settings", { method: "POST",
     headers: { "Content-Type": "application/json", "X-Refs": "1" },
-    body: JSON.stringify({ changes, approve_reads: ob.read === "all" }) });
+    body: JSON.stringify({ changes, approve_reads: ob.read === "all",
+      zotero_import: obBringing() ? { folder: ob.zotero.folder, copy_pdfs: ob.zotero.copy } : null }) });
   const answer = await response.json();
   ob.saving = false;
   if (!response.ok) { ob.error = answer.error; return drawOnboarding(); }
@@ -288,6 +355,7 @@ export async function maybeOnboard(ctx) {
   ob.info = info;
   ob.library = info.libraries[0]?.path ?? info.library;
   ob.dump = info.dump;
+  ob.zotero.folder = info.zotero ?? "";
   ob.vault = info.vaults[0] ?? "";
   let box = $("onboard");
   if (!box) {
@@ -310,18 +378,32 @@ export async function maybeOnboard(ctx) {
       ob.startedPass = (await get("/api/changes")).last_pass;
       drawOnboarding(); obFollow();
     }
-    else if (d.obBack) { ob.step--; drawOnboarding(); }
+    else if (d.obZotero === "again") await obReadZotero();
+    else if (d.obZotero) {                      // on the last page: the import failed
+      const before = (await get("/api/changes")).last_pass;
+      await post("/api/onboarding/zotero", { what: d.obZotero });
+      if (d.obZotero === "retry") { obStatus = null; obLibrary = null; ob.startedPass = before; }
+      drawOnboarding(); obFollow();
+    }
+    else if (d.obBack) { do ob.step--; while (obSkipped(OB_STEPS[ob.step])); drawOnboarding(); }
     else if (d.obFold) { ob.open.has(d.obFold) ? ob.open.delete(d.obFold) : ob.open.add(d.obFold); drawOnboarding(); }
     else if (d.obChoose) {
       const kind = d.obChoose;
+      if (kind === "zotero" && $("ob-dump")) ob.dump = $("ob-dump").value.trim() || ob.dump;
       const answer = await post("/api/settings/folder", {
         prompt: { library: "refs: the library folder", vault: "refs: your Obsidian vault",
+                  zotero: "refs: the Zotero data folder (it holds zotero.sqlite)",
                   exclude: "refs: a folder to leave out", no_llm: "refs: a folder to keep from Claude" }[kind],
-        kind: kind === "library" || kind === "vault" ? kind : "folders", library: ob.library });
+        kind: ["library", "vault", "zotero"].includes(kind) ? kind : "folders", library: ob.library });
       if (answer.error) say(answer.error, 8000);
       if (!answer.path) return;
       if (kind === "library") ob.library = answer.path;
       else if (kind === "vault") ob.vault = answer.path;
+      else if (kind === "zotero") {
+        ob.zotero.folder = answer.path;
+        if (OB_STEPS[ob.step] === "dump") return obNext();
+        return obReadZotero();
+      }
       else (kind === "no_llm" ? ob.noLlm : ob.exclude).add(answer.path);
       drawOnboarding();
     } else if (d.obKey) {
@@ -355,6 +437,10 @@ export async function maybeOnboard(ctx) {
     } else if (el.dataset.obPrivate !== undefined) {
       const set = el.dataset.kind === "no_llm" ? ob.noLlm : ob.exclude;
       el.checked ? set.add(el.dataset.obPrivate) : set.delete(el.dataset.obPrivate);
+    } else if (el.name === "ob-zotero") {
+      ob.zotero.bring = el.value === "yes"; drawOnboarding();
+    } else if (el.dataset.obZoteroCopy !== undefined) {
+      ob.zotero.copy = el.checked;
     } else if (el.name === "ob-read") {
       ob.read = el.value; ob.readChosen = true; drawOnboarding();
     } else if (el.name === "ob-vault") {

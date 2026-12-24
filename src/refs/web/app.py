@@ -31,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import (access, annotations, appendices, batch, bib, budget, capture, collection, config, downloads,
                 highlights, inbox, index, ingest, keys, library, notes, onboarding, organize, reading, records, rename, resolve,
-                settings, shared, updates, venues, works)
+                settings, shared, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
 from .. import contexts as contexts_mod     # sidebar() has a local named `contexts`
@@ -1476,8 +1476,11 @@ def create_app(watch: bool = False) -> FastAPI:
             watcher.reconfigure(new_cfg)
         else:
             def _scan_bg() -> None:
-                with closing(index.connect(new_cfg)) as bg_conn:
+                with ingest.exclusive(new_cfg), closing(index.connect(new_cfg)) as bg_conn:
                     scanner.scan(new_cfg, bg_conn)
+                    if zotero.waiting(new_cfg):
+                        zotero.run_requested(new_cfg, bg_conn)
+                        scanner.scan(new_cfg, bg_conn)
             threading.Thread(target=_scan_bg, daemon=True).start()
 
     @app.get("/api/settings")
@@ -1490,15 +1493,21 @@ def create_app(watch: bool = False) -> FastAPI:
 
     @app.post("/api/settings")
     def save_settings(changes: dict = Body(embed=True), approve_reads: bool = Body(default=False, embed=True),
+                      zotero_import: dict | None = Body(default=None, embed=True),
                       x_refs: str | None = Header(default=None)):
         """Check and save changed settings, then use them at once. `approve_reads`:
         the first run's "read everything", whose cost the page showed, counts as
-        your OK for the batch it starts (budget.py)."""
+        your OK for the batch it starts (budget.py). `zotero_import`: the Zotero
+        library to bring in ({"folder", "copy_pdfs"}), on the first run only."""
         guard(x_refs)
+        first_run = config.not_set_up(cfg) is not None
         try:
             new_cfg = settings.save(changes)
         except settings.SettingError as error:
             return JSONResponse({"error": str(error), "key": error.key}, status_code=400)
+        if zotero_import and first_run and config.not_set_up(new_cfg) is None:
+            zotero.request(new_cfg, Path(zotero_import["folder"]).expanduser(),
+                           copy_pdfs=bool(zotero_import.get("copy_pdfs", True)))
         apply_settings(new_cfg)
         if approve_reads and watcher is not None:
             watcher.approve()
@@ -1543,7 +1552,7 @@ def create_app(watch: bool = False) -> FastAPI:
         guard(x_refs)
         root = Path(library).expanduser().resolve() if library else cfg.dropbox_root
         start = cfg.obsidian_vault.parent if kind == "vault" and cfg.obsidian_vault \
-            else Path.home() if kind in {"vault", "library"} else root
+            else Path.home() if kind in {"vault", "library", "zotero"} else root
         chosen = settings.choose_folder(prompt, start)
         if chosen is None:
             return {"path": None}
@@ -1574,6 +1583,7 @@ def create_app(watch: bool = False) -> FastAPI:
             "program": access.program(),              # what macOS must allow (access.py)
             "dump": cfg.dump,
             "vaults": settings.obsidian_vaults(),
+            "zotero": str(zotero.find() or "") or None,    # its data folder, if it is here
             "api_key": settings.api_key_status(),
             "watching": watcher is not None,
             "service": "running" if service.is_loaded() else "installed" if service.PLIST.exists() else "none",
@@ -1588,6 +1598,24 @@ def create_app(watch: bool = False) -> FastAPI:
         if not folder.is_dir():
             return JSONResponse({"error": f"there is no folder {root}"}, status_code=400)
         return onboarding.survey(folder.resolve())
+
+    @app.get("/api/onboarding/zotero")
+    def onboarding_zotero(folder: str):
+        """What a Zotero library holds (only looks)."""
+        try:
+            return zotero.survey(Path(folder).expanduser())
+        except zotero.Unreadable as error:
+            return JSONResponse({"error": f"{error}."}, status_code=400)
+
+    @app.post("/api/onboarding/zotero")
+    def onboarding_zotero_failed(what: str = Body(embed=True), x_refs: str | None = Header(default=None)) -> dict:
+        """The import setup asked for failed: "retry" it, or "skip" it."""
+        guard(x_refs)
+        if (zotero.status(cfg) or {}).get("state") == "failed":
+            zotero.retry(cfg) if what == "retry" else zotero.cancel(cfg)
+            if what == "retry" and watcher is not None:
+                watcher.poke()
+        return {"zotero": zotero.status(cfg)}
 
     @app.get("/api/settings/authors")
     def found_authors() -> dict:
