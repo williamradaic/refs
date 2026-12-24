@@ -37,7 +37,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import naming, organize, reading, rename
+from . import access, naming, organize, reading, rename
 from .config import Config
 
 # How many PDFs the view lists, newest first. Each is read once (about 20 ms)
@@ -75,9 +75,12 @@ def _safe_name(name: str) -> bool:
 
 def _pdfs(where: Path) -> list[os.DirEntry]:
     """The PDFs directly inside `where`, real files only (no links, no folders)."""
-    with os.scandir(where) as entries:
-        return [e for e in entries
-                if _safe_name(e.name) and e.is_file(follow_symlinks=False)]
+    try:
+        with os.scandir(where) as entries:
+            return [e for e in entries
+                    if _safe_name(e.name) and e.is_file(follow_symlinks=False)]
+    except OSError:                # macOS may refuse this folder: `listing` says so
+        return []
 
 
 # --- Is it a paper? -----------------------------------------------------------------------
@@ -317,7 +320,8 @@ def listing(cfg: Config, conn: sqlite3.Connection, limit: int = LIMIT) -> dict:
          "in_refs": known.get(file_hash)}
         for entry, stat, file_hash, verdict in looked
     ]
-    return {"folder": str(where), "items": items, "older": max(0, len(entries) - limit)}
+    return {"folder": str(where), "items": items, "older": max(0, len(entries) - limit),
+            "blocked": access.check(where, str(where))}
 
 
 def waiting(cfg: Config, conn: sqlite3.Connection) -> tuple[int, int]:

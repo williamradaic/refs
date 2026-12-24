@@ -107,6 +107,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         ("Moved or renamed", [f"{old}  ->  {new}" for old, new in report.moved]),
         ("Edited in place", report.modified), ("Gone", report.removed),
         ("Online-only, skipped", report.online_only),
+        ("Could not be read", [f"{b['path']}  ({b['why']})" for b in report.blocked]),
     ]
     for label, items in sections:
         if not items:
@@ -117,7 +118,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
             print(f"  {item}")
         if len(items) > len(shown):
             print(f"  ... and {len(items) - len(shown):,} more (use -v to list all)")
-    if not report.changes and not report.online_only:
+    if report.blocked:
+        from . import access
+        print(f"What is in there is unknown. To let refs read it: {access.advice(report.blocked)}.")
+    if not report.changes and not report.online_only and not report.blocked:
         print("Nothing changed.")
     if report.embedded:
         print(f"Semantic search: embedded {_plural(report.embedded, 'new or changed text')}.")
@@ -591,9 +595,10 @@ def cmd_process(args: argparse.Namespace) -> int:
     """Run the reading + lookup pipeline on the files a query selects."""
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    from . import llm, pipeline, resolve
+    from . import ingest, llm, pipeline, resolve
 
     cfg = config.load()
+    with_key = ingest.claude() is not None
     terms, filters = _split_query(args.query)
     if not terms and not filters and not args.all:
         print("Say which files (e.g. `refs process course:101 kind:paper`), or pass --all.",
@@ -610,8 +615,11 @@ def cmd_process(args: argparse.Namespace) -> int:
         def needs_work(f: dict) -> bool:
             old = previous[f["hash"]]
             if args.relookup:                 # only files the model has already read
-                return old is not None and bool(old.get("reading"))
+                return old is not None and bool(old.get("reading")) and not pipeline.by_identifier(old)
             if old is None or args.redo:
+                return True
+            # Identified without a key, by its DOI alone: Claude adds a summary and tags.
+            if with_key and pipeline.by_identifier(old):
                 return True
             # A lookup that was skipped because OpenAlex's quota was used up is
             # retried once OpenAlex is available again (the saved reading is reused).
@@ -624,6 +632,8 @@ def cmd_process(args: argparse.Namespace) -> int:
         print(f"{_plural(len(files), 'file')} selected, {len(todo):,} to process.")
         if not todo:
             return 0
+        if not with_key:
+            return _process_free(cfg, conn, [f for f in todo if previous[f["hash"]] is None])
         # A large run says what it costs first (budget.py); --yes skips the question.
         from . import budget
         if len(todo) > budget.BULK and not args.yes and not args.relookup:
@@ -668,6 +678,20 @@ def cmd_process(args: argparse.Namespace) -> int:
               f"Cost at list price: ${llm.cost(totals):.4f} "
               f"(${llm.cost(totals) / len(todo):.5f} per file).")
         return 0
+
+
+def _process_free(cfg, conn, files: list[dict]) -> int:
+    """`refs process` without an API key: look PDFs up by the identifiers they print."""
+    from . import ingest
+
+    print("No Anthropic API key: looking up the DOI, arXiv or NBER number each PDF prints (free).")
+    with ingest.exclusive(cfg):
+        results = ingest.ingest(cfg, conn, [(f["locations"][0]["path"], f["hash"]) for f in files],
+                                on_result=lambda item: print(f"  {ingest.headline(item)}"))
+    found = sum(item.processed_now for item in results)
+    print(f"\nIdentified {found:,} of {_plural(len(files), 'file')}."
+          + ("" if found == len(files) else " `refs setup-key` lets Claude read the rest."))
+    return 0
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
@@ -1300,7 +1324,15 @@ def cmd_init(args: argparse.Namespace) -> int:
         # 2. The folders with papers.
         print("\nCounting PDFs …")
         found = onboarding.survey(Path(library))
+        if found["blocked"]:
+            print("Could not be read, so their PDFs are not counted:")
+            for b in found["blocked"][:10]:
+                print(f"  {b['path'] or library}  ({b['why']})")
+            print("If System Settings > Privacy & Security > Files and Folders lists your terminal app, "
+                  "allow the folder there, then run `refs init` again.")
         top = sorted((c for c in found["tree"]["children"] if c["pdfs"]), key=lambda c: -c["pdfs"])
+        if not top:
+            print("  no PDFs found in there")
         for i, c in enumerate(top, 1):
             print(f"  {i:>2}. {c['pdfs']:>7,}  {c['name']}")
         roots: list[str] = []
@@ -1341,6 +1373,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         print("\nTo tell what each PDF is, refs sends the text of its first three pages (an image of")
         print("page one for scans) to Claude Haiku, then checks Crossref and OpenAlex. Never file")
         print("names, notes or private folders. About $0.001 a PDF, on your own Anthropic API key.")
+        print("Without a key, refs identifies the PDFs that print a DOI, arXiv or NBER number, for free.")
         if settings.api_key_status() == "missing":
             for _ in range(2):
                 key = getpass.getpass("Anthropic API key (hidden; Enter to skip for now): ").strip()
@@ -1354,8 +1387,12 @@ def cmd_init(args: argparse.Namespace) -> int:
                 break
         n = onboarding.pdfs_in(found["tree"], roots, exclude)
         cost = onboarding.estimate(n)
-        answer = ask(f"Read [a]ll {n:,} PDFs now (about ${cost['dollars']:.2f}), only papers [d]umped "
-                     "from now on, or [n]othing", "d").lower()[:1]
+        if settings.api_key_status() == "missing":
+            answer = ask(f"Look up [a]ll {n:,} PDFs now (free), only papers [d]umped from now on, "
+                         "or [n]othing", "a").lower()[:1]
+        else:
+            answer = ask(f"Read [a]ll {n:,} PDFs now (about ${cost['dollars']:.2f}), only papers [d]umped "
+                         "from now on, or [n]othing", "d").lower()[:1]
         auto = {"a": "all", "n": "none"}.get(answer, "dump")
     except (KeyboardInterrupt, EOFError):
         print("\nStopped; nothing was saved.")

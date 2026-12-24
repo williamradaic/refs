@@ -1,6 +1,7 @@
 // First-run onboarding wizard (extracted from app.js).
 
 import { $, esc, get, post, say } from "./api.js";
+import { blockedHtml } from "./access.js";
 
 const ob = {
   step: 0, info: null, library: null, survey: null, open: new Set(),
@@ -9,6 +10,10 @@ const ob = {
 };
 const OB_STEPS = ["welcome", "library", "papers", "dump", "private", "notes", "reading", "progress"];
 let obStatus = null;
+let obLibrary = null;             // how many papers and unidentified PDFs setup ended with
+const obHasKey = () => ob.info.api_key !== "missing";
+// What to read, unless you chose: everything when it is free or cheap.
+const obReadDefault = () => (!obHasKey() || obPdfs() * ob.info.cost_per_pdf <= 5 ? "all" : "dump");
 
 const obUnder = (path, folders) => [...folders].some((f) => path === f || path.startsWith(f + "/"));
 function obPdfs() {
@@ -30,10 +35,11 @@ function obTree(node, depth) {
     const checked = ob.roots.has(c.path) || inside;
     const more = c.children.some((g) => g.pdfs > 0);
     const opened = ob.open.has(c.path);
+    const refused = ob.survey.blocked.some((b) => b.path === c.path);
     return `<div class="ob-row${c.pdfs ? "" : " dim"}" style="padding-left:${depth * 2.5}ch">
       <button class="act ob-fold" data-ob-fold="${esc(c.path)}"${more ? "" : " disabled"}>${more ? (opened ? "▾" : "▸") : " "}</button>
       <label><input type="checkbox" data-ob-root="${esc(c.path)}"${checked ? " checked" : ""}${inside ? " disabled" : ""}>
-      ${esc(c.name)}</label><span class="n">${c.pdfs.toLocaleString()}</span></div>`
+      ${esc(c.name)}</label><span class="n${refused ? " bad" : ""}">${refused ? "cannot read" : c.pdfs.toLocaleString()}</span></div>`
       + (opened ? obTree(c, depth + 1) : "");
   }).join("");
 }
@@ -69,12 +75,19 @@ function drawOnboarding() {
   } else if (name === "papers") {
     if (!ob.survey) body = `<h1>Counting PDFs …</h1><p class="where">in ${esc(ob.library)}</p>`;
     else if (ob.survey.error) body = `<h1>That folder cannot be read</h1><p class="bad">${esc(ob.survey.error)}</p><div class="ob-nav">${back}</div>`;
-    else {
+    else if (ob.survey.blocked.some((b) => !b.path)) {
+      body = `<h1>refs cannot open that folder</h1>${blockedHtml(ob.survey.blocked, ob.survey.program, { library: ob.library, retry: false })}
+        <div class="ob-nav">${back}<button class="act primary" data-ob-recount="1">try again</button></div>`;
+    } else {
       const n = obPdfs();
+      const none = !ob.survey.tree.pdfs && !ob.survey.blocked.length;
       body = `<h1>Which folders hold papers?</h1>
         <p class="where">Tick the folders refs should watch; everything inside them is included.
         Numbers are PDFs. ▸ opens a folder, so you can pick only part of it.</p>
         ${ob.survey.complete ? "" : `<p class="bad">This library is large: counting stopped after ${ob.survey.seconds} s, so the numbers are low.</p>`}
+        ${blockedHtml(ob.survey.blocked, ob.survey.program, { retry: false })}
+        ${ob.survey.blocked.length ? `<p><button class="act" data-ob-recount="1">count again</button></p>` : ""}
+        ${none ? `<p class="bad">There are no PDFs in ${esc(ob.library)}. Go back to choose another folder, or tick one to start with an empty library.</p>` : ""}
         <div class="ob-tree">${obTree(ob.survey.tree, 0)}</div>
         <p class="ob-sum">${ob.roots.size ? `${n.toLocaleString()} PDFs in ${ob.roots.size} folder${ob.roots.size > 1 ? "s" : ""}` : "nothing chosen yet"}</p>
         ${obRules().map((r) => `<p class="where">Term folders in <b>${esc(r.split("/{term}")[0])}</b>: the folders inside each term are courses, grouped by term.</p>`).join("")}
@@ -120,22 +133,23 @@ function drawOnboarding() {
     const key = { set: "found in the macOS Keychain", environment: "from ANTHROPIC_API_KEY" }[info.api_key];
     const option = (value, label, note) => `<label><input type="radio" name="ob-read" value="${value}"
       ${ob.read === value ? " checked" : ""}> ${label} <span class="badge">· ${note}</span></label>`;
-    body = `<h1>Reading your papers</h1>
-      <p>To tell what each PDF is, refs sends the <b>text of its first three pages</b> (an image of page one for scans) to Claude Haiku, then checks Crossref and OpenAlex (~$0.001/PDF).</p>
-      <div class="label">API key</div>
+    const withKey = obHasKey();
+    body = `<h1>Identifying your papers</h1>
+      <p><b>With an Anthropic API key</b>, refs sends the text of each PDF's first three pages (an image of page one for scans) to Claude Haiku, then checks Crossref and OpenAlex. About $0.001 a PDF. It also writes a short summary and tags.</p>
+      <p><b>Without one</b>, refs identifies the PDFs that print a DOI, arXiv or NBER number, by asking Crossref or arXiv. Free, and no page text is sent. The rest are listed by file name until you add a key.</p>
+      <div class="label">API key${withKey ? "" : " (optional)"}</div>
       ${key ? `<p class="where">${esc(key)} ✓</p>` : `<p class="where">Create one at
         <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">console.anthropic.com</a>,
         then paste it here (stored in the macOS Keychain).</p>
         <div class="adder"><input id="ob-key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
         <button class="act" data-ob-key="1">check and save</button></div>`}
-      <div class="label">What to read</div>
+      <div class="label">What to identify</div>
       <div class="ob-choices">
-        ${option("all", `everything: ${n.toLocaleString()} PDFs now`, `${dollars(cost)}, ${minutes} min or so, then each new PDF`)}
-        ${option("dump", "only papers I add from now on", "the others wait under “not identified”, free")}
-        ${option("none", "nothing for now", "read later with `refs process`")}
+        ${option("all", `everything: ${n.toLocaleString()} PDFs now`, withKey ? `${dollars(cost)}, ${minutes} min or so, then each new PDF` : "free, then each new PDF")}
+        ${option("dump", "only papers I add from now on", "the others are listed as “not identified yet”")}
+        ${option("none", "nothing for now", "read later with <code>refs process</code>")}
       </div>
-      ${ob.read === "all" && cost > info.read_cap ? `<p class="where">Above the monthly limit ($${info.read_cap}): raise it under settings.</p>` : ""}
-      ${info.api_key === "missing" && ob.read !== "none" ? `<p class="bad">Without a key nothing can be read; PDFs are still indexed by file name.</p>` : ""}
+      ${withKey && ob.read === "all" && cost > info.read_cap ? `<p class="where">Above the monthly limit ($${info.read_cap}): raise it under settings.</p>` : ""}
       <div class="ob-nav">${back}${next(ob.saving ? "saving …" : "finish setup", ob.saving)}</div>
       ${ob.error ? `<p class="bad">${esc(ob.error)}</p>` : ""}`;
   } else if (name === "progress") {
@@ -157,7 +171,7 @@ function obProgressHtml() {
       : p.stage === "scanning" ? `scanning: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} PDFs`
       : p.stage === "indexing" ? "building the search index (downloading 70 MB search model first time)"
       : p.stage === "filing" ? "filing what was read and updating the index"
-      : `reading with Claude: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} PDFs`;
+      : `${s.reader === "identifiers" ? "looking up printed identifiers" : "reading with Claude"}: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} PDFs`;
     const share = p && p.total ? Math.round((100 * p.done) / p.total) : 0;
     return `<h1>Setting up your library</h1><p>${esc(what)}</p>
       <div class="ob-bar"><span style="width:${share}%"></span></div>
@@ -168,7 +182,7 @@ function obProgressHtml() {
                   installed: "refs is set to start at login",
                   none: "Run <code>refs service install</code> in Terminal to start at login." }[ob.info.service];
   return `<h1>Your library is ready</h1>
-    <p>${esc(s.message || "Indexed.")}</p>
+    ${obOutcome(s)}
     <div class="label">Next</div>
     <ul class="ob-list">
       <li>Search with <kbd>/</kbd>, open with <kbd>⏎</kbd>, all keys with <kbd>?</kbd>.</li>
@@ -178,12 +192,40 @@ function obProgressHtml() {
     <div class="ob-nav"><button class="act primary" data-ob-done="1">open my library</button></div>`;
 }
 
+// What setup ended with. A library that looks empty always says why.
+function obOutcome(s) {
+  const n = (count, one, many) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+  let html = blockedHtml(s.blocked, ob.info.program);
+  const { all = 0, unprocessed = 0 } = obLibrary ?? {};
+  if (all) html += `<p>${n(all, "paper", "papers")} identified.</p>`;
+  if (unprocessed) {
+    const why = s.held ? `They wait for your OK, because reading them costs about $${s.held.dollars.toFixed(2)}: “read them” is at the bottom of the page.`
+      : ob.read !== "all" ? "You chose not to identify them now."
+      : s.reader === "identifiers" ? "They print no DOI, arXiv or NBER number that refs could match. With an Anthropic API key, Claude can read them."
+      : "refs could not read them this time; the watcher panel (w) says why.";
+    html += `<p>${n(unprocessed, "PDF is", "PDFs are")} not identified yet. ${why}</p>
+      <p class="where">They are listed by file name at the end of “all papers”, where you can identify them any time.</p>`;
+  }
+  if (!all && !unprocessed && !s.blocked?.length) {
+    html += `<p>There are no PDFs in the folders you chose yet. Add a paper with <kbd>a</kbd>, or choose other folders under settings (<kbd>,</kbd>).</p>`;
+  }
+  return html;
+}
+
+async function obCount() {
+  ob.survey = null; drawOnboarding();
+  const answer = await fetch(`/api/onboarding/survey?root=${encodeURIComponent(ob.library)}`);
+  ob.survey = await answer.json();
+  drawOnboarding();
+}
+
 async function obFollow() {
   while (OB_STEPS[ob.step] === "progress" && $("onboard")) {
     try { obStatus = await get("/api/changes"); } catch {}
-    drawOnboarding();
     const finished = obStatus && !obStatus.progress && !obStatus.pending
       && obStatus.last_pass && obStatus.last_pass !== ob.startedPass;
+    if (finished) { try { obLibrary = (await get("/api/sidebar")).presets; } catch {} }
+    drawOnboarding();
     if (finished || !ob.info.watching) return;
     await new Promise((r) => setTimeout(r, 1000));
   }
@@ -194,12 +236,10 @@ async function obNext() {
   const box = $("onboard");
   if (name === "library") {
     ob.library = box.querySelector("input[name=ob-lib]:checked")?.value ?? ob.library;
-    ob.survey = null; ob.roots.clear(); ob.open.clear();
+    ob.roots.clear(); ob.open.clear();
     ob.exclude.clear(); ob.noLlm.clear(); ob.suggested = false;
-    ob.step++; drawOnboarding();
-    const answer = await fetch(`/api/onboarding/survey?root=${encodeURIComponent(ob.library)}`);
-    ob.survey = await answer.json();
-    return drawOnboarding();
+    ob.step++;
+    return obCount();
   }
   if (name === "dump") {
     ob.dump = $("ob-dump").value.trim().replace(/^\/+|\/+$/g, "") || ob.info.dump;
@@ -217,7 +257,7 @@ async function obNext() {
   if (name === "reading") return obFinish();
   ob.step++;
   if (OB_STEPS[ob.step] === "reading" && !ob.readChosen) {
-    ob.read = obPdfs() * ob.info.cost_per_pdf <= 5 && ob.info.api_key !== "missing" ? "all" : "dump";
+    ob.read = obReadDefault();
   }
   drawOnboarding();
 }
@@ -264,6 +304,12 @@ export async function maybeOnboard(ctx) {
     if (!cur || !el || !cur.contains(el)) return;
     const d = el.dataset;
     if (d.obNext) await obNext();
+    else if (d.obRecount) await obCount();
+    else if (d.access === "retry") {            // on the last page: follow the new pass
+      obStatus = null; obLibrary = null;
+      ob.startedPass = (await get("/api/changes")).last_pass;
+      drawOnboarding(); obFollow();
+    }
     else if (d.obBack) { ob.step--; drawOnboarding(); }
     else if (d.obFold) { ob.open.has(d.obFold) ? ob.open.delete(d.obFold) : ob.open.add(d.obFold); drawOnboarding(); }
     else if (d.obChoose) {
@@ -271,7 +317,7 @@ export async function maybeOnboard(ctx) {
       const answer = await post("/api/settings/folder", {
         prompt: { library: "refs: the library folder", vault: "refs: your Obsidian vault",
                   exclude: "refs: a folder to leave out", no_llm: "refs: a folder to keep from Claude" }[kind],
-        kind: kind === "library" || kind === "vault" ? kind : "folders" });
+        kind: kind === "library" || kind === "vault" ? kind : "folders", library: ob.library });
       if (answer.error) say(answer.error, 8000);
       if (!answer.path) return;
       if (kind === "library") ob.library = answer.path;
@@ -287,7 +333,7 @@ export async function maybeOnboard(ctx) {
       if (!response.ok) { say(answer.error, 8000); return; }
       say("key saved in the Keychain");
       ob.info.api_key = answer.api_key;
-      if (!ob.readChosen) ob.read = obPdfs() * ob.info.cost_per_pdf <= 5 ? "all" : "dump";
+      if (!ob.readChosen) ob.read = obReadDefault();
       drawOnboarding();
     } else if (d.obDone) {
       cur.remove();

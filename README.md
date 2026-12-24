@@ -64,7 +64,7 @@ If you stop using `refs` tomorrow, every PDF has a clean filename, every note is
 LLMs are great at reading messy PDF title pages and summarizing papers, and terrible at hallucinating DOIs or page numbers. `refs` enforces a strict division of labor:
 1. **Local extraction** reads the text of the first three pages (or an image of page 1 for scans) and any printed identifiers (DOI, arXiv, NBER, SSRN, JSTOR).
 2. **Claude Haiku** transcribes what is printed, classifies the document kind, and writes a short summary and field/method tags. It is deliberately blind to the filename so the filename remains an independent check.
-3. **Crossref & OpenAlex** supply the authoritative bibliographic record, accepted only if the title is at least 90% similar and at least half the printed authors match, selecting the right version by year.
+3. **Crossref & OpenAlex** supply the authoritative bibliographic record, accepted only if the title is at least 90% similar and at least half the printed authors match, selecting the right version by year. Without an API key, step 2 is skipped: a paper is identified only by a printed DOI, arXiv or NBER number whose registry record matches the title and an author at the top of the PDF, and it gets no summary or tags.
 4. **Explicit provenance**: Every paper carries a visible status mark (`■ verified`, `▣ confirmed`, `◧ extracted`, `! needs review`) so you always know how much to trust a citation before putting it in a draft.
 
 ### 5. Local-first, fast, and scriptable
@@ -158,7 +158,7 @@ Every paper in the list shows a status mark indicating how far to trust its bibl
 
 ## Install & First Run
 
-You need [uv](https://docs.astral.sh/uv/) (`brew install uv`) and an [Anthropic API key](https://console.anthropic.com/settings/keys). Obsidian is optional.
+You need [uv](https://docs.astral.sh/uv/) (`brew install uv`). An [Anthropic API key](https://console.anthropic.com/settings/keys) is optional but recommended: with one, Claude reads every PDF and writes a summary and tags; without one, `refs` identifies the PDFs that print a DOI, arXiv or NBER number and lists the rest by file name. Obsidian is optional too.
 
 ```sh
 uv tool install git+https://github.com/williamradaic/refs
@@ -175,11 +175,15 @@ refs service restart
 ### Onboarding wizard
 On first run, the page walks you through six steps (or run `refs init` in the terminal):
 1. **Library root**: Where your synced folders live (Dropbox, iCloud Drive, Google Drive, OneDrive, Box, Documents, or any custom folder).
-2. **Folders with papers**: A folder tree with PDF counts; tick the folders `refs` should watch. Term folders (`Fall 2026`, `2025-spring`) are detected automatically.
+2. **Folders with papers**: A folder tree with PDF counts; tick the folders `refs` should watch. Term folders (`Fall 2026`, `2025-spring`) are detected automatically. If macOS does not let `refs` read a folder, the page says which one and how to allow it.
 3. **Quick-add / library folder**: Where newly added papers are stored and tidily named (created if new).
 4. **Private folders**: Exclude personal paperwork completely (`visa`, `taxes`, …) or mark confidential folders (`referee`, …) to index locally without ever sending text to Claude.
 5. **Notes**: Select an Obsidian vault for reading notes, or leave notes off.
-6. **Reading**: Store your Anthropic API key (in the macOS Keychain) and choose whether to identify all existing PDFs now (with a cost estimate), only new papers added from now on, or none.
+6. **Identifying your papers**: Optionally store an Anthropic API key (in the macOS Keychain), and choose whether to identify all existing PDFs now (with a cost estimate), only new papers added from now on, or none.
+
+PDFs that are not identified yet are listed by file name at the end of **all papers**, with a button to identify them.
+
+![Without an API key: identified papers first, then the PDFs refs knows only by file name](docs/screenshots/first-run-library.png)
 
 Everything can be changed later under **settings** (`,`). Run `refs doctor` anytime to verify every component.
 
@@ -222,7 +226,7 @@ If you keep papers in existing course or project folders, `refs` also derives im
 
 ### Privacy & safety
 - **Never sent to AI**: Filenames, your Obsidian notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to Claude*).
-- **Registry lookups**: Send only titles and identifiers to Crossref and OpenAlex.
+- **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. Without an API key, no page text leaves your Mac.
 - **Credentials & network**: Your API key is stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1` and uses a per-Mac token for the bookmarklet.
 - **Non-destructive file handling**: `refs` only renames files automatically in your quick-add/library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero.
 
@@ -279,6 +283,7 @@ Add `--json` to `find`, `ask`, `status`, `contexts`, `collection`, `dupes`, `sca
 ## Troubleshooting & Removal
 
 - Run `refs doctor` to diagnose settings, folders, index, Keychain key, budget, Obsidian vault, local search model, and background service. Its output never names a paper or prints your API key, so it is safe to share when reporting an issue.
+- If `refs` says macOS is not letting it read a folder, open System Settings → Privacy & Security → Full Disk Access, add the program named in the message (also printed by `refs doctor`), then run `refs service restart`. Full Disk Access lets that program read all your files, so take it off the list if you stop using `refs`.
 - Background service logs live at `~/Library/Logs/refs.log`.
 - To remove `refs` from your Mac:
   ```sh

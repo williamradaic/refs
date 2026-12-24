@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
 
-from . import embed, index, storage, works
+from . import access, embed, index, storage, works
 from .config import Config
 
 
@@ -42,6 +42,7 @@ class ScanReport:
     modified: list[str] = field(default_factory=list)    # content changed in place
     removed: list[str] = field(default_factory=list)
     online_only: list[str] = field(default_factory=list)  # not downloaded; skipped
+    blocked: list[dict] = field(default_factory=list)     # could not be read (access.py)
     seconds: float = 0.0
     embedded: int = 0                                     # texts given new vectors
     embed_error: str | None = None                        # why embedding failed, if it did
@@ -107,7 +108,7 @@ def scan(cfg: Config, conn: sqlite3.Connection,
     report = ScanReport()
 
     # --- Snapshot both sides -------------------------------------------------
-    disk = {f.rel: f for f in storage.walk_pdfs(cfg)}
+    disk = {f.rel: f for f in storage.walk_pdfs(cfg, report.blocked)}
     known = {row["path"]: row for row in conn.execute(
         "SELECT path, hash, inode, mtime, birthtime, size FROM paths"
     )}
@@ -116,7 +117,10 @@ def scan(cfg: Config, conn: sqlite3.Connection,
 
     # Paths in the index that are no longer on disk: either deleted, or the
     # "from" side of a move. Indexed two ways so a new path can claim one.
-    gone = set(known) - set(disk)
+    # A folder that could not be read says nothing about its files: they stay.
+    unseen = tuple(b["path"] + "/" for b in report.blocked)
+    gone = {p for p in set(known) - set(disk) if not p.startswith(unseen)} if unseen \
+        else set(known) - set(disk)
     live_hashes = {row["hash"] for p, row in known.items() if p not in gone}
     gone_by_inode = {(known[p]["inode"], known[p]["size"], known[p]["mtime"]): p for p in gone}
     # By inode alone, for a file that was moved and then edited (rule 5).
@@ -136,9 +140,15 @@ def scan(cfg: Config, conn: sqlite3.Connection,
     )
     hashed = 0
 
-    def content_hash(rel: str) -> str:
+    def content_hash(rel: str) -> str | None:
+        """None if the file cannot be read: it is reported, and the scan goes on."""
         nonlocal hashed
-        digest = storage.sha256(cfg, rel)
+        try:
+            digest = storage.sha256(cfg, rel)
+        except OSError as error:
+            digest = None
+            if (found := access.refusal(rel, error)) is not None:
+                report.blocked.append(found)
         hashed += 1
         if progress:
             progress(hashed, to_hash)
@@ -162,6 +172,9 @@ def scan(cfg: Config, conn: sqlite3.Connection,
                     birthtime_backfill.append((f.birthtime, rel))
                 continue
             new_hash = content_hash(rel)
+            if new_hash is None:
+                report.unchanged += 1        # unreadable now: what was known stands
+                continue
             if new_hash != old["hash"]:
                 _ensure_file(conn, new_hash, f.size, now, known_files, supersedes=old["hash"])
                 _log(conn, now, "modified", rel, new_hash)
@@ -186,6 +199,8 @@ def scan(cfg: Config, conn: sqlite3.Connection,
         else:
             # B2. Otherwise read the content and look the hash up.
             file_hash = content_hash(rel)
+            if file_hash is None:
+                continue
             q = gone_by_hash.get(file_hash)
             old_path = None
             while q:

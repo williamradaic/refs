@@ -169,6 +169,15 @@ main > * { overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-col
 }
 .topic::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .empty { padding: 3em 2ch 3em 1ch; color: var(--dim); }
+/* Under the heading of the PDFs not identified yet: why, and what to do. */
+.unid { padding: 2px 2ch 6px 1ch; color: var(--dim); }
+.unid .act { margin-left: 1ch; }
+/* Folders macOS will not let refs read (js/access.js). */
+.blocked { margin: 10px 2ch 10px 1ch; padding: 8px 2ch; border-left: 2px solid var(--bad); max-width: 90ch; }
+.blocked p { margin: 0 0 6px; }
+.blocked .bad { color: var(--bad); }
+.blocked .where { color: var(--dim); }
+.blocked .path { overflow-wrap: anywhere; user-select: all; }
 
 /* Status glyphs. Shape carries the meaning as well as colour. */
 .st { text-align: center; }

@@ -5,6 +5,7 @@ import { decodeHash, pushHash, workLink } from "./js/router.js";
 import { filterCollectionItems, renderCollectionBar, handleWorkspaceAction } from "./js/workspace.js";
 import { showUpdates, handleUpdatesClick } from "./js/updates.js";
 import { showImport, openImportView, wireImportEvents } from "./js/importer.js";
+import { blockedHtml } from "./js/access.js";
 import { showSettings, wireSettingsEvents } from "./js/settings.js";
 import { maybeOnboard } from "./js/onboarding.js";
 import {
@@ -589,6 +590,7 @@ async function search(keepId = null, ask = "off") {
   const token = ++listToken;
   searchAbort?.abort();
   searchAbort = null;
+  state.unidentified = null;
   if (!TRIAGE_VIEWS.has(state.view)) state.triage = null;      // leaving triage: next time it opens at the top
   if (state.query !== state.lastQuery) {                       // a new search: ranked again, ≈ shown or not
     state.lastQuery = state.query; state.sortedSearch = false; applyLayout();
@@ -628,6 +630,9 @@ async function search(keepId = null, ask = "off") {
     state.collectionAll = null;
     state.raw = data.items;                 // the server's order, kept for "no sort"
   }
+  // The main list ends with the PDFs not identified yet, so none is out of sight.
+  const main = state.view === "all" && !state.collection && !state.context && !state.tag;
+  state.unidentified = main ? data.unidentified ?? null : null;
   state.asked = Boolean(data.asked);      // Haiku chose this order: keep it unsorted
   if (data.error) say(data.error);
   else if (data.message) say(`✦ ${data.message}`, 9000);
@@ -692,6 +697,38 @@ function sortItems() {
   } else {
     state.items = [...raw];
   }
+  if (state.unidentified) state.items = [...state.items, ...state.unidentified.items];
+}
+
+// The heading of that last part of the list: how many, why, and what to do.
+function unidentifiedHead(u) {
+  const count = state.query ? `${u.matching.toLocaleString()} of ${u.total.toLocaleString()}` : u.total.toLocaleString();
+  const them = u.total === 1 ? "it" : "them";
+  const cost = u.dollars < 0.01 ? "under $0.01" : `about $${u.dollars.toFixed(2)}`;
+  const busy = watchStatus?.progress && ["reading", "filing"].includes(watchStatus.progress.stage);
+  let text, button = "";
+  if (busy) text = "refs is working on this now.";
+  else if (u.key) {
+    text = `refs knows ${u.total === 1 ? "this PDF" : "these PDFs"} only by file name.`;
+    button = `<button class="act" data-unid="all">identify ${them} with Claude (${cost})</button>`;
+  } else if (u.untried) {
+    text = `refs knows ${u.total === 1 ? "this PDF" : "these PDFs"} only by file name.`;
+    button = `<button class="act" data-unid="all">look ${them} up by printed DOI, arXiv or NBER number (free)</button>`;
+  } else {
+    text = `${u.total === 1 ? "It prints" : "They print"} no DOI, arXiv or NBER number refs could match. With an Anthropic API key, Claude can read ${them} (${cost}).`;
+    button = `<button class="act" data-unid="key">add a key</button>`;
+  }
+  if (!u.watching && button && !button.includes(`"key"`)) button = `Run <code>refs process --all</code> to identify ${them}.`;
+  const hidden = u.matching - u.items.length;
+  return `<div class="topic"><span>not identified yet · ${count}</span></div>
+    <div class="unid">${text} ${button}${hidden > 0 ? ` <span class="where">The first ${u.items.length} are listed.</span>` : ""}</div>`;
+}
+
+// Nothing to list at all: say why, for the main list of a library with no papers.
+function emptyText() {
+  if (state.view !== "all" || state.collection || state.context || state.tag || state.query) return "nothing here.";
+  return `no PDFs in your folders yet. Add a paper with <kbd>a</kbd>, save PDFs into ${esc(state.dump)},
+    or choose other folders under settings (<kbd>,</kbd>).`;
 }
 
 function renderHead() {
@@ -716,13 +753,18 @@ function renderHead() {
 function renderList() {
   const items = state.items;
   const ranked = searchWords() && !(layout.sort && state.sortedSearch);
-  $("count").textContent = `${items.length} ${state.scope === "all" ? "items" : "works"}${
+  const unid = state.unidentified, firstUnid = unid ? items.length - unid.items.length : -1;
+  $("count").textContent = `${unid ? firstUnid : items.length} ${state.scope === "all" ? "items" : "works"}${
+    unid?.matching ? ` · ${unid.matching.toLocaleString()} not identified` : ""}${
     state.asked ? " · ✦ ranked by Haiku" : ranked ? " · ranked by match" : ""}`;
-  const ws = renderCollectionBar(state);
+  const main = state.view === "all" && !state.collection && !state.context && !state.tag;
+  const ws = renderCollectionBar(state)
+    + (main && !state.query ? blockedHtml(watchStatus?.blocked, watchStatus?.program) : "");
   if (!items.length) {
     const drop = state.collection && !state.query && state.collectionFilter === "all"
       ? ` <button class="act" data-coll-delete="${esc(state.collection)}">delete #${esc(state.collection)}</button>` : "";
-    $("list").innerHTML = ws + renderHead() + `<div class="empty">nothing here.${drop}</div>`;
+    $("list").innerHTML = ws + renderHead() + `<div class="empty">${
+      main && !state.query && watchStatus?.blocked?.length ? "" : emptyText()}${drop}</div>`;
     return;
   }
   const inQueue = (state.view === "queue" || state.collectionFilter === "queued") && !state.query && !layout.sort;
@@ -733,6 +775,7 @@ function renderList() {
   let lastTopic;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
+    if (i === firstUnid) chunks.push(unidentifiedHead(unid));
     if (hasUpNext) {
       const grp = item.queue_priority === "next" ? "★ up next" : "queue";
       if (grp !== lastTopic) {
@@ -1981,7 +2024,8 @@ async function showDownloads(token) {
     <button class="act" data-dl-others="1">${state.dlOthers ? "hide the other PDFs" : `show ${hidden} other PDFs`}</button>
     ${had.length ? `<button class="act" data-dl-trash="*">trash the ${had.length} already in refs</button>` : ""}
   </div>`;
-  if (!shown.length) html += `<div class="empty">no PDFs that look like papers in ${esc(data.folder)}.</div>`;
+  html += blockedHtml(data.blocked ? [data.blocked] : [], watchStatus?.program, { retry: false });
+  if (!shown.length && !data.blocked) html += `<div class="empty">no PDFs that look like papers in ${esc(data.folder)}.</div>`;
   for (const item of shown) {
     const can = takeable.has(item.name);
     const about = `${fileDate(item.modified)} · ${fileSize(item.size)}${item.pages ? ` · ${item.pages} p.` : ""}`;
@@ -3755,6 +3799,9 @@ function renderNotice(status) {
     html = `${held.pdfs.toLocaleString()} new PDFs to read (${cost}):
       <button class="act" data-notice="read">read them</button>
       <button class="act" data-notice="later" data-pdfs="${held.pdfs}">not now</button>`;
+  } else if (status.blocked?.length) {
+    html = `refs cannot read ${status.blocked.length === 1 ? "a folder" : `${status.blocked.length} folders`}.
+      <button class="act" data-notice="blocked">how to fix it</button>`;
   } else if (status.limit_reached) {
     html = `this month's reading limit is reached; new PDFs wait.
       <button class="act" data-notice="settings">raise it</button>`;
@@ -3768,7 +3815,7 @@ let watchStatus = null;           // the last /api/changes answer (null: no answ
 
 const STAGES = {
   scanning: "scanning folders", indexing: "updating the search index",
-  reading: "reading with Claude", filing: "filing and renaming",
+  reading: "reading with Claude", identifiers: "looking up printed identifiers", filing: "filing and renaming",
 };
 const OUTCOME = {   // glyph and word for each entry of the activity list
   read: ["■", "read"], review: ["◧", "review"], failed: ["✗", "failed"],
@@ -3836,7 +3883,7 @@ function renderWatchPanel() {
   }
   const reads = { all: "reads every new PDF", dump: `reads new PDFs in ${esc(state.dump)}`,
                   none: "reads nothing on its own" }[s.auto_process] ?? "";
-  let html = `<div class="label">Watcher</div>
+  let html = blockedHtml(s.blocked, s.program) + `<div class="label">Watcher</div>
     <div>following ${esc((s.roots ?? []).join(", "))}; ${reads}</div>`;
   const p = s.progress;
   if (p) {
@@ -3844,7 +3891,7 @@ function renderWatchPanel() {
     const count = share !== null ? `: ${p.done.toLocaleString()} of ${p.total.toLocaleString()}` : " …";
     const timing = [`${span(took)} so far`, left !== null && `about ${span(left)} left`].filter(Boolean).join(", ");
     html += `<div class="label">Now</div>
-      <div>${esc(STAGES[p.stage] ?? p.stage)}${count} <span class="path">· ${timing}</span></div>
+      <div>${esc(STAGES[p.stage === "reading" && s.reader === "identifiers" ? "identifiers" : p.stage] ?? p.stage)}${count} <span class="path">· ${timing}</span></div>
       <div class="ob-bar"><span style="width:${Math.round((share ?? 1) * 100)}%"></span></div>`;
     if (p.file) html += `<div class="now">${esc(fileName(p.file))}</div><div class="path">${esc(p.file)}</div>`;
     if (s.pass_started) html += `<div class="path">this pass began at ${clock(s.pass_started)}</div>`;
@@ -3888,6 +3935,8 @@ $("notice").addEventListener("click", async (event) => {
   } else if (button.dataset.notice === "later") {
     noticeDismissed = Number(button.dataset.pdfs);
     $("notice").innerHTML = "";
+  } else if (button.dataset.notice === "blocked") {
+    event.stopPropagation(); toggleWatchPanel(true);
   } else if (button.dataset.notice === "settings") {
     state.context = null; state.tag = null; state.collection = null; state.view = "settings";
     markSidebar(); search();
@@ -3908,6 +3957,17 @@ async function checkChanges() {
   loadSidebar();
   search(state.items[state.selected]?.id ?? null);
 }
+$("list").addEventListener("click", async (event) => {
+  const what = event.target.closest("[data-unid]")?.dataset.unid;
+  if (what === "key") {
+    state.context = null; state.tag = null; state.collection = null; state.view = "settings";
+    markSidebar(); search();
+  } else if (what === "all") {
+    await post("/api/identify/all");
+    say("identifying PDFs in the background; the list fills in when it is done", 9000);
+    checkChanges();
+  }
+});
 // Every 5 s; every second while a pass runs or the watcher panel is open.
 (async function followWatcher() {
   await checkChanges();

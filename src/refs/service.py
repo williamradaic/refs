@@ -64,7 +64,7 @@ def is_loaded() -> bool:
     try:
         return subprocess.run(["launchctl", "print", f"{_domain()}/{LABEL}"],
                               capture_output=True, timeout=15).returncode == 0
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, FileNotFoundError):      # (no launchctl: not a Mac)
         return False
 
 

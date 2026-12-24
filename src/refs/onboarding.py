@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import config, contexts
+from . import access, config, contexts
 
 # Cost of reading one PDF (llm.py, Haiku; about $0.001), for the estimate.
 COST_PER_PDF = 0.001
@@ -121,7 +121,15 @@ def survey(root: Path, ignore_dirs: frozenset[str] | None = None,
 
     root_str = str(root).rstrip(os.sep)
     prefix_len = len(root_str) + 1
-    for current, dirs, files in os.walk(root_str):
+    # Folders that cannot be opened (macOS refused, say): said, never counted as empty.
+    blocked: list[dict] = []
+
+    def refused(error: OSError) -> None:
+        folder = os.fsdecode(error.filename or root_str)
+        if (found := access.refusal(folder[prefix_len:], error)) is not None:
+            blocked.append(found)
+
+    for current, dirs, files in os.walk(root_str, onerror=refused):
         if time.monotonic() - started > time_limit:
             complete = False
             break
@@ -168,6 +176,7 @@ def survey(root: Path, ignore_dirs: frozenset[str] | None = None,
     rules = [f"{node.path}/{{term}}/{{course}}" for node in nodes.values()
              if node.path and node.term_parent()]
     return {"tree": top.as_dict(), "suggestions": kept, "term_rules": rules, "complete": complete,
+            "blocked": blocked, "program": access.program(),
             "seconds": round(time.monotonic() - started, 1)}
 
 

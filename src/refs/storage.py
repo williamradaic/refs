@@ -14,6 +14,7 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Iterator
 
+from . import access
 from .config import Config
 
 # macOS marks online-only cloud files ("dataless") with this flag. Reading one
@@ -39,8 +40,11 @@ def _normalise(rel: str) -> str:
     return rel if rel.isascii() else unicodedata.normalize("NFC", rel)
 
 
-def walk_pdfs(cfg: Config) -> Iterator[DiskFile]:
-    """Yield every PDF under the watched folders, skipping ignored folders."""
+def walk_pdfs(cfg: Config, blocked: list[dict] | None = None) -> Iterator[DiskFile]:
+    """Yield every PDF under the watched folders, skipping ignored folders.
+
+    Folders that exist but cannot be read (macOS refused, say) are added to
+    `blocked` (access.refusal): what is in them is unknown, not gone."""
     # Never entered or read: the app's own state folder, excluded paths
     # (folders or single files) and inboxes (listed by inbox.py, not indexed).
     # A watched folder inside an inbox (a shared collection's) is still walked:
@@ -53,7 +57,8 @@ def walk_pdfs(cfg: Config) -> Iterator[DiskFile]:
 
     for root in cfg.watched:
         top = cfg.absolute(root)
-        if not top.is_dir():
+        if not os.path.isdir(top):
+            _refused(cfg, str(top), access.check(top, root), blocked)
             continue
         # Iterative os.scandir with follow_symlinks=False: avoids discarding
         # DirEntry objects (like os.walk does) and avoids per-file os.path.relpath.
@@ -97,8 +102,15 @@ def walk_pdfs(cfg: Config) -> Iterator[DiskFile]:
                         # Push in reverse sorted order for deterministic traversal.
                         subdirs.sort(reverse=True)
                         stack.extend(subdirs)
-            except OSError:
+            except OSError as error:
+                _refused(cfg, folder, access.refusal(folder, error), blocked)
                 continue
+
+
+def _refused(cfg: Config, folder: str, found: dict | None, blocked: list[dict] | None) -> None:
+    """Note a folder that could not be read, by its library-relative path."""
+    if found is not None and blocked is not None:
+        blocked.append({**found, "path": _normalise(os.path.relpath(folder, cfg.dropbox_root))})
 
 
 def sha256(cfg: Config, rel: str) -> str:
