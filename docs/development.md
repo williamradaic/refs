@@ -76,8 +76,9 @@ select the view). Never capture your real library for them.
 | `budget.py` | the reading ledger, the monthly limit, approval of large batches |
 | `reading.py`, `notes.py` | read status from your markup; your Markdown notes |
 | `bib.py`, `bibkeys.py` | BibTeX; keys learned from project `.bib` files |
+| `ris.py` | RIS files, read (for the batch importer) and written |
 | `cite.py` | finished references in APA, Chicago and AER style, as plain text and HTML |
-| `batch.py`, `latex.py` | the batch importer: `.bib` files, links, reading lists; LaTeX accents and markup to Unicode |
+| `batch.py`, `latex.py` | the batch importer: `.bib` and `.ris` files, links, reading lists; LaTeX accents and markup to Unicode |
 | `zotero.py` | bringing in a Zotero library, once, during setup: reading its database, copying PDFs, drawing the highlights of its reader into the copies |
 | `rename.py`, `organize.py` | tidy names, file to / copy to (one or many, new folders), copies (journaled, undoable) |
 | `downloads.py` | PDFs in ~/Downloads: which look like papers (read on this Mac, free), taking them into the library, trashing copies refs has |

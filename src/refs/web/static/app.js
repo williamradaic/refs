@@ -1,10 +1,10 @@
 // refs: the page's behaviour. Plain browser ES modules, zero build step.
 
-import { $, esc, termRank, clock, shortDay, proxyUrl, get, post, say, copyText, copyBibtex, copyReference } from "./js/api.js";
+import { $, esc, termRank, clock, shortDay, proxyUrl, get, post, say, copyText, copyBibtex, copyReference, saveRis } from "./js/api.js";
 import { decodeHash, pushHash, workLink } from "./js/router.js";
 import { filterCollectionItems, renderCollectionBar, handleWorkspaceAction } from "./js/workspace.js";
 import { showUpdates, handleUpdatesClick } from "./js/updates.js";
-import { showImport, openImportView, wireImportEvents } from "./js/importer.js";
+import { showImport, openImportView, openImportFile, wireImportEvents } from "./js/importer.js";
 import { blockedHtml } from "./js/access.js";
 import { showSettings, wireSettingsEvents } from "./js/settings.js";
 import { maybeOnboard } from "./js/onboarding.js";
@@ -243,7 +243,7 @@ function drawSidebar() {
   if (data.presets.skimmed != null) html += nav("skimmed", data.presets.skimmed, `data-view="skimmed"`);
   html += nav("read", data.presets.read, `data-view="read"`);
   html += nav("no pdf yet", data.presets.wanted, `data-view="wanted"`);
-  html += `<div class="nav" data-view="import" title="import a .bib, list of DOIs/URLs, or syllabus"><span>batch import</span><span class="n">+</span></div>`;
+  html += `<div class="nav" data-view="import" title="import a .bib or RIS file, list of DOIs/URLs, or syllabus"><span>batch import</span><span class="n">+</span></div>`;
   add("library", "Library", html);
 
   add("pinned", "Pinned", pinnedNav(data.collections ?? []));
@@ -2020,8 +2020,11 @@ window.addEventListener("drop", async (event) => {
   if (!draggingFiles(event)) return;
   event.preventDefault();
   document.body.classList.remove("dropping");
-  const files = [...event.dataTransfer.files].filter((f) => f.name.toLowerCase().endsWith(".pdf"));
-  if (!files.length) { say("only PDF files can be added"); return; }
+  const dropped = [...event.dataTransfer.files];
+  const files = dropped.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+  const list = dropped.find((f) => /\.(bib|ris)$/i.test(f.name));
+  if (!files.length && list) { openImportFile(list, state.collection ?? "", modCtx); return; }
+  if (!files.length) { say("only PDF, .bib and .ris files can be added"); return; }
   if (event.target.closest?.("#appendices") && currentWork) { uploadAppendices(files, currentWork.id); return; }
   for (const file of files) {
     say(`adding ${file.name} …`, 0);
@@ -3171,6 +3174,7 @@ function rowMenu(row) {
     } },
     w && { label: "copy BibTeX", key: "b", run: () => copyBibtex([w]) },
     ...(w ? citeItems({ work_ids: [w] }, "copy citation") : []),
+    w && { label: "save as RIS file", run: () => saveRis({ work_ids: [w] }) },
     SEP,
     w && { label: "add to collection…", key: "#",
            run: after(() => openCollectionPicker([w], marks ? $("batchpicker") : $("collpicker"))) },
@@ -3233,6 +3237,7 @@ function batchMenu() {
     keys.length && { label: "copy \\cite{…}", run: () => copyText(`\\cite{${keys.join(", ")}}`, `copied \\cite with ${keys.length} keys`) },
     ids.length && { label: "copy BibTeX", run: () => copyBibtex(ids) },
     ...(ids.length ? citeItems({ work_ids: ids }, "copy citations") : []),
+    ids.length && { label: "save as RIS file", run: () => saveRis({ work_ids: ids }) },
     SEP,
     { label: "clear the selection", key: "esc", run: clearMarks },
   ] };
@@ -3262,6 +3267,7 @@ function collectionMenu(el) {
       run: () => copyText(get(`/api/collections/bibtex?name=${encodeURIComponent(name)}`).then((d) => d.bibtex ?? ""),
                           `copied BibTeX for #${name}'s ${c.works} papers`) },
     ...(c.works ? citeItems({ name }, "copy reference list", false) : []),
+    c.works && { label: "save as RIS file", run: () => saveRis({ name }) },
     { label: `copy #${name}`, run: () => copyText(`#${name}`, `copied #${name}`) },
     SEP,
     c.folder && { label: "show its folder in Finder", run: () => openCollectionPlace(name, "folder") },

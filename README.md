@@ -80,17 +80,17 @@ Open any `#project` or `#course` from the sidebar to enter its dedicated workspa
 ![A project workspace: reading progress, status filter pills, workspace actions, and papers grouped by sub-collection](docs/screenshots/project.png)
 
 - **Progress & quick filters**: See reading progress at a glance (`read / skimmed / queued`) and slice the collection with one-click pills (`all`, `queued`, `unread`, `reading`, `skimmed`, `read`, `no pdf`).
-- **Workspace actions**: `+ add to #name`, `import list/.bib`, `append to .bib`, `copy BibTeX`, `open folder`, and `open next 5 via proxy` (to quickly grab paywalled stubs through your university library proxy).
+- **Workspace actions**: `+ add to #name`, `import list/.bib/.ris`, `append to .bib`, `copy BibTeX`, `open folder`, and `open next 5 via proxy` (to quickly grab paywalled stubs through your university library proxy).
 - **Flexible hierarchy & sidebar**: Nest sub-collections with slashes (`219a/public-economics`, automatically included in `219a`). Pin favorites to *Pinned*, drag to reorder projects, sort sections (custom order, A–Z, newest, recently used, size, or term), fold or hide sections and old terms, and act on anything via right-click menus (or `.` on the highlighted paper). Pinning, ordering, and hidden state sync via `collections.json`.
 
 ### Capture: 1-click PDF bookmarklet, quick add & resilient batch import
 - **1-click PDF bookmarklet** (`/bookmarklet` → drag **+ refs** to your bookmarks bar): Works on both open PDFs (native browser PDFs, publisher viewers like Wiley/Econometrica, Chicago/JPE, T&F, AEA, OUP, ScienceDirect, SSRN, arXiv, NBER, signed CDNs, and library-proxy sessions) and article pages. It reads the PDF straight from your browser's own authenticated session/cache and uploads it directly into your library folder — no downloading to `~/Downloads`, no hitting Enter, resilient to COOP/CSP/popup blockers. On a paywalled article page with a **library proxy** configured in settings (e.g., `https://libproxy.berkeley.edu/login?qurl=`), it reopens the page through your proxy. A sticky *into* field remembers your target collection during a literature review.
 - **Quick add & drag-and-drop**: Press `a` (or run `refs add`) and paste a URL, DOI, arXiv ID, or NBER number; add `#collection` (Tab-completed, current term's courses first) to file immediately, or press `Shift+Enter` to also queue it. Drag PDFs onto the page (or drop them into your library folder from Finder/iPad/Dropbox) and the watcher picks them up automatically. Paywalled papers are saved as clean `no pdf` stubs that attach automatically once the PDF arrives.
 - **Online appendices**: An online appendix or journal supplement (*"Supplement to …"*, *"Online Appendix"*, *"Internet Appendix"*) is filed with its paper, marked `+appendix` in the list, and never counted as a copy, a version, or a paper of its own. `refs` recognises one from its first page and finds the paper it belongs to (saving that paper without a PDF if you do not have it yet). Add one yourself under *Appendices* in the overview tab (drop, choose, or paste a PDF link) or with `refs add <pdf> --appendix-of <paper>`; open it with `A`; and turn an existing entry into one with *appendix of…*. Your highlights in it are searchable through the paper.
-- **Resilient 3-stage batch importer** (*batch import* in the sidebar): Paste or drop a `.bib` file, a list of DOIs/URLs/arXiv/NBER IDs, or a plain-text syllabus reading list (with optional AI parsing for messy syllabi):
+- **Resilient 3-stage batch importer** (*batch import* in the sidebar): Paste or drop a `.bib` or `.ris` file, a list of DOIs/URLs/arXiv/NBER IDs, or a plain-text syllabus reading list (with optional AI parsing for messy syllabi):
   1. **Parse** entries and section/week headings (into sub-collections).
   2. **Preview & reconcile** against your existing library and Crossref/OpenAlex first — papers you already own are matched and simply tagged into the target collection (zero duplicates).
-  3. **Commit** immediately: entries a registry confirms are `verified`, the others stay as your file has them, marked `imported`. Your `.bib` file's citation keys are kept (as a second key when the paper is already in `refs`), so existing `\cite` commands keep working. Reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct PDFs) download in the background, while paywalled papers enter as clean `no pdf` stubs ready for batch proxy capture.
+  3. **Commit** immediately: entries a registry confirms are `verified`, the others stay as your file has them, marked `imported`. Your file's citation keys are kept (as a second key when the paper is already in `refs`), so existing `\cite` commands keep working. Reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct PDFs) download in the background, while paywalled papers enter as clean `no pdf` stubs ready for batch proxy capture.
 - **Downloads & Course Inboxes** (*Review → downloads / inbox*): Scans `~/Downloads`, unindexed course folders, and course-site sync folders locally (for free) to separate real papers from receipts, tickets, and slides. Pull selected papers straight into the library with course/topic pre-filled (moving from `~/Downloads` or copying out of managed sync folders), and safely **trash** `~/Downloads` copies whose exact bytes are already in `refs`.
 
 ### 3-tier hybrid search
@@ -134,6 +134,7 @@ Combine free text with structured filters: `#collection` (or `collection:`), `co
 - **Finished citations**: press `c` to copy a reference in APA, Chicago or AER style, italics included, and paste it into Word, Google Docs or an email. It works on a selection or a whole collection too (as an alphabetical list), and as `refs cite blp --style aer`. The *record* tab shows the reference before you copy it: titles are put into the style's capitals by rule, so give an unusual name a look.
 - **Project `.bib` awareness**: Point `refs` at your project `.bib` files (read-only, per collection or in settings) and it learns the citation keys those projects already use — so `refs find o2006optimal` finds `odonoghue2006optimal`, and pressing `y` inside a project copies that project's key.
 - **Duplicate-free append**: `refs bib '#bets' --append` (or *append to .bib* in the workspace) appends entries to a `.bib` file while skipping any paper already present under *any* key (matched by key, DOI, or title).
+- **RIS in and out**: The batch importer also reads RIS files, the format journal sites, databases and other reference managers export, by the same rules as `.bib` files. *save as RIS file* in the menu of a paper, a selection or a collection (or `refs ris '#bets' --out bets.ris`; `--library` for everything) makes one for EndNote, Mendeley or Zotero. It holds references only, not PDFs, notes or tags.
 - **Live `library.bib`**: Continuously maintained in `.refs/library.bib` with relative `file` paths and `keywords` for JabRef and Zotero portability.
 
 ### Coding agents (Claude Code & Codex)
@@ -153,7 +154,7 @@ Every paper in the list shows a status mark indicating how far to trust its bibl
 | `!` | needs review | Something did not match cleanly; inspect under *Review → needs review* |
 | `·` | classified | Non-library item (slides, problem set, syllabus, etc.) |
 | `·` | confidential | In a `never sent to the AI` folder; read from printed identifiers only |
-| `◆` | imported | From Zotero or a `.bib` file, and not checked against a registry |
+| `◆` | imported | From Zotero or a `.bib` or `.ris` file, and not checked against a registry |
 | `□` | no file | Metadata stub saved without a PDF yet |
 
 ---
@@ -290,6 +291,7 @@ refs marks blp --pull '#bets'              # pull annotations from a shared copy
 refs bib blp                               # print BibTeX (or `refs bib '#bets'`)
 refs cite blp --style aer                  # a finished reference (apa, chicago or aer)
 refs bib '#bets' --append                  # append to the collection's .bib (deduplicated)
+refs ris '#bets' --out bets.ris            # an RIS file for EndNote, Mendeley or Zotero
 refs bib --library                         # regenerate .refs/library.bib now
 refs rename in:dump                        # propose tidy names (--apply to rename; --undo N to revert)
 refs dupes                                 # list duplicate file locations

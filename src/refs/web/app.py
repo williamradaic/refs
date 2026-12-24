@@ -30,7 +30,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .. import (access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads,
-                highlights, inbox, index, ingest, keys, library, notes, onboarding, organize, providers, reading, records, rename, resolve,
+                highlights, inbox, index, ingest, keys, library, notes, onboarding, organize, providers, reading, records, rename, resolve, ris,
                 settings, shared, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
@@ -1001,13 +1001,9 @@ def create_app(watch: bool = False) -> FastAPI:
         found = sorted((all_works[i] for i in ids), key=lambda w: w["citekey"] or "")
         return {"name": name, "count": len(found), "bibtex": "\n".join(bib.entry(w) for w in found)}
 
-    @app.post("/api/citations")
-    def citations(style: str = Body(embed=True), work_ids: list[str] = Body(default=[], embed=True),
-                  name: str = Body(default="", embed=True)) -> dict:
-        """Finished references for some papers, or for a whole collection, as a
-        reference list. Changes nothing (a POST because the ids can be many)."""
-        if style not in cite.STYLES:
-            raise HTTPException(400, f"no such citation style: {style}")
+    def chosen_works(work_ids: list[str], name: str) -> tuple[list[dict], str]:
+        """The papers with these ids, or those of the collection `name` (its
+        parts included), and its cleaned name."""
         all_works = works.load_all_readonly(cfg)
         ids = list(work_ids)
         if name:
@@ -1018,8 +1014,26 @@ def create_app(watch: bool = False) -> FastAPI:
             terms, filters = _split_query([f"#{name}"])
             with db() as conn:
                 ids = [i["work_id"] for i in index.search(conn, terms, filters, limit=None)]
-        return cite.references([all_works[i] for i in dict.fromkeys(ids)
-                                if i in all_works and "meta" in all_works[i]], style)
+        return [all_works[i] for i in dict.fromkeys(ids) if i in all_works and "meta" in all_works[i]], name
+
+    @app.post("/api/citations")
+    def citations(style: str = Body(embed=True), work_ids: list[str] = Body(default=[], embed=True),
+                  name: str = Body(default="", embed=True)) -> dict:
+        """Finished references for some papers, or for a whole collection, as a
+        reference list. Changes nothing (a POST because the ids can be many)."""
+        if style not in cite.STYLES:
+            raise HTTPException(400, f"no such citation style: {style}")
+        return cite.references(chosen_works(work_ids, name)[0], style)
+
+    @app.post("/api/ris")
+    def ris_file(work_ids: list[str] = Body(default=[], embed=True),
+                 name: str = Body(default="", embed=True)) -> dict:
+        """The text of an RIS file for some papers, or for a whole collection,
+        and a name for it. Changes nothing (a POST because the ids can be many)."""
+        found, name = chosen_works(work_ids, name)
+        found = sorted(found, key=lambda w: w["citekey"] or "")
+        stem = name or (found[0]["citekey"] if len(found) == 1 else f"refs-{len(found)}-papers")
+        return {"count": len(found), "ris": ris.dump(found), "filename": re.sub(r"[^\w.-]+", "-", stem) + ".ris"}
 
     @app.post("/api/collections/open")
     def collections_open(name: str = Body(embed=True), what: str = Body(default="folder", embed=True),
@@ -2160,7 +2174,7 @@ def create_app(watch: bool = False) -> FastAPI:
     def import_preview(text: str = Body(embed=True), use_llm: bool = Body(default=False, embed=True),
                        resolve_online: bool = Body(default=True, embed=True),
                        x_refs: str | None = Header(default=None)) -> dict:
-        """Parse a .bib, DOI/URL list, or syllabus and reconcile against the library (read-only)."""
+        """Parse a .bib or RIS file, DOI/URL list, or syllabus and reconcile against the library (read-only)."""
         guard(x_refs)
         entries = batch.parse_input(text, use_llm=cfg if use_llm else None)
         if not entries:

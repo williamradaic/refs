@@ -69,7 +69,7 @@ export function renderCollectionBar(state) {
     </div>
     <div class="wsacts">
       <button class="act" data-ws="add">+ add to #${esc(name)}</button>
-      <button class="act" data-ws="import">import list/.bib</button>
+      <button class="act" data-ws="import">import list/.bib/.ris</button>
       ${info.bib_file ? `<button class="act" data-ws="append-bib" title="append all papers in #${esc(name)} to ${esc(info.bib_file)}">append to .bib</button>` : ""}
       ${total ? `<button class="act" data-ws="bibtex">copy BibTeX</button>` : ""}
       ${info.folder ? `<button class="act" data-ws="folder">open folder</button>` : ""}

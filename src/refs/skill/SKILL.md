@@ -56,7 +56,7 @@ has none.
 matches the PDF) and `confirmed` (the user checked it) are reliable;
 `extracted` is the model's transcription of the first page (fine for drafts
 and job market papers, but say so when it matters); `imported` came from
-Zotero or a .bib file and no registry has confirmed it; `needs-review` means
+Zotero or a .bib or RIS file and no registry has confirmed it; `needs-review` means
 something did not add up, so double-check before citing.
 
 `refs find --json` never calls a model. When a description finds nothing
@@ -90,6 +90,8 @@ refs bib <query> --append path/to/references.bib
 
 For a finished reference in plain text (a Word document, an email), use
 `refs cite <query> --style apa|chicago|aer`, with the same `--limit` and filters.
+For EndNote, Mendeley or Zotero, `refs ris <query> --out FILE.ris` saves an RIS
+file (it never overwrites one; without `--out` it prints).
 
 Keys look like `berry1995automobile` (surname, year, first title word).
 Entries are written for biblatex with biber and UTF-8.

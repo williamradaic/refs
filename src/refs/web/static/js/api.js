@@ -88,6 +88,21 @@ export function copyBibtex(ids) {
   copyText(text, `copied BibTeX for ${ids.length === 1 ? "1 paper" : `${ids.length} papers`}`);
 }
 
+// An RIS file of some papers ({ work_ids }) or a collection ({ name }), saved
+// by the browser: EndNote, Mendeley and Zotero import it.
+export async function saveRis(which) {
+  const made = await post("/api/ris", which);
+  if (!made.count) { say(made.detail ?? "nothing to export", 8000); return; }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([made.ris], { type: "application/x-research-info-systems" }));
+  link.download = made.filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  say(`saved ${made.filename} (${made.count} ${made.count === 1 ? "paper" : "papers"})`, 6000);
+}
+
 // What to know about an AI service before sending it your papers.
 export const aiNote = (provider) => ({
   google: `<p class="where">On Google's free tier, Google may use what it is sent to improve its products. With billing on, it does not.</p>`,

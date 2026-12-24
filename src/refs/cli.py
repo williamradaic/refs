@@ -340,6 +340,45 @@ def cmd_bib(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ris(args: argparse.Namespace) -> int:
+    """Print, or save, RIS records for the works a query selects, or for every work."""
+    from pathlib import Path
+
+    from . import ris, works
+
+    if bool(args.query) == args.library:
+        print("Say which papers (`refs ris blp`, `refs ris '#bets'`), or --library for all of them.", file=sys.stderr)
+        return 2
+    target = Path(args.out).expanduser() if args.out else None
+    if target and target.suffix.lower() != ".ris":
+        print(f"{target} is not a .ris file.", file=sys.stderr)
+        return 2
+    if target and target.exists():
+        print(f"{target} already exists. Pick another name, or remove it first.", file=sys.stderr)
+        return 2
+    cfg = config.load()
+    all_works = works.load_all_readonly(cfg)
+    if args.library:
+        chosen = sorted((w for w in all_works.values() if "meta" in w), key=lambda w: w["citekey"])
+    else:
+        terms, filters = _split_query(args.query)
+        with closing(index.connect(cfg)) as conn:
+            found = [w for r in index.search(conn, terms, filters, limit=None, semantic=True)
+                     if "meta" in (w := all_works.get(r["work_id"]) or {})]
+        chosen = list({w["id"]: w for w in found}.values())
+        if terms:
+            chosen = chosen[:args.limit]
+    if not chosen:
+        print("No library works match.", file=sys.stderr)
+        return 1
+    if target is None:
+        print("\n".join(ris.entry(w) for w in chosen), end="")
+        return 0
+    target.write_text(ris.dump(chosen), encoding="utf-8", newline="")
+    print(f"{len(chosen):,} {'paper' if len(chosen) == 1 else 'papers'} saved to {target}.")
+    return 0
+
+
 def cmd_contexts(args: argparse.Namespace) -> int:
     cfg = config.load()
     with closing(index.connect(cfg)) as conn:
@@ -1640,6 +1679,13 @@ def main(argv: list[str] | None = None) -> int:
                    help="add the entries to this .bib file instead of printing them "
                         "(papers already in it, under any key, are skipped)")
     p.set_defaults(run=cmd_bib)
+
+    p = sub.add_parser("ris", help="an RIS file for EndNote, Mendeley or Zotero, e.g. `refs ris '#bets' --out bets.ris`")
+    p.add_argument("query", nargs="*", help="words and key:value filters, as in `find`")
+    p.add_argument("--limit", type=int, default=1, help="how many matches when searching by words")
+    p.add_argument("--library", action="store_true", help="every paper")
+    p.add_argument("--out", metavar="FILE.ris", help="save to this new file instead of printing")
+    p.set_defaults(run=cmd_ris)
 
     p = sub.add_parser("cite", help="finished references (APA, Chicago, AER), e.g. `refs cite blp --style aer`")
     p.add_argument("query", nargs="+", help="words and key:value filters, as in `find`")
