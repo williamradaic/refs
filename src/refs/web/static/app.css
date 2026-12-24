@@ -174,6 +174,7 @@ main > * { overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-col
 .unid .act { margin-left: 1ch; }
 /* Folders macOS will not let refs read (js/access.js). */
 .blocked { margin: 10px 2ch 10px 1ch; padding: 8px 2ch; border-left: 2px solid var(--bad); max-width: 90ch; }
+.blocked.waiting { border-left-color: var(--accent); }
 .blocked p { margin: 0 0 6px; }
 .blocked .bad { color: var(--bad); }
 .blocked .where { color: var(--dim); }

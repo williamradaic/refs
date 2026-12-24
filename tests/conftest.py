@@ -57,6 +57,9 @@ def test_library_settings(monkeypatch, tmp_path, request):
     # Never the real ~/.config/refs/config.toml (it names real folders, a real
     # vault and real .bib files). A test that needs a file sets its own.
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "no-config.toml"))
+    # Nor the real home folder: refs looks in ~/Downloads by default, and a Mac
+    # that has not been asked about that folder yet makes the test wait for you.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setattr(keys, "get_openalex_key", lambda: None)      # nor the real Keychain's key
     if request.node.get_closest_marker("generic_defaults"):
         return

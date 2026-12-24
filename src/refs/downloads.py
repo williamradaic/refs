@@ -305,6 +305,9 @@ def listing(cfg: Config, conn: sqlite3.Connection, limit: int = LIMIT) -> dict:
     where = folder(cfg)
     if where is None:
         return {"folder": None, "items": [], "older": 0}
+    if not access.answers(where):
+        return {"folder": str(where), "items": [], "older": 0,
+                "blocked": {"path": str(where), "by": "waiting", "why": "no answer yet"}}
     entries = _sorted_pdfs(where)
     looked = []
     for entry, stat in entries[:limit]:

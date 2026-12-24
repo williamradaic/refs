@@ -101,7 +101,7 @@ Search starts instant and free, escalating to the AI only when needed:
 | Tier | What it searches | Cost |
 |---|---|---|
 | **Words (FTS5)** | Prefix-matches every word across title, authors, initials (`blp`), citekeys, project `.bib` keys, filenames, personal & auto tags, summaries, your notes, and **extracted PDF highlights**. Economics abbreviations (`IO`, `PF`, `RDD`, …) expand to their spelled-out fields. | Free |
-| **Meaning (local)** | On-device embedding model (`fastembed`) matches descriptions against titles, tags, summaries, notes, and highlights — so *"frozen desserts"* finds an ice-cream demand paper. | Free |
+| **Meaning (local)** | On-device embedding model matches descriptions against titles, tags, summaries, notes, and highlights — so *"frozen desserts"* finds an ice-cream demand paper. | Free |
 | **AI rerank** | Ranks ~40 local candidates and explains *why* each fits. Triggered only when you press Enter on a natural-language description and local results look unsure, or explicitly via `?` / `refs ask`. | ~$0.0005 (capped at \$1/mo) |
 
 Combine free text with structured filters: `#collection` (or `collection:`), `course:`, `project:`, `term:`, `area:`, `in:`, `topic:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`.

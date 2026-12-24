@@ -21,7 +21,7 @@ def mac(tmp_path, monkeypatch):
     monkeypatch.setenv("REFS_CONFIG", str(home / ".config" / "refs" / "config.toml"))
     monkeypatch.setattr(service, "PLIST", home / "Library" / "LaunchAgents" / "refs.plist")
     monkeypatch.setattr(service, "LOG", home / "Library" / "Logs" / "refs.log")
-    monkeypatch.setattr(embed, "CACHE_DIR", home / "Library" / "Caches" / "refs" / "fastembed")
+    monkeypatch.setattr(embed, "CACHE_DIR", home / "Library" / "Caches" / "refs" / "models")
     monkeypatch.setattr(service, "is_loaded", lambda: False)
     monkeypatch.setattr(service, "uninstall", lambda: service.PLIST.unlink())
     stored = {"key": "sk-ant-test"}
@@ -52,7 +52,7 @@ def test_uninstall_removes_only_what_refs_made(mac, capsys):
     config.config_path().write_text('roots = ["papers"]\n')
     cfg = config.load()
     index.connect(cfg).close()
-    for path in [service.PLIST, service.LOG, embed.CACHE_DIR / "model.onnx", mac.support / "watch.lock"]:
+    for path in [service.PLIST, service.LOG, embed.CACHE_DIR / "BAAI--bge-small-en-v1.5" / "model.safetensors", mac.support / "watch.lock"]:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("x")
     (mac.support / "my-own-notes.txt").write_text("not refs'")          # someone else's file

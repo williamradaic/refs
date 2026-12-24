@@ -1,7 +1,7 @@
 """Semantic search: each item's text as a vector, compared with the query's.
 
-A small model that runs on this Mac (fastembed + BAAI/bge-small-en-v1.5 by
-default; `embedding_model` in config.toml) turns text into 384 numbers such
+A small model that runs on this Mac (BAAI/bge-small-en-v1.5 by default,
+run by bert.py; `embedding_model` in config.toml) turns text into 384 numbers such
 that texts with similar meaning get similar numbers. "IO paper on ice cream"
 then lands near a summary about "demand for frozen desserts", with no word
 in common. Nothing leaves the machine, and nothing is paid for.
@@ -25,13 +25,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import sys
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from . import highlights, notes
+from . import bert, highlights, notes
 from .config import Config
 
 if TYPE_CHECKING:
@@ -55,9 +56,8 @@ QUERY_INSTRUCTION = {
     "BAAI/bge-large-en-v1.5": "Represent this sentence for searching relevant passages: ",
 }
 
-# Where the model files are kept. fastembed's default is a temporary folder
-# that macOS empties now and then, which would mean downloading it again.
-CACHE_DIR = Path.home() / "Library" / "Caches" / "refs" / "fastembed"
+# Where the model files are kept, a folder per model.
+CACHE_DIR = Path.home() / "Library" / "Caches" / "refs" / "models"
 
 NOTE_PIECE_CHARS = 1200     # about 300 tokens; the model reads at most 512
 
@@ -80,19 +80,16 @@ def set_encoder(encoder: Encoder | None) -> None:
         _matrices.clear()
 
 
-def _fastembed(model_name: str) -> Encoder:
-    import numpy as np
-    from fastembed import TextEmbedding          # imported here: it takes ~0.3 s
-
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    model = TextEmbedding(model_name, cache_dir=str(CACHE_DIR))
+def _bert(model_name: str) -> Encoder:
+    model = bert.Bert(bert.download(CACHE_DIR, model_name))
+    # Until December 2026 refs ran the same models with fastembed, which kept its own copy.
+    shutil.rmtree(CACHE_DIR.parent / "fastembed", ignore_errors=True)
     instruction = QUERY_INSTRUCTION.get(model_name, "")
 
     def encode(texts: list[str], query: bool) -> np.ndarray:
         if query:
             texts = [instruction + t for t in texts]
-        rows = np.array(list(model.embed(texts, batch_size=64)), dtype=np.float32)
-        return rows / np.maximum(np.linalg.norm(rows, axis=1, keepdims=True), 1e-12)
+        return model.embed(texts)
 
     return encode
 
@@ -103,7 +100,7 @@ def encoder(model_name: str) -> Encoder:
     with _encoders_lock:
         enc = _encoders.get(model_name)
         if enc is None:                      # loaded once per process
-            enc = _fastembed(model_name)
+            enc = _bert(model_name)
             _encoders[model_name] = enc
         return enc
 
@@ -237,6 +234,8 @@ def refresh(
     if stale:
         conn.executemany("DELETE FROM vectors WHERE unit=? AND part=?", stale)
 
+    if wanted and _override is None and not bert.downloaded(CACHE_DIR, model_name):
+        encoder(model_name)                       # downloads it, also when only searches need it
     if todo:
         import numpy as np
         encode = encoder(model_name)
@@ -312,13 +311,21 @@ def _matrix(conn: sqlite3.Connection) -> tuple[str, list[str], "np.ndarray", "np
 def rank(conn: sqlite3.Connection, text: str) -> list[tuple[str, float]]:
     """Every item, most similar to `text` first, as (unit, cosine similarity).
 
-    Empty if the library has not been embedded yet.
+    Empty if the library has not been embedded yet, or the model is not here
+    yet: the next scan fetches it, and a search does not wait for that.
     """
     import numpy as np
     model_name, unique_units, group_starts, matrix = _matrix(conn)
     if not unique_units or not model_name:
         return []
-    query = encoder(model_name)([text], True)[0]
+    if _override is None and not bert.downloaded(CACHE_DIR, model_name):
+        return []
+    try:
+        query = encoder(model_name)([text], True)[0]
+    except Exception as error:                       # noqa: BLE001 (the words still find papers)
+        print(f"refs: searching by words only, the search model failed ({type(error).__name__}: {error})",
+              file=sys.stderr)
+        return []
     scores = matrix @ query
     # Each unit's rows are contiguous (ORDER BY unit, part): reduce in C.
     unit_scores = np.maximum.reduceat(scores, group_starts) if len(group_starts) < len(scores) else scores

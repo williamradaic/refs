@@ -39,7 +39,7 @@ _home = config.short_home
 def checks(online: bool = True) -> list[Check]:
     """Everything doctor looks at, in order. `online` also asks the AI service
     whether the key works (free) and the local server whether it answers."""
-    from . import access, budget, embed, index, keys, notes, providers, records, resolve, service
+    from . import access, bert, budget, embed, index, keys, notes, providers, records, resolve, service
     from . import ask as asking
 
     out: list[Check] = [Check(OK, "refs", f"{__version__}, Python {sys.version.split()[0]}, "
@@ -157,10 +157,10 @@ def checks(online: bool = True) -> list[Check]:
                              "put it back, or choose another on the settings page" if missing else ""))
 
         # The search model (downloaded once).
-        model_here = embed.CACHE_DIR.is_dir() and any(embed.CACHE_DIR.iterdir())
+        model_here = bert.downloaded(embed.CACHE_DIR, cfg.embedding_model)
         out.append(Check(OK if model_here else WARN, "search model",
                          cfg.embedding_model + ("" if model_here else ": not downloaded yet"),
-                         "" if model_here else "the next scan downloads it (about 70 MB)"))
+                         "" if model_here else "the next scan downloads it (about 130 MB)"))
 
         # The background service and the page.
         loaded = service.is_loaded()

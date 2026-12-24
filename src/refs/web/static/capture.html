@@ -41,8 +41,9 @@
   <script>
     // The window the "+ refs" bookmarklet opens (bookmarklet.html builds it).
     // Supports three delivery channels cleanly with `cid` deduplication:
-    //   1. Direct raw upload from the bookmarklet (/api/capture-upload) — works under COOP
-    //   2. postMessage ArrayBuffer -> raw upload (/api/capture-raw) — works under strict connect-src CSP
+    //   1. postMessage ArrayBuffer -> raw upload (/api/capture-raw) — works under strict connect-src CSP,
+    //      and Chrome does not ask about local network access
+    //   2. Direct raw upload from the bookmarklet (/api/capture-upload) — works under COOP
     //   3. Multipart <form> redirect (/capture-form -> /capture?cid=...) — works under both
     const $ = (id) => document.getElementById(id);
     const params = new URLSearchParams(location.search);
@@ -73,7 +74,7 @@
     try { $("into").value = localStorage.getItem("refs-capture-into") ?? ""; } catch {}
     const into = () => $("into").value.split(/[\s,]+/).map((w) => w.replace(/^#/, "")).filter(Boolean);
 
-    // Sync remembered capture defaults to the server so direct uploads (Channel 1 / 3)
+    // Sync remembered capture defaults to the server so direct uploads (Channel 2 / 3)
     // automatically use the same `into` collections and `queue` toggle.
     function syncPrefs() {
       fetch("/api/capture-prefs", {
@@ -141,7 +142,7 @@
     }
     $("stay").addEventListener("click", () => { clearTimeout(closing); $("stay").hidden = true; });
 
-    // Called when Channel 1 (direct upload) or Channel 3 (form POST) already delivered the PDF to refs.
+    // Called when Channel 2 (direct upload) or Channel 3 (form POST) already delivered the PDF to refs.
     async function fromUploaded(result, meta = {}) {
       if (started) return;
       started = heard = true;
@@ -238,9 +239,18 @@
       if (event.key === "Escape") window.close();
     });
 
+    // Chrome may ask, on the paper's tab, before a site may reach refs on this
+    // Mac, and the PDF waits for the answer. The page cannot tell this window so
+    // when the link between them is cut; so say it whenever the PDF takes a while.
+    const ASKED = "\n\nIf the browser asks whether that site may reach your local network, or other apps on " +
+      "this device, choose Allow: that is how the PDF gets to refs.";
+    setTimeout(() => {
+      if (!started && (pageUrl || cid) && $("go").hidden) show($("state").textContent + ASKED);
+    }, 4000);
+
     window.addEventListener("message", (event) => {
       if (window.opener && event.source !== window.opener) return;
-      if (event.data?.type === "refs-pending" && !started) {
+      if (event.data?.type === "refs-pending" && !started && !pending) {
         pending = true;
         show("fetching PDF in the browser tab …");
       }
@@ -248,11 +258,11 @@
       if (event.data?.type === "refs-capture") fromBookmarklet(event.data);
     });
 
-    // Poll server rendezvous by `cid`: catches Channel 1 (direct upload under COOP)
+    // Poll server rendezvous by `cid`: catches Channel 2 (direct upload under COOP)
     // and Channel 3 (multipart form redirect) automatically!
     async function pollRendezvous() {
       if (!cid) return;
-      for (let tries = 0; tries < 80 && !started; tries++) {
+      for (let tries = 0; tries < 300 && !started; tries++) {
         try {
           const s = await (await fetch(`/api/capture-status/${encodeURIComponent(cid)}`)).json();
           if (s.found) { await fromUploaded(s); return; }
@@ -278,11 +288,11 @@
       } else if (!cid) {
         offerEnter("Press Enter to add it.");
       } else {
-        // COOP cut window.opener: pollRendezvous() is already watching for Channel 1 / 3;
+        // COOP cut window.opener: pollRendezvous() is already watching for Channel 2 / 3;
         // only show the Enter fallback if nothing arrives after 12 seconds.
         setTimeout(() => {
           if (!started && pageUrl) {
-            offerEnter("Could not receive the PDF automatically from that tab. Press Enter to add its address.");
+            offerEnter("Could not receive the PDF automatically from that tab. Press Enter to add its address." + ASKED);
           }
         }, 12000);
       }
