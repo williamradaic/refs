@@ -28,8 +28,10 @@ def journal_path(cfg: Config) -> Path:
     return cfg.absolute(cfg.state_dir) / "journal.jsonl"
 
 
-def proposed_name(work: dict, current_name: str, *, allow_unverified: bool = False) -> str | None:
+def proposed_name(work: dict, current_name: str, *, allow_unverified: bool = False,
+                  appendix: bool = False) -> str | None:
     """The canonical file name for a work, or None if it must not be renamed.
+    With `appendix`, the name for an appendix of it: "...-appendix.pdf".
 
     `allow_unverified` is only for a file the app itself just downloaded under a
     temporary name: a name built from the model's reading beats "added-93bc.pdf".
@@ -44,7 +46,8 @@ def proposed_name(work: dict, current_name: str, *, allow_unverified: bool = Fal
     base = current_name.rsplit("/", 1)[-1]
     stem = base.rsplit(".", 1)[0] if "." in base else base
     is_ocr = stem.lower().endswith("ocr")
-    return naming.canonical_name(surnames, meta.get("year"), meta["title"], ocr=is_ocr)
+    name = naming.canonical_name(surnames, meta.get("year"), meta["title"], ocr=is_ocr)
+    return f"{name.removesuffix('.pdf')}-appendix.pdf" if appendix else name
 
 
 def disambiguate(name: str, taken: set[str] | dict[str, str], is_working_paper: bool,
@@ -264,12 +267,12 @@ def plan(cfg: Config, conn: sqlite3.Connection, items: list[dict],
         work = all_works.get(item["work_id"] or "")
         if not work:
             continue
-        for loc in item["locations"]:
-            rel = loc["path"]
+        for rel, extra in [*((loc["path"], False) for loc in item["locations"]),
+                           *((a["path"], True) for a in item.get("appendices") or ())]:
             folder, sep, name = rel.rpartition("/")
             if not sep:
                 folder = "."
-            new_name = proposed_name(work, name)
+            new_name = proposed_name(work, name, appendix=extra)
             if not new_name or new_name == name:
                 continue
             if folder not in blocked_cache:
@@ -289,7 +292,9 @@ def plan(cfg: Config, conn: sqlite3.Connection, items: list[dict],
             if info is None:
                 continue
             file_hash, wp_col = info
-            if wp_col is not None:
+            if extra:
+                is_wp = False
+            elif wp_col is not None:
                 is_wp = bool(wp_col)
             else:
                 reading = (records.load_read(cfg, file_hash) or {}).get("reading") or {}

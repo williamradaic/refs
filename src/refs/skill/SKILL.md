@@ -40,14 +40,16 @@ a course or project; `219a` includes its parts such as `219a/public-economics`),
 `area:`, `in:` (context contains), `topic:`,
 `kind:` (`paper`, `book`, `chapter`, `slides`, `syllabus`, `notes`,
 `problem-set`, ...), `year:`, `author:`, `tag:`, `status:`, `read:` (`read`,
-`reading`, `unread`), `queued:yes`.
+`reading`, `unread`), `queued:yes`, `has:appendix`.
 
 Each JSON result has `title`, `authors` (surnames), `year`, `venue`, `doi`,
 `citekey`, `status`, `kind`, `tags`, `description` (a short summary written
 from the paper itself), `read_status` (set by the user, or detected from their
 highlights in the PDF), `queued` (when they put it on their reading queue, or
 null), `collections` (the courses and projects it belongs to) and `locations`
-(`path` relative to the library folder, plus `context` and `topic`). Library works have a `citekey`; course material such as slides
+(`path` relative to the library folder, plus `context` and `topic`) and `appendices` (the
+paper's online appendices: `path`, `label`, `pages`; they are not the paper and have
+no citekey: cite the paper). Library works have a `citekey`; course material such as slides
 has none.
 
 `status` says how far to trust the metadata: `verified` (a registry record
@@ -69,6 +71,7 @@ refs path <query>       # absolute path of the best match (to read the PDF)
 refs open <query>       # open it in the default PDF viewer (only when asked to show it)
 refs collection list --json   # collections: name, kind, term, folder, shared, bib_file, works
 refs contexts --json    # the folders refs reads courses and projects from
+refs appendix <query> --json  # a paper's online appendices and their absolute paths
 refs wanted             # papers saved without a PDF yet
 refs status             # the library's folders and totals
 refs doctor --offline   # whether refs is set up and working
@@ -115,6 +118,13 @@ attaches itself when the PDF later lands in the quick-add folder. Run it when
 asked to save or add a paper. A PDF saved into the quick-add folder by any
 other means is picked up by the running refs service on its own, so there is
 no need to call `add` for it.
+
+An online appendix belongs to its paper. refs recognises one that says so on
+its first page; to file one yourself (free, nothing is read):
+
+```sh
+refs add <file.pdf | direct PDF link> --appendix-of <citekey> [--label "Data appendix"]
+```
 
 ## Collections
 

@@ -65,7 +65,7 @@ def _paths_by_work(conn: sqlite3.Connection, work_ids: list[str]) -> dict[str, l
     by_work: dict[str, list[str]] = {}
     for row in conn.execute(
         f"SELECT f.work_id, p.path FROM paths p JOIN files f ON f.hash = p.hash "
-        f"WHERE f.work_id IN ({placeholders}) ORDER BY p.path",
+        f"WHERE f.work_id IN ({placeholders}) AND f.appendix IS NULL ORDER BY p.path",
         work_ids,
     ):
         by_work.setdefault(row["work_id"], []).append(row["path"])

@@ -68,8 +68,8 @@ def _ensure_file(conn: sqlite3.Connection, file_hash: str, size: int, now: str,
         # An edited file (say, annotated in Preview) is the same document: carry
         # over what was known about the previous version.
         conn.execute(
-            "UPDATE files SET work_id=o.work_id, kind=o.kind, kind_source=o.kind_source "
-            "FROM (SELECT work_id, kind, kind_source FROM files WHERE hash=?) AS o "
+            "UPDATE files SET work_id=o.work_id, kind=o.kind, kind_source=o.kind_source, appendix=o.appendix "
+            "FROM (SELECT work_id, kind, kind_source, appendix FROM files WHERE hash=?) AS o "
             "WHERE files.hash=?",
             (supersedes, file_hash),
         )

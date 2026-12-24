@@ -89,7 +89,7 @@ def _collect_index_sets(cfg: Config, conn: sqlite3.Connection, shared_map: dict[
 
     if need_all_paths or len(shared_prefixes) > 1:
         for row in conn.execute(
-            "SELECT p.path, f.hash, f.work_id, f.kind FROM paths p JOIN files f ON f.hash = p.hash"
+            "SELECT p.path, f.hash, f.work_id, f.kind, f.appendix FROM paths p JOIN files f ON f.hash = p.hash"
         ):
             rel = row["path"]
             h, wid, kind = row["hash"], row["work_id"], row["kind"]
@@ -97,7 +97,7 @@ def _collect_index_sets(cfg: Config, conn: sqlite3.Connection, shared_map: dict[
                 indexed_paths[rel] = (h, wid, kind)
             if rel.startswith(lib_prefix):
                 lib_hashes.add(h)
-                if wid:
+                if wid and row["appendix"] is None:
                     lib_works.add(wid)
             for name, pref in shared_prefixes:
                 if rel.startswith(pref):
@@ -105,11 +105,11 @@ def _collect_index_sets(cfg: Config, conn: sqlite3.Connection, shared_map: dict[
                     break
     else:
         for row in conn.execute(
-            "SELECT p.hash, f.work_id FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path LIKE ?",
+            "SELECT p.hash, f.work_id, f.appendix FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path LIKE ?",
             (lib_prefix + "%",),
         ):
             lib_hashes.add(row["hash"])
-            if row["work_id"]:
+            if row["work_id"] and row["appendix"] is None:
                 lib_works.add(row["work_id"])
         for name, pref in shared_prefixes:
             for row in conn.execute(

@@ -86,6 +86,7 @@ Open any `#project` or `#course` from the sidebar to enter its dedicated workspa
 ### Capture: 1-click PDF bookmarklet, quick add & resilient batch import
 - **1-click PDF bookmarklet** (`/bookmarklet` → drag **+ refs** to your bookmarks bar): Works on both open PDFs (native browser PDFs, publisher viewers like Wiley/Econometrica, Chicago/JPE, T&F, AEA, OUP, ScienceDirect, SSRN, arXiv, NBER, signed CDNs, and library-proxy sessions) and article pages. It reads the PDF straight from your browser's own authenticated session/cache and uploads it directly into your library folder — no downloading to `~/Downloads`, no hitting Enter, resilient to COOP/CSP/popup blockers. On a paywalled article page with a **library proxy** configured in settings (e.g., `https://libproxy.berkeley.edu/login?qurl=`), it reopens the page through your proxy. A sticky *into* field remembers your target collection during a literature review.
 - **Quick add & drag-and-drop**: Press `a` (or run `refs add`) and paste a URL, DOI, arXiv ID, or NBER number; add `#collection` (Tab-completed, current term's courses first) to file immediately, or press `Shift+Enter` to also queue it. Drag PDFs onto the page (or drop them into your library folder from Finder/iPad/Dropbox) and the watcher picks them up automatically. Paywalled papers are saved as clean `no pdf` stubs that attach automatically once the PDF arrives.
+- **Online appendices**: An online appendix or journal supplement (*"Supplement to …"*, *"Online Appendix"*, *"Internet Appendix"*) is filed with its paper, marked `+appendix` in the list, and never counted as a copy, a version, or a paper of its own. `refs` recognises one from its first page and finds the paper it belongs to (saving that paper without a PDF if you do not have it yet). Add one yourself under *Appendices* in the overview tab (drop, choose, or paste a PDF link) or with `refs add <pdf> --appendix-of <paper>`; open it with `A`; and turn an existing entry into one with *appendix of…*. Your highlights in it are searchable through the paper.
 - **Resilient 3-stage batch importer** (*batch import* in the sidebar): Paste or drop a `.bib` file, a list of DOIs/URLs/arXiv/NBER IDs, or a plain-text syllabus reading list (with optional Claude parsing for messy syllabi):
   1. **Parse** entries and section/week headings (into sub-collections).
   2. **Preview & reconcile** against your existing library and Crossref/OpenAlex first — papers you already own are matched and simply tagged into the target collection (zero duplicates).
@@ -103,7 +104,7 @@ Search starts instant and free, escalating to Claude only when needed:
 | **Meaning (local)** | On-device embedding model (`fastembed`) matches descriptions against titles, tags, summaries, notes, and highlights — so *"frozen desserts"* finds an ice-cream demand paper. | Free |
 | **Claude Haiku rerank** | Ranks ~40 local candidates and explains *why* each fits. Triggered only when you press Enter on a natural-language description and local results look unsure, or explicitly via `?` / `refs ask`. | ~$0.0005 (capped at \$1/mo) |
 
-Combine free text with structured filters: `#collection` (or `collection:`), `course:`, `project:`, `term:`, `area:`, `in:`, `topic:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`).
+Combine free text with structured filters: `#collection` (or `collection:`), `course:`, `project:`, `term:`, `area:`, `in:`, `topic:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`.
 
 ### Reading status, reading log, queue & searchable PDF highlights
 - **4-state reading cycle** (`r`): `unread` (`○`) → `reading` (`◐`) → `skimmed` (`◔`) → `read` (`●`). Manual choices always win; otherwise `refs` detects reading progress automatically from your own PDF highlights, underlines, notes, and ink (marks on ≥30% of pages and ≥5 pages → *read*; ≥2 pages → *reading*; books >150 pages cap at *reading*). Configure your annotation author names under Settings (*"find names in my PDFs"*) so an instructor's or coauthor's markup never counts as yours.
@@ -188,7 +189,7 @@ Everything can be changed later under **settings** (`,`). Run `refs doctor` anyt
 |---|---|---|---|
 | `j` / `k` | Move down / up (`g` / `G` top / bottom) | `r` | Cycle reading status (`unread → reading → skimmed → read`) |
 | `/` | Focus search (`Esc` clears) | `q` / `Q` | Toggle queue / queue with a 1-line reason |
-| `⏎` / `o` | Open PDF in browser tab (`p` Preview, `f` Finder) | `n` | Edit reading note (Obsidian) |
+| `⏎` / `o` | Open PDF in browser tab (`p` Preview, `f` Finder, `A` its appendix) | `n` | Edit reading note (Obsidian) |
 | `a` | Add a paper (`Shift+Enter` also queues) | `y` / `b` | Copy citekey (project key first) / copy BibTeX |
 | `#` | Add paper or selection to a collection | `x` / `⌘A` | Multi-select rows (selection persists across searches) |
 | `F` / `C` / `u` | File to folder / Copy to folder / Undo | `.` | Context menu for paper or selection |

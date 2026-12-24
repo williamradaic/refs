@@ -81,13 +81,43 @@ export function backlinksHtml(backlinks) {
     `</div>`;
 }
 
+// A paper's appendices, under its files, with the box that adds one. The rows
+// are files (.loc), so they have the files' right-click menu.
+export function appendicesHtml(extras) {
+  const rows = extras.map((x) => {
+    const bits = [x.pages && `${x.pages} page${x.pages === 1 ? "" : "s"}`,
+      x.marks && `your marks on ${x.marked_pages} page${x.marked_pages === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+    return `<div class="loc" data-path="${esc(x.path)}">
+      <div>${esc(x.label)}${bits ? ` <span class="badge">· ${esc(bits)}</span>` : ""}</div>
+      <div class="path" title="${esc(x.path)}">${esc(x.path.split("/").pop())}</div>
+      <div class="acts">
+        <a class="act" href="/file?path=${encodeURIComponent(x.path)}" target="_blank">open</a>
+        <button class="act" data-open="${esc(x.path)}">preview.app</button>
+        <button class="act" data-reveal="${esc(x.path)}">finder</button>
+        <button class="act" data-appendix-off="${esc(x.path)}" title="file it as any other PDF">not an appendix</button>
+      </div><div class="picker" data-for="${esc(x.path)}"></div></div>`;
+  }).join("");
+  return `<div id="appendices"><div class="label">Appendices
+      <button class="act" data-appendix-add="1" style="margin-left:auto;text-transform:none;letter-spacing:0">+ add</button></div>
+    ${rows || `<p class="where">none</p>`}
+    <div id="appendix-form" hidden>
+      <div class="adder"><input id="appendix-link" placeholder="link to its PDF (Enter)" autocomplete="off" spellcheck="false" style="flex:1 1 24ch">
+        <button class="act" data-appendix-choose="1">choose a file…</button></div>
+      <p class="where">or drop the PDF here</p>
+      <input id="appendix-file" type="file" accept="application/pdf,.pdf" multiple hidden>
+    </div></div>`;
+}
+
 export function highlightsHtml(work, items, noteAvailable) {
   if (!items?.length) return "";
+  let section;
   const rows = items.map((h) => {
+    const heading = h.appendix !== section ? `<div class="where">${esc(h.appendix)}</div>` : "";
+    section = h.appendix;
     const dot = h.color ? `<span class="hldot" style="background:${esc(h.color)}"></span>` : "";
     const quote = h.quote ? `<span class="hlq">“${esc(h.quote)}”</span>` : "";
     const comment = h.comment ? `<div class="hlc">${esc(h.comment)}</div>` : "";
-    return `<div class="hlrow"><span class="hlp">p.${h.page}</span>${dot}<div class="hlbody">${quote}${comment}</div></div>`;
+    return `${heading}<div class="hlrow"><span class="hlp">p.${h.page}</span>${dot}<div class="hlbody">${quote}${comment}</div></div>`;
   }).join("");
   return `<div class="label">Highlights <span class="badge">(${items.length})</span>
       ${noteAvailable ? `<button class="act" data-hl-pull="1" style="margin-left:auto;text-transform:none;letter-spacing:0">pull into note</button>` : ""}
@@ -118,7 +148,40 @@ export function showRereadForm(defaultContext = "") {
   box.querySelector('input[name="note"]')?.focus();
 }
 
-let mergeTimer = null;
+// Search for a paper as you type; `draw` turns each hit into a line.
+function paperPicker(input, hits, skipId, draw) {
+  let timer = null;
+  input.focus();
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const q = input.value.trim();
+      if (!q) { hits.innerHTML = ""; return; }
+      const data = await get(`/api/search?q=${encodeURIComponent(q)}&view=all&scope=library&ask=off`);
+      const found = (data.items ?? []).filter((i) => i.work_id && i.work_id !== skipId).slice(0, 8);
+      hits.innerHTML = found.length ? found.map(draw).join("") : `<div class="where">no matching works</div>`;
+    }, 150);
+  });
+}
+
+// "this is an appendix of…": find the paper it belongs to. For a paper of its
+// own (`workId`) or for a PDF that is not one (`path`).
+export function openAppendixPicker({ workId = null, path = null }) {
+  const box = $("appendixpicker");
+  if (!box) return;
+  if (box.innerHTML) { box.innerHTML = ""; return; }
+  box.innerHTML = `<div class="picker" style="margin-top:6px">
+    <div class="where">Which paper is this the appendix of?${workId ? " It stops being a paper of its own; its collections and tags move there." : ""}</div>
+    <input class="pick" id="appendix-q" placeholder="search for the paper…" autocomplete="off" spellcheck="false"${path ? ` data-path="${esc(path)}"` : ""}>
+    <div id="appendix-hits"></div>
+  </div>`;
+  paperPicker($("appendix-q"), $("appendix-hits"), workId, (h) =>
+    `<div class="opt" data-appendix-pick="${esc(h.work_id)}">${hitLine(h)}</div>`);
+}
+
+const hitLine = (h) => `<span>${esc(h.title || h.citekey)}</span>
+  <span class="badge">${esc((h.authors?.[0] ?? "") + " " + (h.year ?? ""))} · @${esc(h.citekey)}</span>`;
+
 export function openMergePicker(workId) {
   const box = $("mergepicker");
   if (!box) return;
@@ -128,23 +191,8 @@ export function openMergePicker(workId) {
     <input class="pick" id="merge-q" placeholder="search the duplicate paper to absorb…" autocomplete="off" spellcheck="false">
     <div id="merge-hits"></div>
   </div>`;
-  const input = $("merge-q");
-  input.focus();
-  input.addEventListener("input", () => {
-    clearTimeout(mergeTimer);
-    mergeTimer = setTimeout(async () => {
-      const q = input.value.trim();
-      if (!q) { $("merge-hits").innerHTML = ""; return; }
-      const data = await get(`/api/search?q=${encodeURIComponent(q)}&view=all&scope=library&ask=off`);
-      const hits = (data.items ?? []).filter((i) => i.work_id && i.work_id !== workId).slice(0, 8);
-      $("merge-hits").innerHTML = hits.length
-        ? hits.map((h) => `<div class="opt" data-merge-drop="${esc(h.work_id)}">
-            <span>${esc(h.title || h.citekey)}</span>
-            <span class="badge">${esc((h.authors?.[0] ?? "") + " " + (h.year ?? ""))} · @${esc(h.citekey)}</span>
-          </div>`).join("")
-        : `<div class="where">no matching works</div>`;
-    }, 150);
-  });
+  paperPicker($("merge-q"), $("merge-hits"), workId, (h) =>
+    `<div class="opt" data-merge-drop="${esc(h.work_id)}">${hitLine(h)}</div>`);
 }
 
 export async function saveQueueNote(workId, note) {

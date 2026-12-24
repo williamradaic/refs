@@ -63,6 +63,7 @@ select the view). Never capture your real library for them.
 | `index.py`, `embed.py` | the SQLite index (a rebuildable cache) and semantic search |
 | `extract.py`, `llm.py`, `resolve.py`, `pipeline.py` | reading a PDF: text and identifiers, Claude Haiku's transcription, registry lookup, status |
 | `works.py`, `records.py` | works (one per paper) and read records, the JSON files kept in the library |
+| `appendices.py` | online appendices: recognising one, finding its paper, attaching and detaching by hand |
 | `ingest.py`, `watch.py` | read new PDFs; follow the folders (FSEvents) |
 | `budget.py` | the reading ledger, the monthly limit, approval of large batches |
 | `reading.py`, `notes.py` | read status from your markup; Obsidian notes |
@@ -105,6 +106,18 @@ The rule: the model never authors a bibliographic fact.
 
 Known gap: many pre-2000 articles (old *AER* issues on JSTOR, for instance)
 have no usable registry record and end as extracted or needs-review.
+
+### Appendices
+
+A work file lists its appendices apart from its `files`, in `appendices`
+(content hash → label, who filed it). So whatever goes through `files` (the
+record, the copies review, read status) never sees them. The index gives an
+appendix's row the paper's `work_id` and its label in `files.appendix`: **a query
+on `files.work_id` that means the paper itself needs `appendix IS NULL`**. An
+appendix has no search row; its file name and your highlights in it are part of
+the paper's. `works.sync` files the ones `appendices.detect` recognises; one that
+is already a work by itself is left there, and the page offers to attach it.
+`user.not_appendices` holds the files you said are not appendices.
 
 ## Where things live
 

@@ -9,7 +9,7 @@ import { showSettings, wireSettingsEvents } from "./js/settings.js";
 import { maybeOnboard } from "./js/onboarding.js";
 import {
   READ_ORDER, readingStripHtml, tagsSectionHtml, backlinksHtml, highlightsHtml,
-  showRereadForm, openMergePicker, saveQueueNote,
+  showRereadForm, openMergePicker, openAppendixPicker, appendicesHtml, saveQueueNote,
 } from "./js/detail_extras.js";
 
 const state = {
@@ -90,7 +90,8 @@ const COLUMNS = {
                const hint = showQueueHint
                  ? `<span class="qhint">— ${esc([i.queue_note, i.queue_for && `#${i.queue_for}`].filter(Boolean).join(" · "))}</span>`
                  : i.why ? `<span class="qhint">✦ ${esc(i.why)}</span>` : "";
-               return `<span class="ti left">${esc(text)}${hint}</span>`; } },
+               const extra = i.has_appendix ? `<span class="apx" title="has an appendix (A opens it)">+appendix</span>` : "";
+               return `<span class="ti left">${esc(text)}${extra}${hint}</span>`; } },
   abbr:    { label: "journal", width: 9,  cls: "ab", sort: (i) => (i.abbr ?? i.venue_label ?? last).toLowerCase(),
              text: (i) => i.abbr ?? i.venue_label ?? "" },
   venue:   { label: "publication", name: "publication", width: 22, cls: "ve",
@@ -1087,7 +1088,7 @@ async function drawDetail() {
   const token = ++detailToken;        // ignore a slow answer for a row we already left
 
   // Full metadata (first names, volume, pages, BibTeX, highlights, backlinks) exists only for works.
-  let work = null, bibtex = "", noteData = null, copies = [], hlItems = [], backlinks = [];
+  let work = null, bibtex = "", noteData = null, copies = [], hlItems = [], backlinks = [], extras = [], parent = null;
   if (item.work_id) {
     const controller = new AbortController();
     detailAbort = controller;
@@ -1101,6 +1102,7 @@ async function drawDetail() {
     if (token !== detailToken) return;
     work = data.work; bibtex = data.bibtex; noteData = data.note;
     copies = data.copies ?? []; hlItems = data.highlights ?? []; backlinks = data.backlinks ?? [];
+    extras = data.appendices ?? []; parent = data.appendix_of;
   }
   const copyAt = Object.fromEntries(copies.map((c) => [c.path, c]));
   const meta = work?.meta ?? {};
@@ -1127,12 +1129,18 @@ async function drawDetail() {
   keyBits.push(firstPath
     ? `<a class="act" href="/file?path=${encodeURIComponent(firstPath)}" target="_blank">pdf</a><kbd>⏎</kbd>`
     : `<span class="faint">no pdf</span>`);
+  if (extras.length) keyBits.push(`<a class="act" href="/file?path=${encodeURIComponent(extras[0].path)}" target="_blank" title="${
+    esc(extras.map((x) => x.label).join(", "))}">appendix</a><kbd>A</kbd>`);
   head += `<p class="keyline">${keyBits.map((b) => `<span>${b}</span>`).join("")}</p>`;
   if (work) head += readingStripHtml(item, work);
   // A record that wants a decision says so above the tabs, whichever is open.
   if (status === "needs-review") {
     head += `<div class="banner bad">! needs review · the PDF's metadata and the best registry match disagree
       <button class="act" data-tab="4">see the record <kbd>4</kbd></button></div>`;
+  }
+  if (parent) {
+    head += `<div class="banner">this looks like the appendix of ${esc(parent.title)} (@${esc(parent.citekey)})
+      <button class="act" data-appendix-to="${esc(parent.id)}" data-name="@${esc(parent.citekey)}">file it there</button></div>`;
   }
 
   const tab = { 1: "", 2: "", 3: "", 4: "" };
@@ -1188,6 +1196,8 @@ async function drawDetail() {
     }
   }
 
+  if (work) html += appendicesHtml(extras);
+
   // The overview ends with the record in one line: its status and source, when
   // it came in, and the way to the rest.
   const source = meta.source ? (meta.source === "pdf" ? "read from the pdf" : `via ${meta.source}`) : "";
@@ -1223,8 +1233,9 @@ async function drawDetail() {
         ? `<button class="act" data-act="revert">undo my edits</button>` : ""}
       <button class="act" data-act="copy-link">copy link</button>
       <button class="act" data-act="merge">merge into…</button>
+      ${item.locations.length ? `<button class="act" data-act="appendix-of" title="this is not a paper of its own: file it with the paper it belongs to">appendix of…</button>` : ""}
       <button class="act danger-act" data-act="remove">remove…</button>
-    </div><div id="editor"></div><div id="mergepicker"></div>`;
+    </div><div id="editor"></div><div id="mergepicker"></div><div id="appendixpicker"></div>`;
   } else if (item.status && item.locations.length) {
     html += `<div class="acts" style="margin-top:6px">
       <button class="act" data-act="reread" title="Re-scan the PDF with Claude and refresh registry metadata">re-read pdf</button>
@@ -1257,7 +1268,7 @@ async function drawDetail() {
   };
   const usable = [1, 2, 3, 4].filter((n) => tab[n]);
   const on = usable.includes(detailTab) ? detailTab : 1;
-  html = head + `<nav class="dtabs" role="tablist">${usable.map((n) =>
+  html = head + (work ? "" : `<div id="appendixpicker"></div>`) + `<nav class="dtabs" role="tablist">${usable.map((n) =>
     `<button class="dtab${n === on ? " on" : ""}" role="tab" data-tab="${n}" aria-selected="${n === on}"><span class="k">${n}</span> ${labels[n]}</button>`).join("")}</nav>`;
   html += usable.map((n) => `<section class="dpanel${n === on ? " on" : ""}" data-panel="${n}" role="tabpanel">${tab[n]}</section>`).join("");
   // In triage, a record to review shows its choices above everything else.
@@ -1267,6 +1278,7 @@ async function drawDetail() {
   $("detail").innerHTML = html;
   $("detail").dataset.bibtex = bibtex;
   currentWork = work;
+  currentExtras = extras;
   if (work && noteData) {
     noteSaved[work.id] = { version: noteData.version, body: noteData.body };
     noteConflict.delete(work.id);    // freshly read: saves can go ahead again
@@ -1286,6 +1298,49 @@ function marksLine(copy, several) {
     <button class="act" data-pull="${esc(copy.path)}">bring them into the library copy</button>`;
   return line + `</div>`;
 }
+
+// --- appendices (appendices.py) --------------------------------------------------------
+// An online appendix is filed with its paper, never as a paper or a version.
+
+// Say that a PDF ({ path }) or a whole paper ({ other_id }) is an appendix of `workId`.
+async function attachAppendix(workId, what) {
+  const res = await post(`/api/work/${workId}/appendix`, what);
+  if (res.detail) { say(res.detail, 9000); return; }
+  say(`filed as an appendix of @${res.citekey}${res.absorbed ? ` (@${res.absorbed} still finds it)` : ""}`, 9000);
+  loadSidebar(); search(res.id);
+}
+
+async function detachAppendix(path) {
+  const res = await post(`/api/work/${currentWork.id}/appendix/remove`, { path });
+  if (res.detail) { say(res.detail, 9000); return; }
+  say(res.restored ? `@${res.restored} is a paper of its own again`
+    : res.now?.id === res.id ? "now a version of this paper, not its appendix"
+    : res.now ? `now filed as @${res.now.citekey}` : "no longer an appendix of this paper", 9000);
+  loadSidebar(); search(res.id);
+}
+
+async function renameAppendix(extra) {
+  const label = prompt("What to call this appendix:", extra.label)?.trim();
+  if (!label || label === extra.label) return;
+  const res = await post(`/api/work/${currentWork.id}/appendix/label`, { path: extra.path, label });
+  if (res.detail) { say(res.detail, 9000); return; }
+  renderDetail();
+}
+
+// PDFs chosen for, or dropped on, a paper's appendices.
+async function uploadAppendices(files, workId) {
+  for (const file of files) {
+    say(`adding ${file.name} …`, 0);
+    const upload = fetch(`/api/upload?name=${encodeURIComponent(file.name)}&appendix_of=${encodeURIComponent(workId)}`, {
+      method: "POST", headers: { "X-Refs": "1", "Content-Type": "application/pdf" }, body: file,
+    }).then((response) => response.json());
+    await follow(upload, file.name, { keepId: workId });
+  }
+}
+$("detail").addEventListener("change", (event) => {
+  if (event.target.id !== "appendix-file" || !currentWork) return;
+  uploadAppendices([...event.target.files], currentWork.id);
+});
 
 async function pullMarks(path) {
   const item = state.items[state.selected];
@@ -1390,6 +1445,7 @@ window.addEventListener("focus", async () => {
 });
 
 let currentWork = null;
+let currentExtras = [];             // its appendices on disk (appendices.py)
 
 function showEditor() {
   const meta = currentWork?.meta;
@@ -1476,6 +1532,12 @@ $("detail").addEventListener("keydown", async (event) => {
     if (item) { item.tags = res.tags; item.user_tags = res.user_tags; }
     say(`tagged "${val}"`);
     renderDetail();
+  } else if (event.target.id === "appendix-link" && event.key === "Enter" && currentWork) {
+    event.preventDefault();
+    const link = event.target.value.trim();
+    if (!/^https?:\/\//i.test(link)) { say("paste a direct link to the appendix's PDF"); return; }
+    say("adding the appendix …", 0);
+    follow(post("/api/add", { thing: link, appendix_of: currentWork.id }), "the appendix", { keepId: currentWork.id });
   } else if (event.target.id === "qnote" && event.key === "Enter" && currentWork) {
     event.preventDefault();
     event.target.blur();
@@ -1554,6 +1616,15 @@ $("detail").addEventListener("click", async (event) => {
       : `already in ${res.bib_file} as @${res.present?.[0]?.key ?? currentWork.citekey}`, 8000);
     renderDetail();
   }
+  else if (el.dataset.appendixTo && currentWork) attachAppendix(el.dataset.appendixTo, { other_id: currentWork.id });
+  else if (el.closest("[data-appendix-pick]")) {
+    const what = $("appendix-q")?.dataset.path;
+    attachAppendix(el.closest("[data-appendix-pick]").dataset.appendixPick,
+                   what ? { path: what } : { other_id: currentWork.id });
+  }
+  else if (el.dataset.appendixOff && currentWork) detachAppendix(el.dataset.appendixOff);
+  else if (el.dataset.appendixAdd) { const f = $("appendix-form"); f.hidden = !f.hidden; if (!f.hidden) $("appendix-link").focus(); }
+  else if (el.dataset.appendixChoose) $("appendix-file").click();
   else if (el.closest("[data-merge-drop]") && currentWork) {
     const otherId = el.closest("[data-merge-drop]").dataset.mergeDrop;
     if (!confirm(`Merge the selected duplicate work INTO @${currentWork.citekey}?\n\nIts files, collections, tags and reading history move here; its old citekey becomes an alias.`)) return;
@@ -1602,10 +1673,11 @@ $("detail").addEventListener("click", async (event) => {
     copyText(workLink(currentWork.id, state.collection), "copied direct link to this paper");
   }
   else if (el.dataset.act === "merge" && currentWork) openMergePicker(currentWork.id);
+  else if (el.dataset.act === "appendix-of" && currentWork) openAppendixPicker({ workId: currentWork.id });
   else if (el.dataset.act === "remove" && currentWork) {
-    const hasFiles = (state.items[state.selected]?.locations?.length ?? 0) > 0;
+    const hasFiles = (state.items[state.selected]?.locations?.length ?? 0) + currentExtras.length > 0;
     const msg = hasFiles
-      ? `Remove @${currentWork.citekey} from refs and move its PDF to the macOS Trash?\n\nIts record is archived under .refs/trash/ and the PDF can be dragged back from the Trash.`
+      ? `Remove @${currentWork.citekey} from refs and move its PDF${currentExtras.length ? " and appendices" : ""} to the macOS Trash?\n\nIts record is archived under .refs/trash/ and the PDF can be dragged back from the Trash.`
       : `Delete this stub (@${currentWork.citekey}) from refs?`;
     if (!confirm(msg)) return;
     const res = await post(`/api/work/${currentWork.id}/remove`, { trash_files: hasFiles });
@@ -1668,6 +1740,12 @@ async function act(name) {
   if (!item) return;
   const path = item.locations[0]?.path;
   if (name === "open" && path) window.open(`/file?path=${encodeURIComponent(path)}`, "_blank");
+  if (name === "appendix") {
+    await detailDone;
+    if (currentExtras.length && currentWork?.id === item.work_id) {
+      window.open(`/file?path=${encodeURIComponent(currentExtras[0].path)}`, "_blank");
+    } else say("this paper has no appendix; add one under Appendices in the overview");
+  }
   if (name === "preview" && path) post("/api/open", { path });
   if (name === "reveal" && path) post("/api/open", { path, reveal: true });
   if (name === "citekey" && item.citekey) {
@@ -1834,6 +1912,7 @@ window.addEventListener("drop", async (event) => {
   document.body.classList.remove("dropping");
   const files = [...event.dataTransfer.files].filter((f) => f.name.toLowerCase().endsWith(".pdf"));
   if (!files.length) { say("only PDF files can be added"); return; }
+  if (event.target.closest?.("#appendices") && currentWork) { uploadAppendices(files, currentWork.id); return; }
   for (const file of files) {
     say(`adding ${file.name} …`, 0);
     const into = state.collection ? `&to=${encodeURIComponent(state.collection)}` : "";
@@ -2954,6 +3033,7 @@ function rowMenu(row) {
     has && { label: "open", key: "⏎", run: () => act("open") },
     has && { label: "open in Preview", key: "p", run: () => act("preview") },
     has && { label: "show in Finder", key: "f", run: () => act("reveal") },
+    item.has_appendix && { label: "open the appendix", key: "A", run: after(() => act("appendix")) },
     has && !item.status && { label: "identify it now", run: () => identify(path) },
     SEP,
     w && { label: item.queued ? "take off the queue" : "put on the queue", key: "q", run: () => act("queue") },
@@ -2977,6 +3057,11 @@ function rowMenu(row) {
     SEP,
     w && !marks && { label: "write a note", key: "n", run: after(focusNote) },
     w && !marks && { label: "edit the record", run: after(showEditor) },
+    w && !marks && { label: "add an appendix…", run: after(() => {
+      showTab(1); $("appendix-form").hidden = false; $("appendix-link").focus(); }) },
+    has && !marks && { label: "this is an appendix of…", run: after(() => {
+      if (w) showTab(4);
+      openAppendixPicker(w ? { workId: w } : { path }); }) },
     has && (w || item.status) && { label: "re-read PDF", run: after(() => {
       const hasOverrides = Boolean(currentWork?.id === w && currentWork?.user?.overrides && Object.keys(currentWork.user.overrides).length);
       rereadPdfs(w
@@ -3184,6 +3269,7 @@ function fileMenu(el) {
   const path = el.dataset.path, item = state.items[state.selected];
   const several = (item?.locations.length ?? 0) > 1;
   const name = path.split("/").pop();
+  const extra = currentExtras.find((x) => x.path === path);
   return { title: name, items: [
     { label: "open", run: () => window.open(`/file?path=${encodeURIComponent(path)}`, "_blank") },
     { label: "open in Preview", run: () => post("/api/open", { path }) },
@@ -3191,12 +3277,16 @@ function fileMenu(el) {
     SEP,
     { label: "file to…", run: () => openPicker([path], "move") },
     { label: "copy to…", run: () => openPicker([path], "copy") },
+    extra && { label: "call it something else…", run: () => renameAppendix(extra) },
+    extra && { label: "not an appendix of this paper", run: () => detachAppendix(path) },
+    !extra && several && item?.work_id && { label: "this file is the paper's appendix",
+      run: () => attachAppendix(item.work_id, { path }) },
     el.querySelector("[data-pull]") && { label: "bring its marks into the library copy", run: () => pullMarks(path) },
     SEP,
     { label: "copy the file name", run: () => copyText(name, `copied ${name}`) },
     SEP,
     { label: "move this copy to the Trash…", danger: true,
-      off: !several && "the only copy: refs never trashes the last one", run: () => trashCopy(path) },
+      off: (extra ? currentExtras.filter((x) => x.hash === extra.hash).length < 2 : !several) && "the only copy: refs never trashes the last one", run: () => trashCopy(path) },
   ] };
 }
 
@@ -3443,6 +3533,7 @@ const HELP = `keys
   right-click          a menu for whatever is under the pointer: a paper, a course or project,
                        a term, a column header, a file, a tag
   enter  or  o         open the pdf in a new tab
+  A                    open its appendix
   p                    open in Preview
   f                    show in Finder
   F                    file to… (move the PDF into a course or project folder)
@@ -3495,6 +3586,7 @@ search filters
   author:smith   year:2019   course:101   project:thesis
   tag:theory    kind:book   status:needs-review   topic:demand
   read:read     read:skimmed   read:reading   read:unread   queued:yes
+  has:appendix  (papers with an online appendix)
 
   with words typed, the list is ranked by match (a column click sorts instead):
   =  matched your words    ≈  found by meaning    ✦  Haiku's pick, its reason under the title
@@ -3541,6 +3633,7 @@ document.addEventListener("keydown", async (event) => {
   else if (key === "Enter" || key === "o") act("open");
   else if (key === "." || (key === "F10" && event.shiftKey)) { event.preventDefault(); rowMenuFromKeys(); }
   else if (key === "F10") { event.preventDefault(); openBar("File", true); }
+  else if (key === "A") act("appendix");
   else if (key === "p") act("preview");
   else if (key === "f") act("reveal");
   else if (key === "F" || key === "C") {
