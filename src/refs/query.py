@@ -9,7 +9,7 @@ Three questions, answered from the words alone (no model, no index):
                     ("IO paper on ice cream") rather than a lookup ("blp 1995")?
 
 ask.py uses sentence_like() as the first of its two signals for sending a
-search to Haiku; index.py uses abbreviation() and is_lookup() to shape the search.
+search to the model (ask.py); index.py uses abbreviation() and is_lookup() to shape the search.
 """
 
 from __future__ import annotations

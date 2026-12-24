@@ -106,13 +106,13 @@ const COLUMNS = {
   in_refs: { label: "in refs", name: "added to refs", width: 10, cls: "da", sort: (i) => i.in_refs_at ?? -Infinity,
              text: (i) => i.in_refs ?? "" },
 };
-// How a search result was found: = your words, ≈ meaning, ✦ Haiku's pick.
+// How a search result was found: = your words, ≈ meaning, ✦ the AI's pick.
 // Only listed while you search with words (visibleColumns); sorting by it is
 // the search's own ranking.
 COLUMNS.mt = { label: "≈", name: "how it matched", width: 1, fixed: true, align: "center",
   sort: (i) => state.raw?.indexOf(i) ?? 0,
   cell: (i) => {
-    const [glyph, tip] = i.why ? ["✦", `Haiku: ${i.why}`]
+    const [glyph, tip] = i.why ? ["✦", `${aiName()}: ${i.why}`]
       : i.match === "meaning" ? ["≈", "found by meaning: none of your words is in it"]
       : i.match === "both" ? ["=", "matched your words, and by meaning"]
       : i.match === "words" ? ["=", "matched your words"] : ["", ""];
@@ -590,7 +590,7 @@ let searchAbort = null;
 const COLLATOR = new Intl.Collator();
 
 // `ask`: "off" while typing (local search only, instant); "auto" on Enter, which
-// lets the server ask Haiku when the query reads like a description and the
+// lets the server ask the AI when the query reads like a description and the
 // local results look unsure, or when it starts with "?".
 async function search(keepId = null, ask = "off") {
   const token = ++listToken;
@@ -611,14 +611,14 @@ async function search(keepId = null, ask = "off") {
   if (state.context) parts.push(state.context === "dump" ? "area:dump" : `in:${state.context}`);
   if (state.tag) parts.push(`tag:${state.tag.replace(/\s+/g, "-")}`);
   if (state.query) parts.push(state.query);
-  // The typed query goes first, so a leading "?" (always ask Haiku) stays leading.
+  // The typed query goes first, so a leading "?" (always ask the AI) stays leading.
   if (state.query) parts.unshift(parts.pop());
   const url = `/api/search?q=${encodeURIComponent(parts.join(" "))}&view=${state.view}` +
     `&scope=${state.scope}&ask=${ask}`;
   const controller = new AbortController();
   searchAbort = controller;
-  // Asking Haiku takes a few seconds: say so if the answer is slow to come.
-  const waiting = ask !== "off" && setTimeout(() => say("asking Haiku …", 0), 400);
+  // Asking the AI takes a few seconds: say so if the answer is slow to come.
+  const waiting = ask !== "off" && setTimeout(() => say(`asking ${aiName()} …`, 0), 400);
   let data;
   try {
     data = await get(url, controller.signal);
@@ -639,7 +639,7 @@ async function search(keepId = null, ask = "off") {
   // The main list ends with the PDFs not identified yet, so none is out of sight.
   const main = state.view === "all" && !state.collection && !state.context && !state.tag;
   state.unidentified = main ? data.unidentified ?? null : null;
-  state.asked = Boolean(data.asked);      // Haiku chose this order: keep it unsorted
+  state.asked = Boolean(data.asked);      // the AI chose this order: keep it unsorted
   if (data.error) say(data.error);
   else if (data.message) say(`✦ ${data.message}`, 9000);
   else if (ask !== "off") say("");
@@ -716,12 +716,12 @@ function unidentifiedHead(u) {
   if (busy) text = "refs is working on this now.";
   else if (u.key) {
     text = `refs knows ${u.total === 1 ? "this PDF" : "these PDFs"} only by file name.`;
-    button = `<button class="act" data-unid="all">identify ${them} with Claude (${cost})</button>`;
+    button = `<button class="act" data-unid="all">identify ${them} with ${esc(aiName())} (${cost})</button>`;
   } else if (u.untried) {
     text = `refs knows ${u.total === 1 ? "this PDF" : "these PDFs"} only by file name.`;
     button = `<button class="act" data-unid="all">look ${them} up by printed DOI, arXiv or NBER number (free)</button>`;
   } else {
-    text = `${u.total === 1 ? "It prints" : "They print"} no DOI, arXiv or NBER number refs could match. With an Anthropic API key, Claude can read ${them} (${cost}).`;
+    text = `${u.total === 1 ? "It prints" : "They print"} no DOI, arXiv or NBER number refs could match. With an API key, ${esc(aiName())} can read ${them} (${cost}).`;
     button = `<button class="act" data-unid="key">add a key</button>`;
   }
   if (!u.watching && button && !button.includes(`"key"`)) button = `Run <code>refs process --all</code> to identify ${them}.`;
@@ -762,7 +762,7 @@ function renderList() {
   const unid = state.unidentified, firstUnid = unid ? items.length - unid.items.length : -1;
   $("count").textContent = `${unid ? firstUnid : items.length} ${state.scope === "all" ? "items" : "works"}${
     unid?.matching ? ` · ${unid.matching.toLocaleString()} not identified` : ""}${
-    state.asked ? " · ✦ ranked by Haiku" : ranked ? " · ranked by match" : ""}`;
+    state.asked ? ` · ✦ ranked by ${aiName()}` : ranked ? " · ranked by match" : ""}`;
   const main = state.view === "all" && !state.collection && !state.context && !state.tag;
   const ws = renderCollectionBar(state)
     + (main && !state.query ? blockedHtml(watchStatus?.blocked, watchStatus?.program) : "");
@@ -1011,7 +1011,7 @@ function renderBatch() {
       <button class="act" data-batch="queue">queue all</button>
       <button class="act" data-batch="read">mark read</button>
       <button class="act" data-batch="reread" ${withPdf.length ? "" : "disabled"}
-        title="Re-scan selected PDFs with Claude and refresh registry metadata">re-read pdfs${withPdf.length && withPdf.length < items.length ? ` (${withPdf.length})` : ""}</button>
+        title="Re-scan selected PDFs with the AI and refresh registry metadata">re-read pdfs${withPdf.length && withPdf.length < items.length ? ` (${withPdf.length})` : ""}</button>
       <button class="act" data-batch="clear">clear</button>
     </div><div class="picker" id="batchpicker"></div>`;
   html += `<div class="label">Selected</div>`;
@@ -1312,7 +1312,7 @@ async function drawDetail() {
     html += `<div class="acts" style="margin-top:6px">
       <button class="act" data-act="edit">edit</button>
       ${item.locations.length
-        ? `<button class="act" data-act="reread" title="Re-scan the PDF with Claude and refresh registry metadata">re-read pdf</button>` : ""}
+        ? `<button class="act" data-act="reread" title="Re-scan the PDF with the AI and refresh registry metadata">re-read pdf</button>` : ""}
       ${["needs-review", "extracted", "imported"].includes(status === "no-file" ? meta.status : status)
         ? `<button class="act" data-act="confirm">accept as is</button>` : ""}
       ${work.user?.overrides && Object.keys(work.user.overrides).length
@@ -1324,7 +1324,7 @@ async function drawDetail() {
     </div><div id="editor"></div><div id="mergepicker"></div><div id="appendixpicker"></div>`;
   } else if (item.status && item.locations.length) {
     html += `<div class="acts" style="margin-top:6px">
-      <button class="act" data-act="reread" title="Re-scan the PDF with Claude and refresh registry metadata">re-read pdf</button>
+      <button class="act" data-act="reread" title="Re-scan the PDF with the AI and refresh registry metadata">re-read pdf</button>
     </div>`;
   }
 
@@ -1822,9 +1822,9 @@ async function rereadPdfs({ workIds = [], paths = [], hasOverrides = false, labe
     if (!confirm("This paper has manual edits, which normally override automatic metadata.\n\nRe-read the PDF and replace your manual edits with freshly scanned metadata?")) return;
     clearOverrides = true;
   } else if (total > 1) {
-    const est = Math.max(0.01, total * 0.002).toFixed(2);
+    const est = Math.max(0.01, total * 2 * aiPerPdf()).toFixed(2);
     const skipNote = skipped ? `\n(${skipped} selected ${skipped === 1 ? "paper has" : "papers have"} no PDF and will be skipped.)` : "";
-    if (!confirm(`Re-read ${total} PDFs with Claude & registries (about $${est}) to repopulate their metadata?${skipNote}\n\nCitekeys, collections, reading log, notes and any manual edits are kept.`)) return;
+    if (!confirm(`Re-read ${total} PDFs with ${aiName()} & registries (about $${est}) to repopulate their metadata?${skipNote}\n\nCitekeys, collections, reading log, notes and any manual edits are kept.`)) return;
   }
   const what = label || (total === 1 ? "PDF" : `${total} PDFs`);
   say(`re-reading ${what} …`, 0);
@@ -2178,7 +2178,7 @@ function drawInboxDetail() {
     <p class="where" style="margin-top:8px">A PDF is <b>moved</b> into the library, except from a folder shared with
     coauthors or managed by another tool (a course site's sync folder): those are <b>copied</b>, so the original
     stays. Named like the library's other files when its record is checked. <kbd>u</kbd> undoes.
-    A PDF refs never read is read first (about $0.001), then filed.</p>`;
+    A PDF refs never read is read first (${aiCost()}), then filed.</p>`;
   $("detail").querySelector("input[name=inboxinto]").addEventListener("input", (event) => {
     state.inboxInto = event.target.value;
   });
@@ -2220,7 +2220,7 @@ function drawDownloadsDetail() {
     <div class="adder" style="margin-top:6px"><input name="dlinto" value="${esc(state.dlInto ?? "")}"
       placeholder="and put them in: #220a #bets (optional)" spellcheck="false" autocomplete="off"></div>
     <div class="picker" id="dlpicker"></div>
-    <p class="where" style="margin-top:8px">Each one is then read like any new paper (about $0.001 a PDF).
+    <p class="where" style="margin-top:8px">Each one is then read like any new paper (${aiCost()} a PDF).
     A PDF refs already has, byte for byte, is left in Downloads.</p>
     <p class="where" style="margin-top:8px"><b>paper</b> and <b>maybe</b> come from what is printed in
     the PDF (an identifier, an abstract, references, its length), read on this Mac; nothing is sent
@@ -3717,7 +3717,7 @@ search filters
   has:appendix  (papers with an online appendix)
 
   with words typed, the list is ranked by match (a column click sorts instead):
-  =  matched your words    ≈  found by meaning    ✦  Haiku's pick, its reason under the title
+  =  matched your words    ≈  found by meaning    ✦  the AI's pick, its reason under the title
 
 reading
 
@@ -3903,10 +3903,14 @@ function renderNotice(status) {
 // --- the watcher's status: header chip, progress bar, details panel ----------------------
 
 let watchStatus = null;           // the last /api/changes answer (null: no answer)
+let aiInUse = null;               // the AI service in use: {name, company, model, per_pdf} (providers.py)
+const aiName = () => aiInUse?.name ?? "the AI";
+const aiPerPdf = () => aiInUse?.per_pdf ?? 0.001;
+const aiCost = () => (aiPerPdf() < 0.0001 ? "under $0.0001" : `about $${Number(aiPerPdf().toPrecision(1))}`);
 
 const STAGES = {
   scanning: "scanning folders", zotero: "bringing in your Zotero library", indexing: "updating the search index",
-  reading: "reading with Claude", identifiers: "looking up printed identifiers", filing: "filing and renaming",
+  reading: "reading with the AI", identifiers: "looking up printed identifiers", filing: "filing and renaming",
 };
 const OUTCOME = {   // glyph and word for each entry of the activity list
   read: ["■", "read"], review: ["◧", "review"], failed: ["✗", "failed"],
@@ -3934,6 +3938,7 @@ function stageNumbers(p, now) {
 
 function renderWatch(status) {
   watchStatus = status;
+  if (status?.ai) aiInUse = status.ai;
   const chip = $("watch"), bar = $("watchbar");
   const p = status?.progress;
   chip.classList.toggle("busy", Boolean(p));

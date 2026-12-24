@@ -87,3 +87,9 @@ export function copyBibtex(ids) {
     .then((entries) => entries.filter(Boolean).join("\n"));
   copyText(text, `copied BibTeX for ${ids.length === 1 ? "1 paper" : `${ids.length} papers`}`);
 }
+
+// What to know about an AI service before sending it your papers.
+export const aiNote = (provider) => ({
+  google: `<p class="where">On Google's free tier, Google may use what it is sent to improve its products. With billing on, it does not.</p>`,
+  openrouter: `<p class="where">refs asks OpenRouter to use only hosts that do not keep what they are sent.</p>`,
+}[provider] ?? "");

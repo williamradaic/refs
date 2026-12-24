@@ -54,7 +54,7 @@ function drawImport(ctx) {
     <div class="dlopts" style="margin-top:8px">
       <label>into #<input id="imp-coll" class="imp-inline" value="${esc(imp.collection)}" placeholder="e.g. 220a or bets" spellcheck="false"></label>
       <label><input type="checkbox" id="imp-queue"${imp.queue ? " checked" : ""}> add to queue</label>
-      <label><input type="checkbox" id="imp-llm"${imp.useLlm ? " checked" : ""}> parse plain-text syllabus with Claude</label>
+      <label><input type="checkbox" id="imp-llm"${imp.useLlm ? " checked" : ""}> parse plain-text syllabus with the AI</label>
       <label><input type="checkbox" id="imp-oa"${imp.downloadOa ? " checked" : ""}> download open-access PDFs</label>
     </div>
     <div class="acts" style="margin-top:10px">
@@ -73,7 +73,7 @@ function drawImport(ctx) {
     </div>`;
     html += troubleHtml(prev);
     if (!prev.items.length) {
-      html += `<div class="empty">Nothing parseable found in that text. Try ticking "parse plain-text syllabus with Claude" for free-form syllabi.</div>`;
+      html += `<div class="empty">Nothing parseable found in that text. Try ticking "parse plain-text syllabus with the AI" for free-form syllabi.</div>`;
     } else {
       for (const item of prev.items) {
         const [badge, cls] = STATUS_LABEL[item.status] ?? [item.status, ""];

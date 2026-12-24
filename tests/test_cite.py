@@ -140,7 +140,7 @@ def lib(tmp_path, monkeypatch):
     monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
-    monkeypatch.setattr(keys, "get_api_key", lambda: None)
+    monkeypatch.setattr(keys, "get_api_key", lambda *_: None)
     cfg = config.load()
     ids = [works.create_stub(cfg, record, None)["id"] for record in (NBER, COLONIAL)]
     with index.connect(cfg) as conn:

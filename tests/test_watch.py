@@ -46,7 +46,7 @@ def lib(tmp_path, monkeypatch):
         return read
 
     monkeypatch.setattr(pipeline, "process_file", fake_process)
-    monkeypatch.setattr(llm, "client", lambda: object())
+    monkeypatch.setattr(llm, "client", lambda cfg: object())
 
     class Lib:
         def __init__(self):

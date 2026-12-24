@@ -25,7 +25,7 @@ def mac(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "is_loaded", lambda: False)
     monkeypatch.setattr(service, "uninstall", lambda: service.PLIST.unlink())
     stored = {"key": "sk-ant-test"}
-    monkeypatch.setattr(keys, "get_api_key", lambda: stored.get("key"))
+    monkeypatch.setattr(keys, "get_api_key", lambda p="anthropic": stored.get("key") if p == "anthropic" else None)
     monkeypatch.setattr("keyring.delete_password", lambda s, a: stored.pop("key"))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     mac.home, mac.library, mac.support, mac.stored = home, library, support, stored

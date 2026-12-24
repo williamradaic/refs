@@ -27,7 +27,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import config, notes
+from . import config, notes, providers
 
 HEADER = """\
 # refs settings. Only the keys set here override the defaults in
@@ -48,6 +48,7 @@ class Field:
     help: str
     kind: str        # library | folders | folder | local | names | globs | rules | notes | text | number | choice | authors
     choices: list[str] = field(default_factory=list)
+    labels: dict[str, str] = field(default_factory=dict)   # what the page calls a choice, if not itself
     placeholder: str = ""
 
 
@@ -56,7 +57,7 @@ FIELDS = [
           help="The folder refs indexes, usually your Dropbox. Every other folder below is inside it."),
     Field("roots", "Library", "Watched folders", kind="folders",
           help="Folders scanned for PDFs, with everything inside them. New PDFs in them are read "
-               "as set under AI (about $0.001 each), so adding a large folder can cost a few dollars."),
+               "as set under AI (about $0.001 each with Claude Haiku), so adding a large folder can cost a few dollars."),
     Field("inboxes", "Library", "Inbox folders", kind="folders",
           help="Folders refs lists but does not index, such as course folders or a course "
                "site's sync folder. The Inbox view shows the papers in them that the library "
@@ -79,7 +80,7 @@ FIELDS = [
           help="Folders or files never read, indexed or sent anywhere: visa, tax or insurance "
                "paperwork that sits inside a watched folder."),
     Field("no_llm", "Private", "Never sent to the AI", kind="folders",
-          help="Indexed and searchable, but their text never goes to Anthropic (confidential "
+          help="Indexed and searchable, but their text never goes to an AI service (confidential "
                "manuscripts you referee, for example)."),
     Field("ignore_dirs", "Private", "Folder names skipped everywhere", kind="names",
           placeholder="e.g. admin", help="Any folder with one of these names, at any depth, is skipped."),
@@ -108,15 +109,27 @@ FIELDS = [
           placeholder="e.g. ~/research/*/main.bib",
           help='refs learns the keys your projects use for its papers (read only). "~/..." is a '
                "path on this Mac, anything else is inside the library folder; ** = any depth."),
+    Field("ai_provider", "AI", "Service", kind="choice", choices=list(providers.PROVIDERS),
+          labels={p.id: p.label for p in providers.PROVIDERS.values()},
+          help="Whose model reads your papers and helps with unsure searches, on your own API key "
+               "for it. Papers already read stay as they are."),
+    Field("ai_model", "AI", "Model", kind="text",
+          help="Empty = the small, low-cost model refs picks for the service. Another one must accept "
+               "a JSON schema, and images if you have scanned PDFs."),
+    Field("read_effort", "AI", "Effort for reading", kind="choice", choices=providers.EFFORTS,
+          help="How hard the model thinks about each PDF. More costs more and is slower. "
+               "`refs compare` tries the levels on some of your own papers."),
+    Field("ask_effort", "AI", "Effort for searching", kind="choice", choices=providers.EFFORTS,
+          help="The same, for ranking the results of an unsure search. You wait for this one."),
     Field("auto_process", "AI", "Read new PDFs", kind="choice", choices=["all", "dump", "none"],
           help='"all": any new PDF in a watched folder; "dump": only those in the quick-add '
                'folder; "none": leave it to `refs process`.'),
     Field("read_monthly_cap", "AI", "Monthly limit for reading ($)", kind="number",
-          help="What reading new PDFs on its own may spend in a month (about $0.001 a PDF). "
+          help="What reading new PDFs on its own may spend in a month. "
                "Papers you add yourself are always read; more than 25 new PDFs at once wait "
                "for your OK on the page."),
-    Field("ask", "AI", "Ask Claude when a search is unsure", kind="choice", choices=["auto", "never"],
-          help="About $0.0005 a question; it sees titles, authors and summaries, never notes."),
+    Field("ask", "AI", "Ask the AI when a search is unsure", kind="choice", choices=["auto", "never"],
+          help="About half the cost of reading a PDF; it sees titles, authors and summaries, never notes."),
     Field("ask_monthly_cap", "AI", "Monthly limit for asking ($)", kind="number",
           help="Once reached, searches stay local until next month."),
     Field("embedding_model", "AI", "Search model", kind="choice", choices=EMBEDDING_MODELS,
@@ -165,7 +178,8 @@ def current(cfg: config.Config | None = None, path: Path | None = None) -> dict:
         "file": _home(path),
         "file_exists": path.is_file(),
         "not_set_up": config.not_set_up(cfg),
-        "api_key": api_key_status(),
+        "ai": providers.of(cfg).about(),
+        "ai_services": ai_services(cfg),
         "openalex": openalex(),
         "notes_folders": [f"{v}/{NOTES_IN_VAULT}" for v in obsidian_vaults()],
         "fields": [{**asdict(f), "value": _value(cfg, f.key),
@@ -174,12 +188,23 @@ def current(cfg: config.Config | None = None, path: Path | None = None) -> dict:
     }
 
 
-def api_key_status() -> str:
-    """"set" (in the Keychain), "environment" (ANTHROPIC_API_KEY) or "missing"."""
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return "environment"
+def api_key_status(cfg: config.Config) -> str:
+    """Of the chosen AI service: "set" (in the Keychain), "environment" or "missing"."""
     from . import keys
-    return "set" if keys.get_api_key() else "missing"
+    return keys.api_key_status(cfg.ai_provider)
+
+
+def ai_services(cfg: config.Config) -> list[dict]:
+    """Every AI service as the page offers it, with what reading a PDF costs there."""
+    from . import keys
+    out = []
+    for p in providers.PROVIDERS.values():
+        chosen = p.id == cfg.ai_provider
+        choice = providers.of(cfg) if chosen else providers.Choice(p, p.model)
+        out.append({**choice.about(), "label": p.label, "default_model": p.model,
+                    "models": list(p.prices), "key_page": p.key_page, "key_env": p.key_env,
+                    "key_prefix": p.key_prefix, "key": keys.api_key_status(p.id)})
+    return out
 
 
 def openalex() -> dict:
@@ -308,6 +333,8 @@ def normalize(key: str, value, root: Path):
         return value
 
     text = str(value).strip()                    # kind == "text"
+    if key == "ai_model" and any(c.isspace() for c in text):
+        raise SettingError(key, "a model's name has no spaces, like claude-haiku-5-5")
     if key == "library_proxy" and text and not text.lower().startswith("https://"):
         raise SettingError(key, "a proxy address starts with https://")
     if key == "contact_email" and text and "@" not in text:
@@ -352,6 +379,10 @@ def save(changes: dict, path: Path | None = None) -> config.Config:
     for key, value in changes.items():
         if key != "dropbox_root":
             clean[key] = normalize(key, value, root)
+
+    # A model belongs to its service: another service starts with its own default.
+    if clean.get("ai_provider", before.ai_provider) != before.ai_provider and "ai_model" not in clean:
+        clean["ai_model"] = ""
 
     # The quick-add folder is always watched: a paper saved there must be found.
     # (It is created below if new, so it need not exist yet.)

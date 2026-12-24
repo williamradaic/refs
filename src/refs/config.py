@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
-from . import contexts
+from . import contexts, providers
 
 
 def _macos_full_name() -> str:
@@ -97,7 +97,17 @@ DEFAULTS: dict = {
     # into a vector. Changing it re-embeds the library at the next scan (about
     # a minute). "BAAI/bge-base-en-v1.5" is the larger, somewhat better option.
     "embedding_model": "BAAI/bge-small-en-v1.5",
-    # Asking Haiku (ask.py) to rank candidates for a search that reads like a
+    # Whose model reads papers and ranks searches (providers.py): "anthropic",
+    # "openai", "google" or "openrouter", on your own key for it.
+    "ai_provider": providers.DEFAULT,
+    # A model of that service. "" = the small, cheap one refs picks for it.
+    "ai_model": "",
+    # How hard the model thinks, "low", "medium" or "high": more costs more and
+    # takes longer. `refs compare` measures the difference on your own papers:
+    # with Haiku 5.5, all three levels got 20 of 20 titles and author lists right.
+    "read_effort": "low",
+    "ask_effort": "low",
+    # Asking the model (ask.py) to rank candidates for a search that reads like a
     # description ("IO paper on ice cream"). "auto" = only when the local
     # results look unsure, or when the query starts with "?"; "never" = never.
     "ask": "auto",
@@ -156,6 +166,10 @@ class Config:
     material_dirs: list[str] = field(default_factory=list)
     notes_folder: Path | None = None     # None = notes are off
     embedding_model: str = "BAAI/bge-small-en-v1.5"
+    ai_provider: str = providers.DEFAULT
+    ai_model: str = ""          # "" = the service's default (providers.py)
+    read_effort: str = "low"
+    ask_effort: str = "low"
     ask: str = "auto"
     ask_monthly_cap: float = 1.0
     read_monthly_cap: float = 10.0
@@ -286,6 +300,10 @@ def _build(user: dict | None = None) -> Config:
         notes_folder=_notes_folder(settings, user or {}),
         auto_process=_choice(settings["auto_process"], "auto_process", {"all", "dump", "none"}),
         embedding_model=str(settings["embedding_model"]),
+        ai_provider=_choice(settings["ai_provider"], "ai_provider", set(providers.PROVIDERS)),
+        ai_model=str(settings["ai_model"]).strip(),
+        read_effort=_choice(settings["read_effort"], "read_effort", set(providers.EFFORTS)),
+        ask_effort=_choice(settings["ask_effort"], "ask_effort", set(providers.EFFORTS)),
         ask=_choice(settings["ask"], "ask", {"auto", "never"}),
         ask_monthly_cap=float(settings["ask_monthly_cap"]),
         read_monthly_cap=float(settings["read_monthly_cap"]),

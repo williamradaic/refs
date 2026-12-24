@@ -1,6 +1,6 @@
 // Settings view (extracted from app.js): edits ~/.config/refs/config.toml via /api/settings.
 
-import { $, clock, esc, get, post, say } from "./api.js";
+import { $, aiNote, clock, esc, get, post, say } from "./api.js";
 
 const settings = { data: null, draft: {}, error: null, authors: null };
 const LIST_KINDS = new Set(["folders", "names", "globs", "rules", "authors"]);
@@ -30,6 +30,21 @@ export async function showSettings(token, ctx) {
   drawSettings();
 }
 
+// The AI service picked on the page, saved or not. A model belongs to its
+// service, so picking another service starts with that one's own default.
+const sPicked = (key) => sValue(settings.data.fields.find((f) => f.key === key));
+const sAi = () => settings.data.ai_services.find((a) => a.provider === sPicked("ai_provider"));
+const sModel = () => ("ai_model" in settings.draft || !("ai_provider" in settings.draft) ? sPicked("ai_model") : "");
+
+function sCost(ai) {
+  const model = sModel() || ai.default_model;
+  if (model !== ai.model) return "";               // its price is known once saved
+  const cost = `about $${Number(ai.per_pdf.toPrecision(1))} a PDF`;
+  if (ai.listed) return cost;
+  return ai.provider === "openrouter" ? "OpenRouter reports its cost after each call; until then refs assumes the highest price"
+    : `refs does not know its price and counts it as ${cost}, so the monthly limits stop early`;
+}
+
 function sField(f) {
   const value = sValue(f);
   const changed = f.key in settings.draft ? `<span class="badge"> · changed</span>` : "";
@@ -39,7 +54,13 @@ function sField(f) {
 
   if (f.kind === "choice") {
     edit = `<select data-s-key="${esc(f.key)}">${f.choices.map((c) =>
-      `<option${c === value ? " selected" : ""}>${esc(c)}</option>`).join("")}</select>`;
+      `<option value="${esc(c)}"${c === value ? " selected" : ""}>${esc(f.labels[c] ?? c)}</option>`).join("")}</select>`;
+  } else if (f.key === "ai_model") {
+    const ai = sAi();
+    edit = `<input data-s-key="ai_model" type="text" list="s-models" value="${esc(sModel())}"
+      placeholder="${esc(ai.default_model)}" spellcheck="false" autocomplete="off">
+      <datalist id="s-models">${ai.models.map((m) => `<option value="${esc(m)}">`).join("")}</datalist>
+      <span class="where">${sCost(ai)}</span>`;
   } else if (f.kind === "notes") {
     const vaults = settings.data.notes_folders.filter((v) => v !== value);
     edit = `<input data-s-key="${esc(f.key)}" type="text" value="${esc(value)}"
@@ -101,19 +122,21 @@ function drawSettings() {
   $("list").scrollTop = scroll;
   if (focused) $("list").querySelector(`[data-s-add="${focused}"]`)?.focus();
 
-  const key = { set: "stored in the macOS Keychain", environment: "from ANTHROPIC_API_KEY",
-                missing: "not set: refs identifies only PDFs that print a DOI, arXiv or NBER number" }[data.api_key];
+  const ai = sAi();
+  const key = { set: "stored in the macOS Keychain", environment: `from ${ai.key_env}`,
+                missing: "not set: refs identifies only PDFs that print a DOI, arXiv or NBER number" }[ai.key];
   $("detail").innerHTML = `<div class="label">Settings</div>
     <p>Saved in <code>${esc(data.file)}</code>. Comments you write there are kept; the previous
     version is kept as <code>config.toml.bak</code>.</p>
     <p class="where" style="margin-top:8px">Saving applies the changes at once and rescans the
     watched folders. Folders are inside the library folder; "choose…" opens the Finder dialog.</p>
-    <div class="label">Anthropic API key</div>
-    <p class="${data.api_key === "missing" ? "bad" : "where"}">${esc(key)}</p>
-    <div class="adder"><input id="s-key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
-      <button class="act" data-s-key-save="1">${data.api_key === "missing" ? "save key" : "replace key"}</button></div>
-    <p class="where" style="margin-top:6px">refs uses it to read new PDFs (about $0.001 each) and,
-    when a search is unsure, to ask (about $0.0005). The key is never shown again or written to a file.</p>
+    <div class="label">${esc(ai.company)} API key</div>
+    <p class="${ai.key === "missing" ? "bad" : "where"}">${esc(key)}</p>
+    <div class="adder"><input id="s-key" type="password" placeholder="${ai.key_prefix ? `${esc(ai.key_prefix)}…` : "paste the key"}" autocomplete="off" spellcheck="false">
+      <button class="act" data-s-key-save="1">${ai.key === "missing" ? "save key" : "replace key"}</button></div>
+    <p class="where" style="margin-top:6px"><a href="${esc(ai.key_page)}" target="_blank" rel="noreferrer">Get a key</a>.
+    refs uses it to read new PDFs and to rank unsure searches. It is never shown again or written to a file.</p>
+    ${aiNote(ai.provider)}
     ${openalexHtml(data.openalex)}`;
 }
 
@@ -207,7 +230,8 @@ export function wireSettingsEvents(ctx) {
     if (ctx.state.view !== "settings") return;
     if (el.dataset.sKey) {
       const field = settings.data.fields.find((f) => f.key === el.dataset.sKey);
-      sSet(field.key, field.kind === "number" ? Number(el.value) : el.value, false);
+      if (field.key === "ai_provider") delete settings.draft.ai_model;
+      sSet(field.key, field.kind === "number" ? Number(el.value) : el.value, field.key.startsWith("ai_"));
     } else if (el.dataset.sAuthor !== undefined) {
       const field = settings.data.fields.find((f) => f.kind === "authors");
       const name = el.dataset.sAuthor;
@@ -228,15 +252,17 @@ export function wireSettingsEvents(ctx) {
       return;
     }
     if (!event.target.closest("[data-s-key-save]")) return;
-    const input = $("s-key");
+    const input = $("s-key"), ai = sAi();
+    say(`checking the key with ${ai.company} …`, 0);
     const response = await fetch("/api/settings/key", { method: "POST",
       headers: { "Content-Type": "application/json", "X-Refs": "1" },
-      body: JSON.stringify({ key: input.value }) });
+      body: JSON.stringify({ key: input.value, provider: ai.provider }) });
     const answer = await response.json();
     input.value = "";
     if (!response.ok) { say(answer.error, 8000); return; }
-    settings.data.api_key = answer.api_key;
-    say("API key saved in the Keychain");
+    ai.key = answer.key;
+    say(`${ai.company} key saved in the Keychain`
+      + ("ai_provider" in settings.draft ? "; save changes to start using it" : ""), 6000);
     drawSettings();
   });
 }

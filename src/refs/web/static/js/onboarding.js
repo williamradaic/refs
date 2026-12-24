@@ -1,6 +1,6 @@
 // First-run onboarding wizard (extracted from app.js).
 
-import { $, esc, get, post, say } from "./api.js";
+import { $, aiNote, esc, get, post, say } from "./api.js";
 import { blockedHtml } from "./access.js";
 
 const ob = {
@@ -12,9 +12,11 @@ const ob = {
 const OB_STEPS = ["welcome", "library", "papers", "dump", "zotero", "private", "notes", "reading", "progress"];
 let obStatus = null;
 let obLibrary = null;             // how many papers and unidentified PDFs setup ended with
-const obHasKey = () => ob.info.api_key !== "missing";
+// The AI service chosen here (saved with everything else at the end).
+const obAi = () => ob.info.ai_services.find((s) => s.provider === (ob.ai ?? ob.info.ai));
+const obHasKey = () => obAi().key !== "missing";
 // What to read, unless you chose: everything when it is free or cheap.
-const obReadDefault = () => (!obHasKey() || obToRead() * ob.info.cost_per_pdf <= 5 ? "all" : "dump");
+const obReadDefault = () => (!obHasKey() || obToRead() * obAi().per_pdf <= 5 ? "all" : "dump");
 
 const obUnder = (path, folders) => [...folders].some((f) => path === f || path.startsWith(f + "/"));
 function obPdfs() {
@@ -71,7 +73,7 @@ function drawOnboarding() {
       works out what each paper is, and follows the folders as you add, move and rename files.
       Your files stay where they are.</p>
       <p class="where">A few questions: where your papers are, what to keep private, and how
-      much to read with Claude. Everything can be changed later under settings.</p>
+      much to read with an AI service. Everything can be changed later under settings.</p>
       <div class="ob-nav">${next("start")}</div>`;
   } else if (name === "library") {
     const options = [...info.libraries];
@@ -118,17 +120,17 @@ function drawOnboarding() {
     const row = (path, kind) => {
       const set = kind === "no_llm" ? ob.noLlm : ob.exclude;
       return `<label><input type="checkbox" data-ob-private="${esc(path)}" data-kind="${kind}"${set.has(path) ? " checked" : ""}>
-        ${esc(path)} <span class="badge">· ${kind === "no_llm" ? "index, but never send to Claude" : "leave out entirely"}</span></label>`;
+        ${esc(path)} <span class="badge">· ${kind === "no_llm" ? "index, but never send to the AI" : "leave out entirely"}</span></label>`;
     };
     const chosen = [...ob.exclude].map((p) => [p, "exclude"]).concat([...ob.noLlm].map((p) => [p, "no_llm"]));
     const listed = new Set(shown.map((s) => s.path));
     body = `<h1>Anything private in there?</h1>
-      <p class="where">Paperwork (visa, taxes, insurance) can be <b>left out entirely</b>. Confidential work (a manuscript you referee) can be indexed but <b>never sent to Claude</b>.</p>
+      <p class="where">Paperwork (visa, taxes, insurance) can be <b>left out entirely</b>. Confidential work (a manuscript you referee) can be indexed but <b>never sent to an AI service</b>.</p>
       ${shown.length ? `<p>Suggested from folder names:</p>` : `<p class="where">No folder names suggest paperwork.</p>`}
       <div class="ob-choices">${shown.map((s) => row(s.path, s.kind)).join("")}
         ${chosen.filter(([p]) => !listed.has(p)).map(([p, k]) => row(p, k)).join("")}</div>
       <div class="acts"><button class="act" data-ob-choose="exclude">leave out a folder…</button>
-        <button class="act" data-ob-choose="no_llm">keep a folder from Claude…</button></div>
+        <button class="act" data-ob-choose="no_llm">keep a folder from the AI…</button></div>
       <div class="ob-nav">${back}${next()}</div>`;
   } else if (name === "notes") {
     const at = obNotes();
@@ -145,20 +147,24 @@ function drawOnboarding() {
       <div class="ob-nav">${back}${next()}</div>`;
   } else if (name === "reading") {
     const n = obToRead();
-    const cost = n * info.cost_per_pdf;
+    const cost = n * obAi().per_pdf;
     const minutes = Math.max(1, Math.round(n * 4 / 60));
-    const key = { set: "found in the macOS Keychain", environment: "from ANTHROPIC_API_KEY" }[info.api_key];
+    const key = { set: "found in the macOS Keychain", environment: `from ${obAi().key_env}` }[obAi().key];
     const option = (value, label, note) => `<label><input type="radio" name="ob-read" value="${value}"
       ${ob.read === value ? " checked" : ""}> ${label} <span class="badge">· ${note}</span></label>`;
     const withKey = obHasKey();
     body = `<h1>Identifying your papers</h1>
-      <p><b>With an Anthropic API key</b>, refs sends the text of each PDF's first three pages (an image of page one for scans) to Claude Haiku, then checks Crossref and OpenAlex. About $0.001 a PDF. It also writes a short summary and tags.</p>
+      <p><b>With an API key</b> for one of these services, refs sends the text of each PDF's first three pages (an image of page one for scans) to it, then checks Crossref and OpenAlex. It also writes a short summary and tags.</p>
       <p><b>Without one</b>, refs identifies the PDFs that print a DOI, arXiv or NBER number, by asking Crossref or arXiv. Free, and no page text is sent. The rest are listed by file name until you add a key.</p>
-      <div class="label">API key${withKey ? "" : " (optional)"}</div>
+      <div class="label">Service</div>
+      <p><select id="ob-ai">${info.ai_services.map((a) => `<option value="${esc(a.provider)}"${a === obAi() ? " selected" : ""}>${esc(a.label)}</option>`).join("")}</select>
+        <span class="where">${esc(obAi().model)}, about $${Number(obAi().per_pdf.toPrecision(1))} a PDF</span></p>
+      ${aiNote(obAi().provider)}
+      <div class="label">${esc(obAi().company)} API key${withKey ? "" : " (optional)"}</div>
       ${key ? `<p class="where">${esc(key)} ✓</p>` : `<p class="where">Create one at
-        <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">console.anthropic.com</a>,
+        <a href="${esc(obAi().key_page)}" target="_blank" rel="noreferrer">${esc(new URL(obAi().key_page).host)}</a>,
         then paste it here (stored in the macOS Keychain).</p>
-        <div class="adder"><input id="ob-key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+        <div class="adder"><input id="ob-key" type="password" placeholder="${obAi().key_prefix ? `${esc(obAi().key_prefix)}…` : "paste the key"}" autocomplete="off" spellcheck="false">
         <button class="act" data-ob-key="1">check and save</button></div>`}
       <div class="label">What to identify</div>
       <div class="ob-choices">
@@ -224,7 +230,7 @@ function obProgressHtml() {
       : p.stage === "zotero" ? `bringing in your Zotero library: ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`
       : p.stage === "indexing" ? "building the search index (downloading 70 MB search model first time)"
       : p.stage === "filing" ? "filing what was read and updating the index"
-      : `${s.reader === "identifiers" ? "looking up printed identifiers" : "reading with Claude"}: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} PDFs`;
+      : `${s.reader === "identifiers" ? "looking up printed identifiers" : `reading with ${s.ai?.name ?? "the AI"}`}: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} PDFs`;
     const share = p && p.total ? Math.round((100 * p.done) / p.total) : 0;
     return `<h1>Setting up your library</h1><p>${esc(what)}</p>
       <div class="ob-bar"><span style="width:${share}%"></span></div>
@@ -260,7 +266,7 @@ function obOutcome(s) {
   if (unprocessed) {
     const why = s.held ? `They wait for your OK, because reading them costs about $${s.held.dollars.toFixed(2)}: “read them” is at the bottom of the page.`
       : ob.read !== "all" ? "You chose not to identify them now."
-      : s.reader === "identifiers" ? "They print no DOI, arXiv or NBER number that refs could match. With an Anthropic API key, Claude can read them."
+      : s.reader === "identifiers" ? "They print no DOI, arXiv or NBER number that refs could match. With an API key, an AI service can read them."
       : "refs could not read them this time; the watcher panel (w) says why.";
     html += `<p>${n(unprocessed, "PDF is", "PDFs are")} not identified yet. ${why}</p>
       <p class="where">They are listed by file name at the end of “all papers”, where you can identify them any time.</p>`;
@@ -342,7 +348,7 @@ async function obFinish() {
     dropbox_root: ob.library, roots: [...ob.roots], dump: ob.dump,
     exclude_paths: [...ob.exclude], no_llm: [...ob.noLlm],
     notes_folder: obNotes(), auto_process: ob.read,
-    contexts: obRules(),
+    contexts: obRules(), ai_provider: obAi().provider,
   };
   const response = await fetch("/api/settings", { method: "POST",
     headers: { "Content-Type": "application/json", "X-Refs": "1" },
@@ -398,7 +404,7 @@ export async function maybeOnboard(ctx) {
       const answer = await post("/api/settings/folder", {
         prompt: { library: "refs: the library folder", notes: "refs: a folder for your notes",
                   zotero: "refs: the Zotero data folder (it holds zotero.sqlite)",
-                  exclude: "refs: a folder to leave out", no_llm: "refs: a folder to keep from Claude" }[kind],
+                  exclude: "refs: a folder to leave out", no_llm: "refs: a folder to keep from the AI" }[kind],
         kind: ["library", "notes", "zotero"].includes(kind) ? kind : "folders", library: ob.library });
       if (answer.error) say(answer.error, 8000);
       if (!answer.path) return;
@@ -413,13 +419,13 @@ export async function maybeOnboard(ctx) {
       drawOnboarding();
     } else if (d.obKey) {
       const input = $("ob-key");
-      say("checking the key with Anthropic …", 0);
+      say(`checking the key with ${obAi().company} …`, 0);
       const response = await fetch("/api/settings/key", { method: "POST",
-        headers: { "Content-Type": "application/json", "X-Refs": "1" }, body: JSON.stringify({ key: input.value }) });
+        headers: { "Content-Type": "application/json", "X-Refs": "1" }, body: JSON.stringify({ key: input.value, provider: obAi().provider }) });
       const answer = await response.json();
       if (!response.ok) { say(answer.error, 8000); return; }
       say("key saved in the Keychain");
-      ob.info.api_key = answer.api_key;
+      obAi().key = answer.key;
       if (!ob.readChosen) ob.read = obReadDefault();
       drawOnboarding();
     } else if (d.obDone) {
@@ -432,6 +438,11 @@ export async function maybeOnboard(ctx) {
     const cur = $("onboard");
     const el = event.target;
     if (!cur || !cur.contains(el)) return;
+    if (el.id === "ob-ai") {
+      ob.ai = el.value;
+      if (!ob.readChosen) ob.read = obReadDefault();
+      return drawOnboarding();
+    }
     if (el.dataset.obRoot !== undefined) {
       const path = el.dataset.obRoot;
       if (el.checked) {

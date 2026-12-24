@@ -38,7 +38,7 @@ def mac(tmp_path, monkeypatch):
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setattr(keys, "get_api_key", lambda: None)
+    monkeypatch.setattr(keys, "get_api_key", lambda *_: None)
     monkeypatch.setattr("refs.updates.load", lambda *a, **k: {"items": []})
     asked = []
 
@@ -174,7 +174,7 @@ def test_with_a_key_later_claude_gets_the_rest(mac, monkeypatch):
     pdf(mac.root / "Papers/b.pdf", f"Draft\n{FILLER}")
     watcher = Watcher(setup(mac), notifier=None)
     watcher.run_pass()
-    monkeypatch.setattr(llm, "client", lambda: object())
+    monkeypatch.setattr(llm, "client", lambda cfg: object())
     seen = []
 
     def process(cfg, api, file_hash, rel, topics=None, previous=None):

@@ -30,7 +30,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .. import (access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads,
-                highlights, inbox, index, ingest, keys, library, notes, onboarding, organize, reading, records, rename, resolve,
+                highlights, inbox, index, ingest, keys, library, notes, onboarding, organize, providers, reading, records, rename, resolve,
                 settings, shared, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
@@ -201,8 +201,9 @@ def create_app(watch: bool = False) -> FastAPI:
         list when `generation` moves, so a PDF saved in Finder shows up by itself."""
         if watcher is None:
             return {"watching": False, "generation": 0, "last_pass": None, "message": "",
-                    "progress": None, "pending": False, "recent": [], "openalex": settings.openalex()}
-        return {**watcher.status(), "openalex": settings.openalex()}
+                    "progress": None, "pending": False, "recent": [], "openalex": settings.openalex(),
+                    "ai": providers.of(cfg).about()}
+        return {**watcher.status(), "openalex": settings.openalex(), "ai": providers.of(cfg).about()}
 
     @app.get("/api/job/{job_id}")
     def job(job_id: str) -> dict:
@@ -418,7 +419,7 @@ def create_app(watch: bool = False) -> FastAPI:
         """`q` uses the same syntax as `refs find`. `view` is a sidebar preset;
         `scope=all` also lists course material, not just library works.
         `ask`: "off" while typing (local only); "auto" when Enter is pressed,
-        which asks Haiku if the query reads like a description and the local
+        which asks the model if the query reads like a description and the local
         results look unsure, or if it starts with "?" (ask.py)."""
         all_works = works.load_all_readonly(cfg)
         note_keys = notes.existing_citekeys(cfg)
@@ -433,7 +434,7 @@ def create_app(watch: bool = False) -> FastAPI:
         if view == "unprocessed":                  # PDFs on disk that were never read
             filters["status"], scope = "unprocessed", "all"
         mode = "off" if ask == "off" else ("force" if forced else "auto")
-        # Haiku ranks only what the view shows.
+        # The model ranks only what the view shows.
         if view in reading.RANK:                   # unread, reading, read
             keep = lambda i: bool(i["work_id"]) and i["work_id"] in all_works and (  # noqa: E731
                 reading.effective(all_works[i["work_id"]])[0] == view)
@@ -462,7 +463,7 @@ def create_app(watch: bool = False) -> FastAPI:
     def unidentified(conn, terms: list[str], all_works: dict, note_keys: set[str]) -> dict | None:
         """The PDFs refs has not identified (yet), for the end of the main list,
         and what can be done about them. Matched by words only: nothing about
-        them is known but their names, which are never sent to Claude."""
+        them is known but their names, which are never sent to the model."""
         left = [row[0] for row in conn.execute(
             "SELECT hash FROM files WHERE status IS NULL AND hash IN (SELECT hash FROM paths)")]
         if not left:
@@ -473,8 +474,8 @@ def create_app(watch: bool = False) -> FastAPI:
                 "matching": len(found), "total": len(left),
                 # Not looked up by their printed identifiers yet (only that is done without a key).
                 "untried": sum(h not in tried for h in left),
-                "key": settings.api_key_status() != "missing",
-                "dollars": budget.estimate(len(left)), "watching": watcher is not None}
+                "key": settings.api_key_status(cfg) != "missing",
+                "dollars": budget.estimate(cfg, len(left)), "watching": watcher is not None}
 
     def inbox_waiting(conn, all_works: dict | None = None) -> int | None:
         if not cfg.inboxes and not shared.folders(cfg):
@@ -1530,6 +1531,17 @@ def create_app(watch: bool = False) -> FastAPI:
         except SystemExit as error:                   # the file has a mistake in it
             return JSONResponse({"error": str(error)}, status_code=400)
 
+    def unknown_model(changes: dict) -> str | None:
+        """Why a newly named model cannot be used, if its service says so. A
+        service that cannot be asked (no key yet, offline) is no reason not to save."""
+        model = str(changes.get("ai_model") or "").strip()
+        provider = providers.PROVIDERS.get(changes.get("ai_provider", cfg.ai_provider))
+        key = keys.get_api_key(provider.id) if model and provider else None
+        if not key or any(c.isspace() for c in model):
+            return None
+        problem = providers.problem_with(providers.Choice(provider, model), key)
+        return problem if problem and "no model called" in problem else None
+
     @app.post("/api/settings")
     def save_settings(changes: dict = Body(embed=True), approve_reads: bool = Body(default=False, embed=True),
                       zotero_import: dict | None = Body(default=None, embed=True),
@@ -1540,6 +1552,8 @@ def create_app(watch: bool = False) -> FastAPI:
         library to bring in ({"folder", "copy_pdfs"}), on the first run only."""
         guard(x_refs)
         first_run = config.not_set_up(cfg) is not None
+        if problem := unknown_model(changes):
+            return JSONResponse({"error": problem, "key": "ai_model"}, status_code=400)
         try:
             new_cfg = settings.save(changes)
         except settings.SettingError as error:
@@ -1625,10 +1639,10 @@ def create_app(watch: bool = False) -> FastAPI:
             "notes_in_vaults": [f"{v}/{settings.NOTES_IN_VAULT}" for v in settings.obsidian_vaults()],
             "notes_name": onboarding.NOTES_FOLDER,
             "zotero": str(zotero.find() or "") or None,    # its data folder, if it is here
-            "api_key": settings.api_key_status(),
+            "ai": cfg.ai_provider,
+            "ai_services": settings.ai_services(cfg),
             "watching": watcher is not None,
             "service": "running" if service.is_loaded() else "installed" if service.PLIST.exists() else "none",
-            "cost_per_pdf": onboarding.COST_PER_PDF,
             "read_cap": cfg.read_monthly_cap,
         }
 
@@ -1665,16 +1679,21 @@ def create_app(watch: bool = False) -> FastAPI:
             return {"authors": settings.annotation_authors(cfg, conn)}
 
     @app.post("/api/settings/key")
-    def save_key(key: str = Body(embed=True), x_refs: str | None = Header(default=None)):
-        """Store the Anthropic API key in the Keychain. It is never sent back."""
+    def save_key(key: str = Body(embed=True), provider: str = Body(default=providers.DEFAULT, embed=True),
+                 x_refs: str | None = Header(default=None)):
+        """Store an AI service's API key in the Keychain. It is never sent back."""
         guard(x_refs)
         key = key.strip()
-        if problem := keys.problem_with(key):         # checked with Anthropic first
+        if provider not in providers.PROVIDERS:
+            return JSONResponse({"error": f"refs does not know the service {provider!r}"}, status_code=400)
+        spec = providers.PROVIDERS[provider]
+        choice = providers.of(cfg) if provider == cfg.ai_provider else providers.Choice(spec, spec.model)
+        if problem := providers.problem_with(choice, key):     # checked with the service first
             return JSONResponse({"error": problem}, status_code=400)
-        keys.set_api_key(key)
+        keys.set_api_key(key, provider)
         if watcher is not None:
             watcher.poke()                            # what waited for a key can be read now
-        return {"api_key": settings.api_key_status()}
+        return {"key": keys.api_key_status(provider)}
 
     @app.post("/api/settings/openalex-key")
     def save_openalex_key(key: str = Body(embed=True), x_refs: str | None = Header(default=None)):
@@ -1973,7 +1992,7 @@ def create_app(watch: bool = False) -> FastAPI:
                     paths: list[str] = Body(default=[], embed=True),
                     clear_overrides: bool = Body(default=False, embed=True),
                     x_refs: str | None = Header(default=None)) -> dict:
-        """Re-read one or many PDFs through Claude and fresh registry lookups to
+        """Re-read one or many PDFs through the model and fresh registry lookups to
         repopulate their metadata. Preserves citekeys, collections, reading log and notes."""
         guard(x_refs)
         targets: list[tuple[str | None, str, str]] = []
@@ -2143,7 +2162,7 @@ def create_app(watch: bool = False) -> FastAPI:
                        x_refs: str | None = Header(default=None)) -> dict:
         """Parse a .bib, DOI/URL list, or syllabus and reconcile against the library (read-only)."""
         guard(x_refs)
-        entries = batch.parse_input(text, use_llm=use_llm)
+        entries = batch.parse_input(text, use_llm=cfg if use_llm else None)
         if not entries:
             return {"items": [], "counts": {"existing": 0, "new_oa": 0, "new_stub": 0, "unresolved": 0},
                     "trouble": [], "unasked": 0}

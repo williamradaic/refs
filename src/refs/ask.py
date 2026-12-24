@@ -1,11 +1,11 @@
-"""Asking Haiku: when a search reads like a description, let a model rank it.
+"""Asking the model: when a search reads like a description, let a model rank it.
 
 Local search (index.py: keywords plus meaning) answers almost every query on
 its own, instantly and for free. A few queries are hard for it: "IO paper on
 ice cream" mixes a field and a topic, and the closest summaries may score
 only middling. For those, refs builds a shortlist of about 40 candidates
-locally and asks Haiku which of them fit, best first, with a few words on why.
-One call costs about $0.0005.
+locally and asks the chosen model (providers.py) which of them fit, best first, with a few words on why.
+One call costs about $0.0005 with Claude Haiku.
 
 When it asks (mode "auto"), both of these must hold:
   1. the query reads like a description, not a lookup (query.sentence_like);
@@ -34,22 +34,16 @@ import sqlite3
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Callable
+from typing import Callable
 
-from . import index, llm, query
+from . import index, llm, providers, query
 from .config import Config
 from .query import strip_force  # noqa: F401 (re-exported for callers & tests)
 
-if TYPE_CHECKING:
-    import anthropic
-
-MODEL = llm.MODEL           # claude-haiku-5-5
-EFFORT = "low"              # ranking 40 short entries needs little thinking
 SHORTLIST = 40              # candidates shown to the model
 MAX_MATCHES = 10
 UNSURE_BELOW = 0.72         # best cosine similarity below this: a weak match
 FLAT_MARGIN = 0.02          # best minus fifth best below this: no clear winner
-ESTIMATED_COST = 0.001      # a generous guess at one call, for the monthly cap
 _WS_RE = re.compile(r"\s+")
 
 SCHEMA = """
@@ -108,13 +102,13 @@ def __getattr__(name: str):
 
 @dataclass
 class Outcome:
-    """A search, and whether (and how) Haiku took part in it."""
+    """A search, and whether (and how) the model took part in it."""
 
     results: list[dict]
-    asked: bool = False             # Haiku ranked these results
+    asked: bool = False             # the model ranked these results
     cached: bool = False            # ... in an earlier, identical search
     cost: float = 0.0               # dollars this search spent
-    candidates: int = 0             # size of the shortlist Haiku saw
+    candidates: int = 0             # size of the shortlist the model saw
     message: str = ""               # one line for the person, if there is news
     report: dict = field(default_factory=dict)   # index.search's signals
 
@@ -174,9 +168,9 @@ def _confidential(cfg: Config, item: dict) -> bool:
         cfg.is_confidential(loc["path"]) for loc in item["locations"])
 
 
-def _key(text: str, filters: dict, shortlist: list[dict]) -> str:
+def _key(cfg: Config, text: str, filters: dict, shortlist: list[dict]) -> str:
     ids = [i["work_id"] or i["hash"] for i in shortlist]
-    blob = json.dumps([MODEL, " ".join(text.lower().split()), sorted(filters.items()), ids])
+    blob = json.dumps([providers.of(cfg).model, cfg.ask_effort, " ".join(text.lower().split()), sorted(filters.items()), ids])
     return hashlib.sha256(blob.encode()).hexdigest()[:24]
 
 
@@ -184,12 +178,12 @@ def _key(text: str, filters: dict, shortlist: list[dict]) -> str:
 
 def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dict[str, str],
            *, mode: str = "auto", keep: Callable[[dict], bool] = lambda item: True,
-           api: "anthropic.Anthropic | None" = None) -> Outcome:
-    """Local search, then Haiku if `mode` and the signals say so.
+           api=None) -> Outcome:
+    """Local search, then the model if `mode` and the signals say so.
 
     mode "off" never asks, "auto" asks when both signals hold (and config
     allows), "force" always asks. `keep` drops items the caller will not show
-    (the web page's library-only view), so Haiku never ranks them. `api`
+    (the web page's library-only view), so the model never ranks them. `api`
     replaces the real client (tests).
     """
     report: dict = {}
@@ -220,7 +214,9 @@ def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dic
         outcome.message = "nothing in the library to ask about"
         return outcome
     text = " ".join(terms)
-    key = _key(text, filters, wide)
+    choice = providers.of(cfg)
+    name = choice.provider.name
+    key = _key(cfg, text, filters, wide)
     by_id = {i["work_id"] or i["hash"]: i for i in wide}
 
     try:
@@ -232,41 +228,35 @@ def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dic
         picks = json.loads(saved["answer"])
         outcome.cached = True
     else:
-        if spent_this_month(conn) + ESTIMATED_COST > cfg.ask_monthly_cap:
-            outcome.message = (f"not asking Haiku: this month's cap of ${cfg.ask_monthly_cap:.2f} "
+        # (One question costs less than reading a PDF: a guess on the safe side.)
+        if spent_this_month(conn) + choice.per_pdf > cfg.ask_monthly_cap:
+            outcome.message = (f"not asking {name}: this month's cap of ${cfg.ask_monthly_cap:.2f} "
                                "is reached (ask_monthly_cap in config.toml)")
             return outcome
         if api is None:
-            from . import keys
-            api_key = keys.get_api_key()
-            if not api_key:
-                outcome.message = "not asking Haiku: no API key (run `refs setup-key`)"
+            try:
+                api = llm.client(cfg)
+            except SystemExit:
+                outcome.message = f"not asking {name}: no API key (run `refs setup-key`)"
                 return outcome
-            api = llm.client(api_key=api_key)
-        import anthropic
         _, Ranking = _ranking_models()
         prompt = (f"<description>{text}</description>\n\n<candidates>\n"
                   + "\n".join(_line(n, item) for n, item in enumerate(wide, 1))
                   + "\n</candidates>")
         try:
-            response = api.messages.parse(
-                model=MODEL, max_tokens=8000, system=SYSTEM,
-                messages=[{"role": "user", "content": prompt}],
-                output_format=Ranking, output_config={"effort": EFFORT},
-            )
-        except anthropic.APIError as error:
-            outcome.message = f"Haiku unavailable ({type(error).__name__}); showing local results"
+            ranking, usage, stop = llm.complete(api, choice, system=[SYSTEM], text=prompt, output=Ranking,
+                                                effort=cfg.ask_effort, max_tokens=8000)
+        except llm.ServiceError as error:
+            outcome.message = f"{name} unavailable ({error}); showing local results"
             return outcome
-        usage = {"input_tokens": response.usage.input_tokens,
-                 "output_tokens": response.usage.output_tokens}
         outcome.cost = llm.cost(usage)
-        if response.stop_reason in {"refusal", "max_tokens"} or response.parsed_output is None:
-            outcome.message = f"Haiku gave no usable answer ({response.stop_reason}); showing local results"
+        if ranking is None:
+            outcome.message = f"{name} gave no usable answer ({stop}); showing local results"
             _record(conn, key, text, [], outcome.cost, save=False)
             return outcome
         # Numbers back to items; ignore anything that is not one of ours.
         picks = []
-        for pick in response.parsed_output.matches[:MAX_MATCHES]:
+        for pick in ranking.matches[:MAX_MATCHES]:
             number = pick.id.strip().strip("[]")
             if number.isdigit() and 1 <= int(number) <= len(wide):
                 item = wide[int(number) - 1]
@@ -281,8 +271,8 @@ def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dic
             results.append({**item, "why": why})
     outcome.results = results
     spent = "earlier answer, free" if outcome.cached else f"${outcome.cost:.4f}"
-    outcome.message = (f"ranked by Haiku from {len(wide)} candidates ({spent})" if results else
-                       f"Haiku found nothing that fits among {len(wide)} candidates ({spent})")
+    outcome.message = (f"ranked by {name} from {len(wide)} candidates ({spent})" if results else
+                       f"{name} found nothing that fits among {len(wide)} candidates ({spent})")
     return outcome
 
 

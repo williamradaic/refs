@@ -67,10 +67,12 @@ select the view). Never capture your real library for them.
 | `index.py`, `embed.py` | the SQLite index (a rebuildable cache) and semantic search |
 | `bert.py` | the search model: downloading it, and running it with numpy (no inference package, whose Python and macOS versions would limit refs') |
 | `pdf.py`, `pdfmarks.py` | the only places that open PDFs: reading text, marks and page images; adding marks |
-| `extract.py`, `llm.py`, `resolve.py`, `pipeline.py` | reading a PDF: text and identifiers, Claude Haiku's transcription, registry lookup, status |
+| `extract.py`, `llm.py`, `resolve.py`, `pipeline.py` | reading a PDF: text and identifiers, the model's transcription, registry lookup, status |
 | `works.py`, `records.py` | works (one per paper) and read records, the JSON files kept in the library |
 | `appendices.py` | online appendices: recognising one, finding its paper, attaching and detaching by hand |
 | `ingest.py`, `watch.py` | read new PDFs; follow the folders (FSEvents) |
+| `providers.py` | the AI services: default models, prices, the shared chat completions client, checking keys |
+| `compare.py` | `refs compare`: effort levels and models scored against registry records |
 | `budget.py` | the reading ledger, the monthly limit, approval of large batches |
 | `reading.py`, `notes.py` | read status from your markup; your Markdown notes |
 | `bib.py`, `bibkeys.py` | BibTeX; keys learned from project `.bib` files |
@@ -80,7 +82,7 @@ select the view). Never capture your real library for them.
 | `rename.py`, `organize.py` | tidy names, file to / copy to (one or many, new folders), copies (journaled, undoable) |
 | `downloads.py` | PDFs in ~/Downloads: which look like papers (read on this Mac, free), taking them into the library, trashing copies refs has |
 | `capture.py` | quick add: reading links and identifiers, finding a PDF, the bookmarklet's key |
-| `ask.py` | Claude Haiku ranks a shortlist when local search is unsure |
+| `ask.py` | the model ranks a shortlist when local search is unsure |
 | `doctor.py`, `agents.py`, `service.py`, `keys.py` | `refs doctor` and `uninstall`, the agent skill, the login service, the Keychain |
 | `web/app.py`, `web/static/` | the local server and JSON API; the page (plain HTML, CSS and JavaScript, no build step); `bookmarklet.html` builds the bookmarklet, `capture.html` is the window it opens |
 | `cli.py` | the `refs` command |
@@ -104,7 +106,7 @@ The rule: the model never authors a bibliographic fact.
 
 1. `extract.py` reads the first three pages and any identifier printed on the
    first two (DOI, arXiv, NBER, SSRN, JSTOR).
-2. `llm.py` has Claude Haiku transcribe kind, title, authors, year and venue as
+2. `llm.py` has the chosen model transcribe kind, title, authors, year and venue as
    printed, and write a description and tags. It never sees the file name.
 3. `resolve.py` looks the identifier up, or searches Crossref and OpenAlex for
    the transcribed title. A candidate is accepted only if the title is at least
@@ -146,11 +148,11 @@ is already a work by itself is left there, and the page offers to attach it.
 | What | Where |
 |---|---|
 | Settings | `~/.config/refs/config.toml` (`.bak` = the version before the last save) |
-| Index (rebuildable cache), search vectors, Haiku answers, reading ledger | `~/Library/Application Support/refs/index.db` |
+| Index (rebuildable cache), search vectors, AI answers, reading ledger | `~/Library/Application Support/refs/index.db` |
 | Search model (about 130 MB, downloaded once), registry cache | `~/Library/Caches/refs/` |
 | Works, read records, rename journal, `review.json`, `collections.json`, `library.bib`, annotation backups (synced) | `<library>/<state_dir>/`, `.refs/` by default |
 | Reading notes | `<notes_folder>/<citekey>.md` (`obsidian_vault` and `obsidian_folder` in older settings files are still read) |
-| Anthropic key, OpenAlex key (optional) | macOS Keychain, item `refs` |
+| AI service keys (one each), OpenAlex key (optional) | macOS Keychain, item `refs` |
 | Login service, log | `~/Library/LaunchAgents/com.williamradaic.refs.plist`, `~/Library/Logs/refs.log` |
 
 The JSON files in the library carry a data version (`"schema"`,
