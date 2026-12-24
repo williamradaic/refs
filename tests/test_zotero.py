@@ -4,13 +4,14 @@ import json
 import sqlite3
 from contextlib import closing
 
-import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from refs import cli, config, highlights, index, ingest, scan, works, zotero
+from refs import cli, config, highlights, index, ingest, pdf, scan, works, zotero
 from refs.watch import Watcher
 from refs.web.app import create_app
+
+import pdfs
 
 pytestmark = pytest.mark.generic_defaults
 H = {"X-Refs": "1"}
@@ -98,14 +99,8 @@ class Zotero:
 
 def pdf_bytes(text, rotate=0, crop=False):
     """A page with `text` on it, and where Zotero says the text is."""
-    with pymupdf.open() as doc:
-        page = doc.new_page()
-        page.insert_text((100, 200), text, fontsize=12)
-        if crop:
-            page.set_cropbox(pymupdf.Rect(40, 60, 500, 700))
-        page.set_rotation(rotate)
-        x0, x1 = 100, 100 + pymupdf.get_text_length(text, fontsize=12)
-        return doc.tobytes(), [[x0, 842 - 203, x1, 842 - 190]]
+    return (pdfs.make([text], rotate=rotate, crop=(40, 142, 500, 782) if crop else None),
+            [list(pdfs.line(width=len(text) * 5))])
 
 
 @pytest.fixture
@@ -176,23 +171,20 @@ def test_marks_land_on_their_words_on_unusual_pages(tmp_path, shape):
     mark = {"id": "zotero-A", "page": 1, "kind": "Highlight", "color": "#ffd400", "quote": "", "comment": "",
             "date": None, "position": {"pageIndex": 0, "rects": rects}}
     assert zotero.draw_marks(path, [mark], "") == []
-    with pymupdf.open(path) as doc:
-        page = doc[0]
-        page.set_rotation(0)
-        [annot] = page.annots()
-        assert "Credit cards are costly" in page.get_textbox(annot.rect + (-2, -2, 2, 2))
+    with pdf.open(path) as doc:
+        assert doc.words_under(doc.marks(0)) == ["Credit cards are costly"]
 
 
 def test_every_kind_of_mark_is_drawn(mac):
     content, rects = pdf_bytes("Credit cards are costly")
-    pdf = mac.z.pdf(mac.z.paper("Costly Credit", "Doe"), "a.pdf", content)
+    attachment = mac.z.pdf(mac.z.paper("Costly Credit", "Doe"), "a.pdf", content)
     for kind in (1, 2, 3, 5, 6):
-        mac.z.mark(pdf, kind, comment="c", rects=rects)
-    mac.z.mark(pdf, 4, width=2, paths=[[100, 100, 150, 120, 200, 100]])
-    mac.z.mark(pdf, 1, comment="in the file already", external=1, rects=rects)
+        mac.z.mark(attachment, kind, comment="c", rects=rects)
+    mac.z.mark(attachment, 4, width=2, paths=[[100, 100, 150, 120, 200, 100]])
+    mac.z.mark(attachment, 1, comment="in the file already", external=1, rects=rects)
     cfg, *_ = bring(mac)
-    with pymupdf.open(next(cfg.absolute("papers-dump").glob("*.pdf"))) as doc:
-        kinds = sorted(a.type[1] for a in doc[0].annots())
+    with pdf.open(next(cfg.absolute("papers-dump").glob("*.pdf"))) as doc:
+        kinds = sorted(m.kind for m in doc.marks(0))
     assert kinds == ["FreeText", "Highlight", "Ink", "Square", "Text", "Underline"]
 
 

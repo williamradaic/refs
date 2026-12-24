@@ -1,11 +1,12 @@
 """The settings page's back end: checking, saving and applying config.toml (settings.py)."""
 
-import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
 from refs import config, index, keys, settings
 from refs.web.app import create_app
+
+import pdfs
 
 pytestmark = pytest.mark.generic_defaults
 H = {"X-Refs": "1"}
@@ -125,12 +126,8 @@ def test_rules_are_checked_against_the_whole_file(lib):
 
 def test_annotation_authors_found_in_pdfs(lib, tmp_path):
     pdf = lib.root / "papers" / "a.pdf"
-    doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), "Some text to highlight")
-    for author in ["Jane Doe", "Jane Doe", "Instructor"]:
-        page.add_highlight_annot(pymupdf.Rect(72, 60, 200, 80)).set_info(title=author)
-    doc.save(pdf)
+    pdf.write_bytes(pdfs.make(["Some text to highlight"],
+                              [pdfs.mark(author) for author in ["Jane Doe", "Jane Doe", "Instructor"]]))
     cfg = config.load()
     conn = index.connect(cfg)
     conn.execute("INSERT INTO paths (path, hash) VALUES (?, ?)", ("papers/a.pdf", "h1"))

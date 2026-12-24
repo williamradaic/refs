@@ -5,13 +5,14 @@ import errno
 import os
 import threading
 
-import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
 from refs import access, cli, config, index, ingest, keys, llm, onboarding, pipeline, records, resolve, scan, works
 from refs.watch import Watcher
 from refs.web.app import create_app
+
+import pdfs
 
 pytestmark = pytest.mark.generic_defaults
 H = {"X-Refs": "1"}
@@ -25,9 +26,7 @@ FILLER = "We develop techniques for empirically analyzing demand and supply in d
 
 def pdf(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with pymupdf.open() as doc:
-        doc.new_page().insert_textbox((50, 50, 550, 800), text, fontsize=10)
-        doc.save(path)
+    path.write_bytes(pdfs.make([text]))
 
 
 @pytest.fixture

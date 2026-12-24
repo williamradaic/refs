@@ -9,7 +9,6 @@ import os
 import shutil
 import time
 
-import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
@@ -17,18 +16,15 @@ from refs import config, downloads, index, scan, settings
 from refs.web import app as web_app
 from refs.web.app import create_app
 
+import pdfs
+
 H = {"X-Refs": "1"}
 PROJECT = "phd/research/bets"
 
 
 def make_pdf(path, pages):
     """A PDF whose pages carry the given text (a list, one string per page)."""
-    doc = pymupdf.open()
-    for text in pages:
-        page = doc.new_page()
-        page.insert_textbox(pymupdf.Rect(50, 50, 550, 800), text, fontsize=9)
-    doc.save(path)
-    doc.close()
+    path.write_bytes(pdfs.make(pages))
 
 
 FILLER = ("We study how households respond to prices in differentiated product markets "
@@ -144,11 +140,8 @@ def test_cvs_forms_and_unlabelled_journal_articles(home):
 
 
 def test_a_scan_with_a_paper_name_is_a_maybe(home):
-    doc = pymupdf.open()
-    for _ in range(12):
-        doc.new_page()                               # no text layer, like a scan
-    doc.save(home.dl / "Berry 1994 Estimating discrete choice.pdf")
-    doc.save(home.dl / "scan0001.pdf")
+    for name in ("Berry 1994 Estimating discrete choice.pdf", "scan0001.pdf"):
+        make_pdf(home.dl / name, [""] * 12)          # no text layer, like a scan
     assert downloads.judge(home.dl / "Berry 1994 Estimating discrete choice.pdf").kind == "maybe"
     assert downloads.judge(home.dl / "scan0001.pdf").kind == "maybe"      # long: could be one
 

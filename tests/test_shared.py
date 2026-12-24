@@ -7,14 +7,14 @@ verified, plus a shared project folder and a course folder.
 
 import json
 
-import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from refs import (annotations, collection, config, downloads, inbox, index, library, organize, reading,
+from refs import (annotations, collection, config, downloads, inbox, index, library, organize, pdf, reading,
                   rename, scan, shared, storage, works)
 from refs.web.app import create_app
 
+import pdfs
 from test_organize import CANONICAL, write_read
 
 H = {"X-Refs": "1"}
@@ -25,16 +25,7 @@ COURSE = "phd/coursework/2026-fall/220a/readings/03-demand-estimation-ii"
 
 def pdf_bytes(text: str, marks: list[tuple[str, str]] = ()) -> bytes:
     """A real one-page PDF, with highlights by (author, date) if asked."""
-    doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), text)
-    for n, (author, date) in enumerate(marks):
-        annot = page.add_highlight_annot(pymupdf.Rect(72, 60 + 20 * n, 200, 76 + 20 * n))
-        annot.set_info(title=author, modDate=date)
-        annot.update()
-    data = doc.tobytes()
-    doc.close()
-    return data
+    return pdfs.make([text], [pdfs.mark(author, n=n, date=date) for n, (author, date) in enumerate(marks)])
 
 
 @pytest.fixture
@@ -260,14 +251,9 @@ def two_copies(lib, mine, theirs):
     for rel, marks in ((LIBRARY_BLP, mine), (f"{SHARED}/blp.pdf", theirs)):
         (lib.root / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(base, lib.root / rel)
-        doc = pymupdf.open(lib.root / rel)
-        page = doc[0]                           # kept: a mark comes loose from a freed page
-        for n, (author, date) in enumerate(marks):
-            annot = page.add_highlight_annot(pymupdf.Rect(72, 60 + 20 * n, 200, 76 + 20 * n))
-            annot.set_info(title=author, modDate=date, content=f"note {author} {n}")
-            annot.update()
-        doc.saveIncr()
-        doc.close()
+        if marks:
+            pdfs.add(lib.root / rel, *(pdfs.mark(author, n=n, date=date, content=f"note {author} {n}")
+                                       for n, (author, date) in enumerate(marks)))
     base.unlink()
     lib.rescan()
     lib.conn.execute("UPDATE files SET work_id=? WHERE hash IN (SELECT hash FROM paths WHERE path LIKE ?)",
@@ -284,9 +270,8 @@ def test_pull_brings_the_other_copys_marks_once(lib):
     result = annotations.pull(lib.cfg, lib.conn, lib.work, f"{SHARED}/blp.pdf", now=later)
     assert result["added"] == 2 and result["skipped"] == 0
     assert (lib.root / result["backup"]).is_file()
-    doc = pymupdf.open(lib.root / LIBRARY_BLP)
-    marks = sorted((a.info["title"], a.info["content"]) for a in doc[0].annots())
-    doc.close()
+    with pdf.open(lib.root / LIBRARY_BLP) as doc:
+        marks = sorted((m.author, m.content) for m in doc.marks(0))
     assert marks == [("Jane", "note Jane 0"), ("Jane", "note Jane 1"), ("William", "note William 0")]
     # The shared copy is untouched, and a second pull adds nothing.
     assert annotations.pull(lib.cfg, lib.conn, lib.work, f"{SHARED}/blp.pdf", now=later + 1) == \
@@ -296,10 +281,7 @@ def test_pull_brings_the_other_copys_marks_once(lib):
 def test_pull_refuses_different_versions_and_strangers(lib):
     import time
     two_copies(lib, [], [("Jane", "D:20261118090000")])
-    doc = pymupdf.open(lib.root / f"{SHARED}/blp.pdf")
-    doc.new_page()
-    doc.saveIncr()
-    doc.close()
+    (lib.root / f"{SHARED}/blp.pdf").write_bytes(pdfs.make(["Automobile prices", ""], [pdfs.mark("Jane")]))
     later = time.time() + 3600
     with pytest.raises(annotations.Refused, match="different versions"):
         annotations.pull(lib.cfg, lib.conn, lib.work, f"{SHARED}/blp.pdf", now=later)

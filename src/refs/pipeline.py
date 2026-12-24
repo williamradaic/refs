@@ -64,7 +64,7 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
     reusing_reading = bool(previous and previous.get("reading") and not by_identifier(previous))
     prev_pdf = previous.get("pdf") if (reusing_reading and not refresh) else None
     if prev_pdf and isinstance(prev_pdf, dict) and "pages" in prev_pdf:
-        # Relookup / retry: reuse the saved PDF scan instead of re-opening with PyMuPDF.
+        # Relookup / retry: reuse the saved PDF scan instead of opening the PDF again.
         info = extract.PdfInfo(
             pages=prev_pdf.get("pages", 0),
             has_text=bool(prev_pdf.get("has_text")),

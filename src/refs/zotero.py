@@ -37,7 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator
 
-from . import library, naming, reading, records, rename
+from . import library, naming, pdf, pdfmarks, reading, records, rename
 from .config import Config
 
 # Zotero item type -> the registry vocabulary used elsewhere, and our "kind".
@@ -304,75 +304,43 @@ def _hash(path: Path) -> str:
 
 # --- Highlights -----------------------------------------------------------------------------
 
-def _draw(doc, mark: dict, author: str, pymupdf) -> bool:
-    """Draw one of Zotero's marks as an ordinary PDF annotation."""
-    position, kind = mark["position"], mark["kind"]
-
-    def add(page_index: int, rects: list) -> None:
-        page = doc[page_index]
-        # Placed as if the page were upright: PyMuPDF misplaces marks on a page
-        # that is both cropped and rotated.
-        rotation = page.rotation
-        page.set_rotation(0)
-        try:
-            place_on(page, rects)
-        finally:
-            page.set_rotation(rotation)
-
-    def place_on(page, rects: list) -> None:
-        # Zotero counts from the page's bottom left, as PDF does; PyMuPDF from the top.
-        place = page.transformation_matrix
-        boxes = [(pymupdf.Rect(r[:4]) * place).normalize() for r in rects]
-        if kind in {"Highlight", "Underline"}:
-            draw = page.add_highlight_annot if kind == "Highlight" else page.add_underline_annot
-            new = draw(quads=[box.quad for box in boxes])
-        elif kind == "Text":
-            new = page.add_text_annot(boxes[0].tl, mark["comment"])
-        elif kind == "FreeText":
-            new = page.add_freetext_annot(boxes[0], mark["comment"], fontsize=position.get("fontSize") or 11)
-        elif kind == "Square":
-            new = page.add_rect_annot(boxes[0])
-        else:
-            new = page.add_ink_annot([[tuple(pymupdf.Point(path[i], path[i + 1]) * place)
-                                       for i in range(0, len(path) - 1, 2)] for path in position["paths"]])
-            new.set_border(width=position.get("width") or 1)
-        stamp = re.sub(r"\D", "", mark["date"] or "")[:14]
-        when = f"D:{stamp}Z" if len(stamp) == 14 else None
-        new.set_info(title=author, content=mark["comment"], creationDate=when, modDate=when)
-        if kind != "FreeText" and re.fullmatch(r"#[0-9a-fA-F]{6}", mark["color"] or ""):
-            new.set_colors(stroke=[int(mark["color"][i:i + 2], 16) / 255 for i in (1, 3, 5)])
-        doc.xref_set_key(new.xref, "NM", pymupdf.get_pdf_str(mark["id"]))
-        new.update()
-
-    page_index = mark["page"] - 1
-    if not 0 <= page_index < doc.page_count:
-        return False
-    add(page_index, position.get("rects") or [])
-    if position.get("nextPageRects") and page_index + 1 < doc.page_count:   # it runs over the page
-        add(page_index + 1, position["nextPageRects"])
-    return True
+def _drawn(mark: dict, author: str) -> list[tuple[int, object]]:
+    """One of Zotero's marks as ordinary PDF annotations, each with its page
+    (counted from 0): two when it runs over the page."""
+    position, stamp = mark["position"], re.sub(r"\D", "", mark["date"] or "")[:14]
+    look = {"paths": position.get("paths") or (), "width": position.get("width") or 1,
+            "size": position.get("fontSize") or 11, "content": mark["comment"] or "", "author": author, "id": mark["id"],
+            "date": f"D:{stamp}Z" if len(stamp) == 14 else None}
+    # (Typed text stays black: Zotero's yellow would be hard to read.)
+    if mark["kind"] != "FreeText" and re.fullmatch(r"#[0-9a-fA-F]{6}", mark["color"] or ""):
+        look["colour"] = mark["color"]
+    return [(page, pdfmarks.draw(mark["kind"], [r[:4] for r in rects], **look))
+            for page, rects in ((mark["page"] - 1, position.get("rects") or []),
+                                (mark["page"], position.get("nextPageRects")))
+            if rects is not None]
 
 
 def draw_marks(path: Path, marks: list[dict], author: str) -> list[dict]:
     """Draw marks into `path`, a copy refs made. Returns those that could not
     be drawn. The PDF is left as it was if it cannot be saved."""
-    pymupdf = reading._mupdf()
     left = []
     try:
-        with pymupdf.open(path, filetype="pdf") as doc:
-            for mark in marks:
-                try:
-                    if not _draw(doc, mark, author, pymupdf):
-                        left.append(mark)
-                except Exception:                           # noqa: BLE001 (a place that makes no sense)
-                    left.append(mark)
-            if len(left) == len(marks):
-                return marks
-            drawn = path.with_name(f"{path.name}.marks")
-            doc.save(drawn, encryption=pymupdf.PDF_ENCRYPT_KEEP)
-        os.replace(drawn, path)
-    except Exception:                                       # noqa: BLE001 (damaged, or locked by a password)
-        path.with_name(f"{path.name}.marks").unlink(missing_ok=True)
+        with pdf.open(path) as doc:
+            pages = doc.page_count
+        writer = pdfmarks.Writer(path)
+        for mark in marks:
+            try:
+                drawn = [(page, new) for page, new in _drawn(mark, author) if page < pages]
+                if not drawn or drawn[0][0] < 0:
+                    raise ValueError("no such page")
+            except Exception:                               # noqa: BLE001 (a place that makes no sense)
+                left.append(mark)
+                continue
+            for page, new in drawn:
+                writer.add(page, new)
+        if len(left) < len(marks):
+            writer.save()
+    except Exception:                                       # noqa: BLE001 (damaged, or protected)
         return marks
     return left
 

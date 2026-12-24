@@ -37,7 +37,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import access, naming, organize, reading, rename
+from . import access, naming, organize, pdf, reading, rename
 from .config import Config
 
 # How many PDFs the view lists, newest first. Each is read once (about 20 ms)
@@ -161,16 +161,16 @@ def judge(path: Path, *, _is_complete: bool | None = None) -> Verdict:
         return Verdict("incomplete", "not a whole PDF (still downloading?)")
     from . import extract
 
-    mupdf = reading._mupdf()
     try:
-        with mupdf.open(path) as doc:
+        with pdf.open(path) as doc:
             pages = doc.page_count
-            first = extract.clean_text(" ".join(doc[i].get_text() for i in range(min(3, pages))))
+            first = extract.clean_text(" ".join(doc.text(i) for i in range(min(3, pages))))
             # extract.clean_text keeps 10,000 characters; the end needs more.
             # The reference list can sit before long appendices: read the last eight pages.
-            tail = " ".join(doc[i].get_text() for i in range(max(3, pages - 8), pages))
+            tail = " ".join(doc.text(i) for i in range(max(3, pages - 8), pages))
             last = _WS_RE.sub(" ", unicodedata.normalize("NFKC", tail))[-40000:]
-            landscape = pages > 0 and doc[0].rect.width > doc[0].rect.height * 1.1
+            width, height = doc.size(0) if pages else (0, 0)
+            landscape = width > height * 1.1
     except Exception as error:                     # damaged or password-protected
         return Verdict("unreadable", f"could not be opened ({type(error).__name__})")
 

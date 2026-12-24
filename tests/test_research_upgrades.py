@@ -5,12 +5,13 @@ import dataclasses
 import json
 from pathlib import Path
 
-import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
 from refs import batch, bib, collection, config, highlights, index, notes, reading, resolve, scan, updates, works
 from refs.web.app import create_app
+
+import pdfs
 
 
 @pytest.fixture
@@ -65,19 +66,8 @@ def _write_read(cfg, file_hash, *, title, family, year, status="verified", doi=N
 
 
 def _make_annotated_pdf(path: Path, text: str, comment: str = "", author: str = "Me") -> None:
-    doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), text)
-    hits = page.search_for(text.split()[0])
-    rect = hits[0] if hits else pymupdf.Rect(70, 60, 320, 85)
-    # Highlight the full line rect
-    annot = page.add_highlight_annot(pymupdf.Rect(70, 58, 420, 82))
-    annot.set_info(title=author, content=comment)
-    annot.set_colors(stroke=(1.0, 0.92, 0.23))
-    annot.update()
     path.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(path)
-    doc.close()
+    path.write_bytes(pdfs.make([text], [pdfs.mark(author, content=comment, colour="#ffeb3b")]))
 
 
 # --- Phase 1: 4-state reading, personal/hidden tags, override keys, merge & remove ---
