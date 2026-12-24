@@ -103,8 +103,9 @@ DEFAULTS: dict = {
     # A model of that service. "" = the small, cheap one refs picks for it.
     "ai_model": "",
     # How hard the model thinks, "low", "medium" or "high": more costs more and
-    # takes longer. `refs compare` measures the difference on your own papers.
-    "read_effort": "medium",
+    # takes longer. `refs compare` measures the difference on your own papers:
+    # with Haiku 5.5, all three levels got 20 of 20 titles and author lists right.
+    "read_effort": "low",
     "ask_effort": "low",
     # Asking the model (ask.py) to rank candidates for a search that reads like a
     # description ("IO paper on ice cream"). "auto" = only when the local
@@ -167,7 +168,7 @@ class Config:
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     ai_provider: str = providers.DEFAULT
     ai_model: str = ""          # "" = the service's default (providers.py)
-    read_effort: str = "medium"
+    read_effort: str = "low"
     ask_effort: str = "low"
     ask: str = "auto"
     ask_monthly_cap: float = 1.0

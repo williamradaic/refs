@@ -221,7 +221,7 @@ Under *settings → AI* you pick whose model reads your papers and ranks unsure 
 
 - **Another model**: type its name. It must accept a JSON schema, and images if you have scanned PDFs. When `refs` does not know a model's price, it counts it at the service's highest, so the monthly limits stop too early rather than too late; OpenRouter reports what each call really cost.
 - **Privacy**: on Google's free tier, Google may use what it is sent to improve its products (not with billing on). `refs` asks OpenRouter to use only hosts that do not collect data.
-- **Effort**: how hard the model thinks, set apart for reading (`medium`) and searching (`low`). `refs compare` reads a sample of your verified papers at each level, scores them against the registries' records, and shows cost and time. It asks before spending and changes nothing in the library. `refs compare --model anthropic openai --effort low` compares services instead.
+- **Effort**: how hard the model thinks, set apart for reading and searching (both `low`). `refs compare` reads a sample of your verified papers at each level, scores them against the registries' records, and shows cost and time. It asks before spending and changes nothing in the library. `refs compare --model anthropic openai --effort low` compares services instead.
 
 ## Settings, Folder Rules, Costs & Privacy
 
