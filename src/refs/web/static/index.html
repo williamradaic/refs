@@ -5,9 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>refs</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -22,9 +19,11 @@
         class="mb" data-menu="Go" aria-label="Go"><u>G</u>o</button><button class="mb" data-menu="Triage" aria-label="Triage"><u>T</u>riage</button><button
         class="mb" data-menu="Help" aria-label="Help"><u>H</u>elp</button>
     </nav>
-    <span class="prompt" id="prompt">/</span>
-    <input id="q" autocomplete="off" spellcheck="false"
-           placeholder="search   #220a   author:smith   tag:theory   year:2019">
+    <div class="searchbox">
+      <span class="prompt" id="prompt">/</span>
+      <input id="q" autocomplete="off" spellcheck="false"
+             placeholder="search   #220a   author:smith   tag:theory   year:2019">
+    </div>
     <span class="menuwrap">
       <!-- Opened from View › Columns… or a column heading's menu. -->
       <button class="act" id="colbutton" hidden>columns</button>
@@ -57,6 +56,19 @@
 
   <dialog id="help">
     <pre id="helptext"></pre>
+  </dialog>
+  <!-- Settings, over the window: js/settings.js fills the sections and the pane. -->
+  <dialog id="settings" aria-labelledby="s-title">
+    <nav class="snav" id="s-nav" aria-label="Settings sections"></nav>
+    <div class="smain">
+      <button class="sclose" id="s-close" aria-label="Close settings">esc</button>
+      <div class="spane" id="s-pane"></div>
+      <div class="sbar" id="s-bar">
+        <span class="what"><span class="message" id="s-message" role="status"></span><span id="s-count"></span></span>
+        <button class="btn quiet" data-s-discard="1">Discard</button>
+        <button class="btn primary" data-s-save="1">Save changes</button>
+      </div>
+    </div>
   </dialog>
   <script type="module" src="/static/app.js"></script>
 </body>

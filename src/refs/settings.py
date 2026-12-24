@@ -52,92 +52,95 @@ class Field:
     placeholder: str = ""
 
 
+_LEVELS = {level: level.capitalize() for level in providers.EFFORTS}
+
+# In the page's order; `group` is the section a setting is in (js/settings.js
+# has the sections' order and their one-line introductions).
 FIELDS = [
-    Field("dropbox_root", "Library", "Library folder", kind="library",
+    Field("dropbox_root", "Folders", "Library folder", kind="library",
           help="The folder refs indexes, usually your Dropbox. Every other folder below is inside it."),
-    Field("roots", "Library", "Watched folders", kind="folders",
-          help="Folders scanned for PDFs, with everything inside them. New PDFs in them are read "
-               "as set under AI (about $0.001 each with Claude Haiku), so adding a large folder can cost a few dollars."),
-    Field("inboxes", "Library", "Inbox folders", kind="folders",
-          help="Folders refs lists but does not index, such as course folders or a course "
-               "site's sync folder. The Inbox view shows the papers in them that the library "
-               "lacks, to take in with their course filled in. Nothing in them is read until "
-               "you take it in."),
-    Field("dump", "Library", "Quick-add folder", kind="folder",
+    Field("roots", "Folders", "Watched folders", kind="folders", placeholder="Add a folder",
+          help="Scanned for PDFs, with everything inside them. New PDFs in them are read as set under "
+               "AI service (about $0.001 each with Claude Haiku), so adding a large folder can cost a few dollars."),
+    Field("inboxes", "Folders", "Inbox folders", kind="folders", placeholder="Add a folder",
+          help="Listed but not indexed, such as a course site's sync folder. The Inbox view shows the "
+               "papers in them that your library lacks. Nothing in them is read until you take it in."),
+    Field("dump", "Folders", "Quick-add folder", kind="folder",
           help="Where added papers and the bookmarklet's downloads go, and the one folder refs "
                "renames freely. Created if it does not exist."),
-    Field("library_proxy", "Library", "Library proxy (for paywalls)", kind="text",
-          placeholder="e.g. https://libproxy.berkeley.edu/login?qurl=",
-          help="Your university library's proxy address. When the bookmarklet meets a paywall, it "
-               "opens the page through the proxy (sign in there if asked), then click + refs again. "
-               "The page's address goes after it, encoded when it ends in qurl=. Empty = none."),
-    Field("downloads_folder", "Library", "Downloads folder", kind="local",
+    Field("downloads_folder", "Folders", "Downloads folder", kind="local",
           placeholder="~/Downloads",
-          help="A folder on this Mac where your browser saves PDFs. The Downloads view lists the "
-               "ones that look like papers, to take into refs in a batch. Only that view reads it, "
-               "on this Mac; nothing there is sent anywhere until you take it in. Empty = off."),
-    Field("exclude_paths", "Private", "Left out entirely", kind="folders",
-          help="Folders or files never read, indexed or sent anywhere: visa, tax or insurance "
-               "paperwork that sits inside a watched folder."),
-    Field("no_llm", "Private", "Never sent to the AI", kind="folders",
-          help="Indexed and searchable, but their text never goes to an AI service (confidential "
-               "manuscripts you referee, for example)."),
-    Field("ignore_dirs", "Private", "Folder names skipped everywhere", kind="names",
-          placeholder="e.g. admin", help="Any folder with one of these names, at any depth, is skipped."),
-    Field("no_rename", "Renaming", "Folder names never renamed in", kind="names",
-          placeholder="e.g. canvas-sync",
-          help="Folders that another tool keeps in sync. refs never renames files inside them."),
+          help="Where your browser saves PDFs, on this Mac. The Downloads view lists the ones that look "
+               "like papers. Nothing there is sent anywhere until you take it in. Empty = off."),
     Field("layout", "Courses and projects", "Layout", kind="choice", choices=["folders", "phd"],
-          help='"folders": each folder directly inside a watched folder is a course or project. '
-               '"phd": phd/coursework/<term>/<course>, phd/research/<project>, and so on.'),
+          labels={"folders": "By folder", "phd": "PhD"},
+          help="By folder: each folder directly inside a watched folder is a course or project. "
+               "PhD: phd/coursework/<term>/<course>, phd/research/<project>, and so on."),
     Field("contexts", "Courses and projects", "Your own rules", kind="rules",
           placeholder="e.g. Classes/{term}/{course}",
           help="Tried before the layout. {term} = a term folder (Fall 2026), {course} = a course "
                "(Econ 240A), {name} = any folder, {area} = any folder that names the area."),
     Field("material_dirs", "Courses and projects", "Course-material folders", kind="names",
-          placeholder="e.g. canvas-sync",
+          placeholder="Add a folder name",
           help="Folder names whose PDFs are slides and handouts, not papers."),
-    Field("notes_folder", "Notes", "Notes folder", kind="notes", placeholder="e.g. ~/Documents/paper-notes",
-          help="Reading notes are Markdown files in this folder on this Mac, one per paper, named by "
-               "its citekey. Any folder works, created if new; in one inside an Obsidian vault, notes "
-               "also open in Obsidian. Changing it does not move the notes you have. Empty = notes are off."),
-    Field("annotation_authors", "Reading status", "Annotation names that are you", kind="authors",
-          help="Your highlights and notes in a PDF mark it as being read; marks by anyone else "
-               "(an instructor's) do not count. Preview writes your Mac account name, iPad apps "
-               "the device name."),
-    Field("bib_files", "Citation keys", "Project .bib files", kind="globs",
+    Field("no_rename", "Courses and projects", "Never rename in", kind="names",
+          placeholder="Add a folder name",
+          help="Names of folders that another tool keeps in sync. refs never renames files inside them."),
+    Field("notes_folder", "Notes and citekeys", "Notes folder", kind="notes",
+          placeholder="e.g. ~/Documents/paper-notes",
+          help="One Markdown file per paper, named by its citekey, in any folder on this Mac. Inside an "
+               "Obsidian vault, notes also open in Obsidian. Changing it does not move the notes you "
+               "have. Empty = notes are off."),
+    Field("annotation_authors", "Notes and citekeys", "Annotation names that are you", kind="authors",
+          placeholder="Add a name",
+          help="Your highlights and notes in a PDF mark it as being read; marks by anyone else do not "
+               "count. Preview writes your Mac account name, iPad apps the device name."),
+    Field("bib_files", "Notes and citekeys", "Project .bib files", kind="globs",
           placeholder="e.g. ~/research/*/main.bib",
-          help='refs learns the keys your projects use for its papers (read only). "~/..." is a '
-               "path on this Mac, anything else is inside the library folder; ** = any depth."),
-    Field("ai_provider", "AI", "Service", kind="choice", choices=list(providers.PROVIDERS),
+          help='refs learns the keys your projects use for its papers. It only reads these files. "~/..." '
+               "is a path on this Mac, anything else is inside the library folder; ** = any depth."),
+    Field("exclude_paths", "Privacy", "Left out entirely", kind="folders", placeholder="Add a folder or file",
+          help="Never read, indexed or sent anywhere: visa, tax or insurance paperwork that sits "
+               "inside a watched folder."),
+    Field("no_llm", "Privacy", "Never sent to the AI", kind="folders", placeholder="Add a folder",
+          help="Indexed and searchable, but their text never goes to an AI service. For manuscripts "
+               "you referee, for example."),
+    Field("ignore_dirs", "Privacy", "Folder names skipped everywhere", kind="names",
+          placeholder="e.g. admin", help="Any folder with one of these names, at any depth, is skipped."),
+    Field("ai_provider", "AI service", "Service", kind="choice", choices=list(providers.PROVIDERS),
           labels={p.id: p.label for p in providers.PROVIDERS.values()},
-          help="Whose model reads your papers and helps with unsure searches, on your own API key "
-               "for it. Papers already read stay as they are."),
-    Field("ai_model", "AI", "Model", kind="text",
+          help="Papers already read stay as they are."),
+    Field("ai_model", "AI service", "Model", kind="text",
           help="Empty = the small, low-cost model refs picks for the service. Another one must accept "
                "a JSON schema, and images if you have scanned PDFs."),
-    Field("read_effort", "AI", "Effort for reading", kind="choice", choices=providers.EFFORTS,
+    Field("auto_process", "AI service", "Read new PDFs", kind="choice", choices=["all", "dump", "none"],
+          labels={"all": "All", "dump": "Quick-add", "none": "Never"},
+          help="On their own, as they arrive: in any watched folder, only in the quick-add folder, "
+               "or never (`refs process` reads them)."),
+    Field("read_effort", "AI service", "Reading effort", kind="choice", choices=providers.EFFORTS, labels=_LEVELS,
           help="How hard the model thinks about each PDF. More costs more and is slower. "
                "`refs compare` tries the levels on some of your own papers."),
-    Field("ask_effort", "AI", "Effort for searching", kind="choice", choices=providers.EFFORTS,
-          help="The same, for ranking the results of an unsure search. You wait for this one."),
-    Field("auto_process", "AI", "Read new PDFs", kind="choice", choices=["all", "dump", "none"],
-          help='"all": any new PDF in a watched folder; "dump": only those in the quick-add '
-               'folder; "none": leave it to `refs process`.'),
-    Field("read_monthly_cap", "AI", "Monthly limit for reading ($)", kind="number",
-          help="What reading new PDFs on its own may spend in a month. "
-               "Papers you add yourself are always read; more than 25 new PDFs at once wait "
-               "for your OK on the page."),
-    Field("ask", "AI", "Ask the AI when a search is unsure", kind="choice", choices=["auto", "never"],
-          help="About half the cost of reading a PDF; it sees titles, authors and summaries, never notes."),
-    Field("ask_monthly_cap", "AI", "Monthly limit for asking ($)", kind="number",
-          help="Once reached, searches stay local until next month."),
-    Field("embedding_model", "AI", "Search model", kind="choice", choices=EMBEDDING_MODELS,
-          help="Runs on this Mac. The base model is larger and somewhat better; changing it "
-               "re-embeds the library at the next scan."),
-    Field("contact_email", "AI", "Email for Crossref and OpenAlex", kind="text",
-          placeholder="optional",
+    Field("read_monthly_cap", "AI service", "Monthly limit", kind="number",
+          help="For reading new PDFs on its own. Papers you add yourself are always read; more than 25 "
+               "new PDFs at once wait for your OK on the page."),
+    Field("ask", "Search", "Ask the AI when unsure", kind="choice", choices=["auto", "never"],
+          labels={"auto": "Auto", "never": "Never"},
+          help="About half the cost of reading a PDF. It sees titles, authors and summaries, never notes."),
+    Field("ask_effort", "Search", "Search effort", kind="choice", choices=providers.EFFORTS, labels=_LEVELS,
+          help="How hard the model thinks when it ranks results. You wait for this one."),
+    Field("ask_monthly_cap", "Search", "Monthly limit", kind="number",
+          help="For searches. Once reached, they stay local until next month."),
+    Field("embedding_model", "Search", "Search model", kind="choice", choices=EMBEDDING_MODELS,
+          labels={EMBEDDING_MODELS[0]: "bge-small-en-v1.5", EMBEDDING_MODELS[1]: "bge-base-en-v1.5 (larger, somewhat better)"},
+          help="Runs on this Mac. Changing it re-embeds the library at the next scan."),
+    Field("contact_email", "Paper sources", "Email for Crossref and OpenAlex", kind="text",
+          placeholder="Optional",
           help="They answer faster to clients that give an email. Empty = send none."),
+    Field("library_proxy", "Paper sources", "Library proxy", kind="text",
+          placeholder="e.g. https://libproxy.berkeley.edu/login?qurl=",
+          help="Your university library's proxy address, for paywalls. The bookmarklet opens the page "
+               "through it (sign in there if asked), then click + refs again. The page's address goes "
+               "after it, encoded when it ends in qurl=. Empty = none."),
 ]
 BY_KEY = {f.key: f for f in FIELDS}
 

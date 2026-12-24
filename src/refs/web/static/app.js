@@ -6,7 +6,7 @@ import { filterCollectionItems, renderCollectionBar, handleWorkspaceAction } fro
 import { showUpdates, handleUpdatesClick } from "./js/updates.js";
 import { showImport, openImportView, wireImportEvents } from "./js/importer.js";
 import { blockedHtml } from "./js/access.js";
-import { showSettings, wireSettingsEvents } from "./js/settings.js";
+import { openSettings, wireSettingsEvents } from "./js/settings.js";
 import { maybeOnboard } from "./js/onboarding.js";
 import {
   READ_ORDER, readingStripHtml, tagsSectionHtml, backlinksHtml, highlightsHtml,
@@ -15,7 +15,7 @@ import {
 
 const state = {
   query: "",          // what is typed in the search bar
-  view: "all",        // sidebar preset: all | queue | unread | reading | skimmed | read | review | wanted | updates | import | renames | copies | downloads | inbox | settings | sidebar
+  view: "all",        // sidebar preset: all | queue | unread | reading | skimmed | read | review | wanted | updates | import | renames | copies | downloads | inbox | sidebar
   context: null,      // selected folder key, e.g. "referee/econometrica"
   collection: null,   // selected collection (course or project), e.g. "220a" or "219a/public-economics"
   collectionFilter: "all", // per-collection filter pill: all | queued | unread | reading | skimmed | read | wanted
@@ -317,7 +317,7 @@ function drawSidebar() {
   add("other", "Other", html);
   add("fields", "Fields", data.fields.map(([tag, count]) => nav(tag, count, `data-tag="${esc(tag)}"`)).join(""));
   html = `<div class="nav" data-view="sidebar" title="sort, pin, hide, fold"><span>sidebar</span><span class="n"></span></div>`;
-  html += `<div class="nav" data-view="settings"><span>settings</span><span class="n">,</span></div>`;
+  html += `<div class="nav" data-settings="1"><span>settings</span><span class="n">,</span></div>`;
   add("refs", "refs", html);
 
   // Each section: a heading (click folds it, right-click has its options),
@@ -458,6 +458,7 @@ $("side").addEventListener("click", (event) => {
     drawSidebar();
     return;
   }
+  if (el.dataset.settings) { openSettings(); return; }
   state.collection = el.dataset.collection ?? null;
   state.collectionFilter = "all";
   state.context = el.dataset.context ?? null;
@@ -1707,7 +1708,7 @@ $("detail").addEventListener("click", async (event) => {
     const res = await post("/api/notes/open", { file: el.dataset.noteOpen });
     if (res.detail) say(res.detail, 9000);
   }
-  else if (el.dataset.noteSetup) $("side").querySelector('.nav[data-view="settings"]')?.click();
+  else if (el.dataset.noteSetup) openSettings("notes_folder");
   else if (el.dataset.noteSync && currentWork) {
     await saveNote();
     const res = await post(`/api/work/${currentWork.id}/note/sync`, {});
@@ -2066,7 +2067,7 @@ async function showDownloads(token) {
   if (!data.folder) {
     $("count").textContent = "downloads";
     $("list").innerHTML = `<div class="empty">no Downloads folder${data.setting ? ` at ${esc(data.setting)}` : ""}.
-      Set one under settings (Library → Downloads folder).</div>`;
+      <button class="act" data-set-downloads="1">choose one in settings</button>.</div>`;
     $("detail").innerHTML = "";
     return;
   }
@@ -2533,6 +2534,7 @@ const modCtx = {
   markSidebar,
   search,
   follow,
+  refresh: () => search(state.items[state.selected]?.id ?? null),
   setAdding,
   openImport: (col) => openImportView(col, modCtx),
 };
@@ -2549,7 +2551,6 @@ const REVIEW_VIEWS = {
   inbox: showInbox,
   updates: (token) => showUpdates(token, modCtx),
   import: (token) => showImport(token, modCtx),
-  settings: (token) => showSettings(token, modCtx),
   sidebar: showSidebarPage,
 };
 
@@ -2573,6 +2574,7 @@ $("detail").addEventListener("click", (event) => {
 async function reviewClick(event) {
   const el = event.target.closest("button");
   if (!el) return;
+  if (el.dataset.setDownloads) { openSettings("downloads_folder"); return; }
   if (el.dataset.cfilter) {
     state.collectionFilter = el.dataset.cfilter;
     state.raw = filterCollectionItems(state.collectionAll ?? [], state.collectionFilter);
@@ -3451,7 +3453,7 @@ const MENUS = [
 document.addEventListener("contextmenu", (event) => {
   closeMenu();
   const target = event.target;
-  if (!(target instanceof Element) || $("onboard") || $("help").open) return;
+  if (!(target instanceof Element) || $("onboard") || $("help").open || $("settings").open) return;
   if (target.closest("input, textarea, select, [contenteditable]")) return;       // the browser's: paste, spelling
   const selection = getSelection();
   if (selection && !selection.isCollapsed && selection.containsNode(target, true)) return;   // copy what you selected
@@ -3514,9 +3516,8 @@ document.addEventListener("click", (event) => {
 // do different things; Paper is the same menu as right-click and ".".
 
 const pressKey = (key, extra = {}) => document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...extra }));
-// Dark is on when the background is not the light one (whether the theme came
-// from the system or from t).
-const isDark = () => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() !== "#f5f3ec";
+// Which theme is showing, whether it came from the system or from t.
+const isDark = () => getComputedStyle(document.documentElement).getPropertyValue("--theme").trim() === "dark";
 const ticked = (on, label) => `${on ? "☑" : "☐"} ${label}`;
 // A sidebar view (Go, Triage), as a click on its sidebar entry would choose it.
 const goView = (view) => () => {
@@ -3619,7 +3620,7 @@ $("menubar").addEventListener("mouseover", (event) => {
 // --- the bottom line's keys ---------------------------------------------------------------
 // The footer lists the keys that work where you are, not one fixed set: the
 // list's everyday keys, the batch keys while rows are ticked, the note's while
-// you write, and the few global ones on the review and settings pages. Every
+// you write, and the few global ones on the review pages. Every
 // key here is one the handler below already knows.
 const KEYSETS = {
   list:  [["j k", "move"], ["/", "search"], ["⏎", "open"], ["q Q", "queue"], ["r", "status"], ["n", "note"], ["1–4", "tabs"],
@@ -3728,6 +3729,7 @@ reading
 
 document.addEventListener("keydown", async (event) => {
   if ($("help").open) { $("help").close(); return; }
+  if ($("settings").open) return;            // it has its own keys
   if ($("onboard")) return;                  // first-run screens: no shortcuts
   if (event.target.id === "note") {
     if (event.key === "Escape") event.target.blur();          // blurring saves
@@ -3822,8 +3824,7 @@ document.addEventListener("keydown", async (event) => {
   else if (key === "w") toggleWatchPanel();
   else if (key === "Escape" && !$("watchpanel").hidden) toggleWatchPanel(false);
   else if (key === ",") {
-    state.context = null; state.tag = null; state.collection = null; state.view = "settings";
-    markSidebar(); search();
+    event.preventDefault(); openSettings();
   }
 });
 
@@ -3837,6 +3838,10 @@ function applyHashRoute(hash = location.hash) {
   state.tag = route.tag;
   state.context = route.context;
   state.view = route.view || "all";
+  if (state.view === "settings") {         // an old bookmark: settings used to be a page
+    state.view = "all";
+    openSettings();
+  }
   state.query = route.query || "";
   $("q").value = state.query;
   return route.workId;
@@ -3891,11 +3896,11 @@ function renderNotice(status) {
       <button class="act" data-notice="blocked">how to fix it</button>`;
   } else if (status.limit_reached) {
     html = `this month's reading limit is reached; new PDFs wait.
-      <button class="act" data-notice="settings">raise it</button>`;
+      <button class="act" data-notice="settings" data-section="read_monthly_cap">raise it</button>`;
   } else if (status.openalex?.limited_until) {
     html = `OpenAlex's daily limit is used up until ${esc(clock(status.openalex.limited_until))};
       papers Crossref does not settle are looked up again after that.
-      ${status.openalex.key === "missing" ? `<button class="act" data-notice="settings">add a free key</button>` : ""}`;
+      ${status.openalex.key === "missing" ? `<button class="act" data-notice="settings" data-section="openalex">add a free key</button>` : ""}`;
   }
   $("notice").innerHTML = html;
 }
@@ -4034,8 +4039,7 @@ $("notice").addEventListener("click", async (event) => {
   } else if (button.dataset.notice === "blocked") {
     event.stopPropagation(); toggleWatchPanel(true);
   } else if (button.dataset.notice === "settings") {
-    state.context = null; state.tag = null; state.collection = null; state.view = "settings";
-    markSidebar(); search();
+    openSettings(button.dataset.section);
   }
 });
 
@@ -4056,8 +4060,7 @@ async function checkChanges() {
 $("list").addEventListener("click", async (event) => {
   const what = event.target.closest("[data-unid]")?.dataset.unid;
   if (what === "key") {
-    state.context = null; state.tag = null; state.collection = null; state.view = "settings";
-    markSidebar(); search();
+    openSettings("key");
   } else if (what === "all") {
     await post("/api/identify/all");
     say("identifying PDFs in the background; the list fills in when it is done", 9000);

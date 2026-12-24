@@ -40,7 +40,7 @@ export async function post(url, body) {
 
 let sayTimer = null;
 export function say(text, ms = 4000) {
-  const el = $("message");
+  const el = $("settings")?.open ? $("s-message") : $("message");   // the footer is behind settings
   if (!el) return;
   el.textContent = text;
   clearTimeout(sayTimer);
