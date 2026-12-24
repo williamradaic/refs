@@ -16,7 +16,7 @@ import threading
 SERVICE = "refs"
 ACCOUNT = "anthropic-api-key"
 OPENALEX_ACCOUNT = "openalex-api-key"
-OPENALEX_PAGE = "https://openalex.org/settings/api"      # where a free key is made
+OPENALEX_PAGE = "https://openalex.org/settings/api-key"      # where a free key is made
 
 # Cache the macOS Keychain lookup so repeated calls avoid Security framework IPC.
 # Always check ANTHROPIC_API_KEY first so env overrides take effect immediately.

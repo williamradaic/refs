@@ -226,7 +226,7 @@ If you keep papers in existing course or project folders, `refs` also derives im
 
 ### Privacy & safety
 - **Never sent to AI**: Filenames, your Obsidian notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to Claude*).
-- **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api) allows about ten times more (*settings*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
+- **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
 - **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1` and uses a per-Mac token for the bookmarklet.
 - **Non-destructive file handling**: `refs` only renames files automatically in your quick-add/library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero.
 
