@@ -252,7 +252,7 @@ def test_a_key_is_checked_for_free(monkeypatch):
     assert providers.problem_with(choice("openai"), "sk-12345678") is None
     assert providers.problem_with(choice("openrouter"), "sk-or-12345678") is None
     assert asked == ["https://api.openai.com/v1/models/gpt-6-luna", "https://openrouter.ai/api/v1/key",
-                     "https://openrouter.ai/api/v1/model/qwen/qwen4-35b-a3b"]
+                     "https://openrouter.ai/api/v1/model/thinkingmachines/inkling-2-mini"]
     assert "starts with sk-or-" in providers.problem_with(choice("openrouter"), "sk-12345678")
     checked(monkeypatch, error(400, "Please pass a valid API key"))
     assert providers.problem_with(choice("google"), "12345678") == "Google rejected that key"

@@ -193,6 +193,15 @@ def test_forced_ask_ranks_explains_caches_and_counts_cost(lib):
     assert ask.spent_this_month(lib.conn) == pytest.approx(outcome.cost)
 
 
+def test_local_results_stay_when_the_model_picks_nothing(lib):
+    words = ["automobile", "prices"]
+    local = titles(ask.search(lib.cfg, lib.conn, words, {}, mode="off").results)
+    for _ in range(2):                                   # the second time from the stored answer
+        outcome = ask.search(lib.cfg, lib.conn, words, {}, mode="force", api=FakeAPI([]))
+        assert local and titles(outcome.results) == local and not outcome.asked
+        assert "found nothing that fits" in outcome.message and "showing local results" in outcome.message
+
+
 def test_confidential_files_never_reach_the_model(lib):
     api = FakeAPI([])
     ask.search(lib.cfg, lib.conn, ["gelato", "automobile", "pricing"], {}, mode="force", api=api)

@@ -263,16 +263,19 @@ def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dic
                 picks.append([item["work_id"] or item["hash"], pick.why.strip()])
         _record(conn, key, text, picks, outcome.cost)
 
-    outcome.asked, outcome.candidates = True, len(wide)
+    outcome.candidates = len(wide)
     results, seen = [], set()
     for item_id, why in picks:
         if (item := by_id.get(item_id)) is not None and item_id not in seen:
             seen.add(item_id)
             results.append({**item, "why": why})
-    outcome.results = results
     spent = "earlier answer, free" if outcome.cached else f"${outcome.cost:.4f}"
-    outcome.message = (f"ranked by {name} from {len(wide)} candidates ({spent})" if results else
-                       f"{name} found nothing that fits among {len(wide)} candidates ({spent})")
+    if results:
+        outcome.asked, outcome.results = True, results
+        outcome.message = f"ranked by {name} from {len(wide)} candidates ({spent})"
+    else:                                       # it may be wrong: the local results stay
+        outcome.message = (f"{name} found nothing that fits among {len(wide)} candidates ({spent})"
+                           + ("; showing local results" if outcome.results else ""))
     return outcome
 
 
