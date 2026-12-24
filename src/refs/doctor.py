@@ -220,6 +220,7 @@ def leftovers(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[t
     support = cfg.index_db.parent
     items: list[tuple[str, Path | None]] = [("the login service", service.PLIST)]
     for name in [cfg.index_db.name, cfg.index_db.name + "-wal", cfg.index_db.name + "-shm",
+                 cfg.index_db.name + ".lock",
                  "ingest.lock", "watch.lock"]:
         items.append(("the index" if name.startswith(cfg.index_db.name) else "a lock file", support / name))
     items.append(("caches (search model, registry answers)", embed.CACHE_DIR.parent))

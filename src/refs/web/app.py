@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .. import (access, annotations, appendices, batch, bib, budget, capture, collection, config, downloads,
+from .. import (access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads,
                 highlights, inbox, index, ingest, keys, library, notes, onboarding, organize, reading, records, rename, resolve,
                 settings, shared, updates, venues, works, zotero)
 from .. import ask as asking
@@ -591,7 +591,8 @@ def create_app(watch: bool = False) -> FastAPI:
         return {"appendices": work_appendices,
                 # A paper that looks like the appendix of another one here.
                 "appendix_of": appendices.suggestion(cfg, found, works.load_all_readonly(cfg)),
-                "work": found, "bibtex": bib.entry(found), "note": notes.read(cfg, found),
+                "work": found, "bibtex": bib.entry(found),
+                "citations": {style: cite.reference(found, style) for style in cite.STYLES}, "note": notes.read(cfg, found),
                 # Each copy's marks and whether to flag it (annotations.py).
                 "copies": work_copies,
                 "highlights": work_highlights,
@@ -994,6 +995,26 @@ def create_app(watch: bool = False) -> FastAPI:
                                 if i["work_id"] in all_works and "meta" in all_works[i["work_id"]])
         found = sorted((all_works[i] for i in ids), key=lambda w: w["citekey"] or "")
         return {"name": name, "count": len(found), "bibtex": "\n".join(bib.entry(w) for w in found)}
+
+    @app.post("/api/citations")
+    def citations(style: str = Body(embed=True), work_ids: list[str] = Body(default=[], embed=True),
+                  name: str = Body(default="", embed=True)) -> dict:
+        """Finished references for some papers, or for a whole collection, as a
+        reference list. Changes nothing (a POST because the ids can be many)."""
+        if style not in cite.STYLES:
+            raise HTTPException(400, f"no such citation style: {style}")
+        all_works = works.load_all_readonly(cfg)
+        ids = list(work_ids)
+        if name:
+            try:
+                name = collection.clean_name(name)
+            except collection.Invalid as error:
+                raise HTTPException(400, str(error))
+            terms, filters = _split_query([f"#{name}"])
+            with db() as conn:
+                ids = [i["work_id"] for i in index.search(conn, terms, filters, limit=None)]
+        return cite.references([all_works[i] for i in dict.fromkeys(ids)
+                                if i in all_works and "meta" in all_works[i]], style)
 
     @app.post("/api/collections/open")
     def collections_open(name: str = Body(embed=True), what: str = Body(default="folder", embed=True),

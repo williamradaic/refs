@@ -213,6 +213,10 @@ pre.bib {
   margin: 0; padding: 8px 1.5ch; border: 1px solid var(--line);
   font: inherit; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim);
 }
+.citation { padding: 8px 1.5ch; border: 1px solid var(--line); overflow-wrap: anywhere; }
+.cite-styles { margin-bottom: 4px; }
+.cite-styles .act { color: var(--dim); }
+.cite-styles .act.on { color: var(--accent); }
 .badge { color: var(--dim); }
 .notes { white-space: pre-wrap; color: var(--dim); }
 

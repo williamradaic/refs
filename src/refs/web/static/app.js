@@ -1,6 +1,6 @@
 // refs: the page's behaviour. Plain browser ES modules, zero build step.
 
-import { $, esc, termRank, clock, shortDay, proxyUrl, get, post, say, copyText, copyBibtex } from "./js/api.js";
+import { $, esc, termRank, clock, shortDay, proxyUrl, get, post, say, copyText, copyBibtex, copyReference } from "./js/api.js";
 import { decodeHash, pushHash, workLink } from "./js/router.js";
 import { filterCollectionItems, renderCollectionBar, handleWorkspaceAction } from "./js/workspace.js";
 import { showUpdates, handleUpdatesClick } from "./js/updates.js";
@@ -1097,6 +1097,39 @@ function appendBibTarget(item) {
 
 // The detail pane's open tab (1 overview, 2 note, 3 highlights, 4 record),
 // kept from paper to paper and across reloads.
+// Citation styles, and the one last used, which `c` copies.
+const CITE_STYLES = { apa: "APA", chicago: "Chicago", aer: "AER" };
+let citeStyle = localStorage.getItem("refs-cite-style");
+if (!CITE_STYLES[citeStyle]) citeStyle = "apa";
+let currentCitations = null;            // the shown paper's { work, apa, chicago, aer }
+function setCiteStyle(style) {
+  citeStyle = style;
+  try { localStorage.setItem("refs-cite-style", style); } catch {}
+  for (const el of $("detail").querySelectorAll("[data-cite-style]")) {
+    const on = el.dataset.citeStyle === style;
+    el.classList.toggle("on", on);
+    el.setAttribute("aria-pressed", String(on));
+  }
+  for (const el of $("detail").querySelectorAll("[data-cite-name]")) el.textContent = CITE_STYLES[style];
+  const box = $("citation");
+  if (box && currentCitations) box.innerHTML = currentCitations[style].html;
+}
+// Copy finished references: { work_ids } or { name } (a collection).
+function copyCitations(which, style = citeStyle) {
+  setCiteStyle(style);
+  const ids = which.work_ids ?? [];
+  const ready = ids.length === 1 && currentCitations?.work === ids[0] ? currentCitations[style] : null;
+  const item = ids.length === 1 ? state.items.find((i) => i.work_id === ids[0]) : null;
+  // (A paper without a PDF is listed as "no-file"; its record says who checked it.)
+  const status = currentWork && currentWork.id === ids[0] ? currentWork.meta.status : item?.status;
+  const unsure = ids.length === 1 && ["needs-review", "extracted", "imported"].includes(status);
+  return copyReference(ready ?? post("/api/citations", { style, ...which }), (made) => {
+    const count = made.count ?? 1;
+    return `copied ${CITE_STYLES[style]} ${count === 1 ? "citation" : `citations for ${count} papers`}${
+      which.name ? ` in #${which.name}` : ""}${unsure ? " · no registry confirmed this record, so check it" : ""}`;
+  });
+}
+
 let detailTab = Number(localStorage.getItem("refs-detail-tab")) || 1;
 function showTab(n) {
   const panes = $("detail").querySelectorAll(".dpanel");
@@ -1131,7 +1164,7 @@ async function drawDetail() {
   const token = ++detailToken;        // ignore a slow answer for a row we already left
 
   // Full metadata (first names, volume, pages, BibTeX, highlights, backlinks) exists only for works.
-  let work = null, bibtex = "", noteData = null, copies = [], hlItems = [], backlinks = [], extras = [], parent = null;
+  let work = null, bibtex = "", citations = null, noteData = null, copies = [], hlItems = [], backlinks = [], extras = [], parent = null;
   if (item.work_id) {
     const controller = new AbortController();
     detailAbort = controller;
@@ -1143,7 +1176,7 @@ async function drawDetail() {
       throw error;
     }
     if (token !== detailToken) return;
-    work = data.work; bibtex = data.bibtex; noteData = data.note;
+    work = data.work; bibtex = data.bibtex; citations = data.citations; noteData = data.note;
     copies = data.copies ?? []; hlItems = data.highlights ?? []; backlinks = data.backlinks ?? [];
     extras = data.appendices ?? []; parent = data.appendix_of;
   }
@@ -1169,6 +1202,8 @@ async function drawDetail() {
   if (item.citekey) keyBits.push(`<button class="act plain" data-act="citekey" title="copy the citekey">${
     esc(preferredCitekey(item).key)}</button><kbd>y</kbd>`);
   if (bibtex) keyBits.push(`<button class="act" data-act="bibtex">bibtex</button><kbd>b</kbd>`);
+  if (citations) keyBits.push(`<button class="act" data-act="cite" title="copy the finished reference, to paste into Word, Google Docs or an email (other styles: the record tab)">cite <span data-cite-name>${
+    CITE_STYLES[citeStyle]}</span></button><kbd>c</kbd>`);
   keyBits.push(firstPath
     ? `<a class="act" href="/file?path=${encodeURIComponent(firstPath)}" target="_blank">pdf</a><kbd>⏎</kbd>`
     : `<span class="faint">no pdf</span>`);
@@ -1291,6 +1326,13 @@ async function drawDetail() {
     html += `<div class="label">Former file names</div>` +
       work.user.former_names.map((n) => `<div class="path">${esc(n)}</div>`).join("");
   }
+  if (citations) {
+    html += `<div class="label">Citation</div>
+      <div class="acts cite-styles" role="group" aria-label="citation style">${Object.entries(CITE_STYLES).map(([style, label]) =>
+        `<button class="act${style === citeStyle ? " on" : ""}" data-cite-style="${style}" aria-pressed="${style === citeStyle}">${label}</button>`).join("")}</div>
+      <div id="citation" class="citation">${citations[citeStyle].html}</div>
+      <div class="acts" style="margin-top:6px"><button class="act" data-act="cite">copy citation</button></div>`;
+  }
   if (bibtex) {
     const bibTarget = appendBibTarget(item);
     const pref = preferredCitekey(item);
@@ -1322,6 +1364,7 @@ async function drawDetail() {
     state.items.filter((x) => x.tkind === "review").length}</p>${triageChoicesHtml(item)}</div>` + html;
   $("detail").innerHTML = html;
   $("detail").dataset.bibtex = bibtex;
+  currentCitations = citations && { work: work.id, ...citations };
   currentWork = work;
   currentExtras = extras;
   if (work && noteData) {
@@ -1726,6 +1769,7 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.act === "note-reload") renderDetail();
   else if (el.dataset.act === "confirm") changeWork("confirm", {}, "accepted as is");
   else if (el.dataset.act === "revert") changeWork("edit", { fields: {} }, "back to the automatic record");
+  else if (el.dataset.citeStyle) setCiteStyle(el.dataset.citeStyle);
   else if (el.dataset.act === "copy-link" && currentWork) {
     copyText(workLink(currentWork.id, state.collection), "copied direct link to this paper");
   }
@@ -1816,6 +1860,7 @@ async function act(name) {
     await navigator.clipboard.writeText($("detail").dataset.bibtex);
     say(`copied bibtex for ${item.citekey}`);
   }
+  if (name === "cite" && item.work_id) await copyCitations({ work_ids: [item.work_id] });
   if ((name === "read" || name === "queue") && item.work_id) {
     const nextRead = READ_ORDER[(READ_ORDER.indexOf(item.read_status ?? "unread") + 1) % READ_ORDER.length];
     const done = name === "read"
@@ -3076,6 +3121,10 @@ function workTitle(item) {
   return who + (item.title ?? item.locations[0]?.path.split("/").pop() ?? "");
 }
 
+// One menu entry per citation style; `c` is the one last used.
+const citeItems = (which, label, keyed = true) => Object.entries(CITE_STYLES).map(([style, name]) => ({
+  label: `${label}: ${name}`, key: keyed && style === citeStyle ? "c" : undefined, run: () => copyCitations(which, style) }));
+
 // A paper's menu: what its buttons and keys do. When rows are selected for a
 // batch and this one is not among them, the menu is still about this paper
 // (the selection stays); the pickers then open where the batch's do.
@@ -3108,6 +3157,7 @@ function rowMenu(row) {
       copyText(`\\cite{${pref.key}}`, `copied \\cite{${pref.key}}`);
     } },
     w && { label: "copy BibTeX", key: "b", run: () => copyBibtex([w]) },
+    ...(w ? citeItems({ work_ids: [w] }, "copy citation") : []),
     SEP,
     w && { label: "add to collection…", key: "#",
            run: after(() => openCollectionPicker([w], marks ? $("batchpicker") : $("collpicker"))) },
@@ -3169,6 +3219,7 @@ function batchMenu() {
     keys.length && { label: "copy citekeys", run: () => copyText(keys.join(", "), `copied ${keys.length} citekeys`) },
     keys.length && { label: "copy \\cite{…}", run: () => copyText(`\\cite{${keys.join(", ")}}`, `copied \\cite with ${keys.length} keys`) },
     ids.length && { label: "copy BibTeX", run: () => copyBibtex(ids) },
+    ...(ids.length ? citeItems({ work_ids: ids }, "copy citations") : []),
     SEP,
     { label: "clear the selection", key: "esc", run: clearMarks },
   ] };
@@ -3197,6 +3248,7 @@ function collectionMenu(el) {
     { label: `copy BibTeX (${c.works} ${c.works === 1 ? "paper" : "papers"})`, off: !c.works,
       run: () => copyText(get(`/api/collections/bibtex?name=${encodeURIComponent(name)}`).then((d) => d.bibtex ?? ""),
                           `copied BibTeX for #${name}'s ${c.works} papers`) },
+    ...(c.works ? citeItems({ name }, "copy reference list", false) : []),
     { label: `copy #${name}`, run: () => copyText(`#${name}`, `copied #${name}`) },
     SEP,
     c.folder && { label: "show its folder in Finder", run: () => openCollectionPlace(name, "folder") },
@@ -3558,8 +3610,8 @@ $("menubar").addEventListener("mouseover", (event) => {
 // key here is one the handler below already knows.
 const KEYSETS = {
   list:  [["j k", "move"], ["/", "search"], ["⏎", "open"], ["q Q", "queue"], ["r", "status"], ["n", "note"], ["1–4", "tabs"],
-          ["y", "citekey"], ["b", "bibtex"], ["a", "add"], [".", "menu"], ["?", "help"]],
-  ticked: [["#", "add to collection"], ["F", "file to"], ["C", "copy to"], ["x", "tick"],
+          ["y", "citekey"], ["b", "bibtex"], ["c", "cite"], ["a", "add"], [".", "menu"], ["?", "help"]],
+  ticked: [["#", "add to collection"], ["F", "file to"], ["C", "copy to"], ["c", "cite"], ["x", "tick"],
            ["⌘A", "tick all"], ["esc", "clear ticks"], [".", "menu"]],
   note:  [["esc", "save and leave"], ["⌘S", "save"]],
   triage: [["j k", "move"], ["⏎", "accept"], ["1–3", "choose"], ["s", "skip"], ["x", "tick"], ["A", "accept ticked"],
@@ -3612,6 +3664,9 @@ selecting many
   F  C  #              file / copy / collect the whole selection (buttons: queue all, mark read)
   y                    copy citekey (prefers the active project's .bib key)
   b                    copy BibTeX
+  c                    copy the finished citation (or the selection's), to paste into Word,
+                       Google Docs or an email; APA, Chicago or AER: the style last chosen
+                       in the paper's menu or on its record tab
   r                    cycle reading status (unread → reading → skimmed → read)
   q / Q                toggle queue / queue with a 1-line reason
   n                    write a note (a Markdown file; esc leaves the box)
@@ -3717,6 +3772,11 @@ document.addEventListener("keydown", async (event) => {
   else if (key === "Escape" && state.marked.size) clearMarks();
   else if (key === "y") act("citekey");
   else if (key === "b") act("bibtex");
+  else if (key === "c") {
+    const ids = [...state.marked.values()].map((i) => i.work_id).filter(Boolean);
+    if (!state.marked.size) act("cite");
+    else if (ids.length) copyCitations({ work_ids: ids });
+  }
   else if (key === "r") act("read");
   else if (key === "q") act("queue");
   else if (key === "Q") {
