@@ -165,6 +165,14 @@ def test_no_money_left_is_said_at_once(provider, answer, says):
     assert len(got) == 1
 
 
+def test_a_model_openrouter_keeps_from_the_account():
+    said = "The request is prohibited due to a violation of provider Terms Of Service."
+    api, got = service("openrouter", error(403, said, code=403))
+    with pytest.raises(llm.ServiceError, match="does not let this account use this model"):
+        read(api, choice("openrouter", "google/gemini-3.5-flash-lite"))
+    assert len(got) == 1
+
+
 def test_too_much_at_once_for_the_balance_is_tried_again():
     busy = error(402, "in flight", code=402, metadata={"limit_source": "openrouter_in_flight_budget"})
     api, got = service("openrouter", busy, reply())
@@ -244,7 +252,7 @@ def test_a_key_is_checked_for_free(monkeypatch):
     assert providers.problem_with(choice("openai"), "sk-12345678") is None
     assert providers.problem_with(choice("openrouter"), "sk-or-12345678") is None
     assert asked == ["https://api.openai.com/v1/models/gpt-6-luna", "https://openrouter.ai/api/v1/key",
-                     "https://openrouter.ai/api/v1/model/google/gemma-4-26b-a4b-it"]
+                     "https://openrouter.ai/api/v1/model/thinkingmachines/inkling-2-mini"]
     assert "starts with sk-or-" in providers.problem_with(choice("openrouter"), "sk-12345678")
     checked(monkeypatch, error(400, "Please pass a valid API key"))
     assert providers.problem_with(choice("google"), "12345678") == "Google rejected that key"

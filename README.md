@@ -219,7 +219,7 @@ Under *settings → AI* you pick whose model reads your papers and ranks unsure 
 | Claude (Anthropic) | `claude-haiku-5-5` | $0.001 |
 | OpenAI | `gpt-6-luna` | $0.001 |
 | Gemini (Google) | `gemini-3.5-flash-lite` | $0.004 |
-| OpenRouter | `google/gemma-4-26b-a4b-it` (open weights) | $0.0007 |
+| OpenRouter | `thinkingmachines/inkling-2-mini` (open weights) | $0.0005 |
 
 - **Another model**: type its name. It must accept a JSON schema, and images if you have scanned PDFs. When `refs` does not know a model's price, it counts it at the service's highest, so the monthly limits stop too early rather than too late; OpenRouter reports what each call really cost.
 - **Privacy**: on Google's free tier, Google may use what it is sent to improve its products (not with billing on). `refs` asks OpenRouter to use only hosts that do not collect data.
