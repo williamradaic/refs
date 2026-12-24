@@ -88,6 +88,9 @@ refs bib collection:<name> --append    # into the collection's own .bib file, if
 refs bib <query> --append path/to/references.bib
 ```
 
+For a finished reference in plain text (a Word document, an email), use
+`refs cite <query> --style apa|chicago|aer`, with the same `--limit` and filters.
+
 Keys look like `berry1995automobile` (surname, year, first title word).
 Entries are written for biblatex with biber and UTF-8.
 

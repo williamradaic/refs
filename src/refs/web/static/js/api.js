@@ -61,6 +61,27 @@ export async function copyText(text, message) {
   }
 }
 
+// Finished references: with italics and links where the target takes them
+// (Word, Google Docs, an email), as plain text elsewhere. `made` is
+// { text, html } or a promise of it.
+export async function copyReference(made, message) {
+  try {
+    if (window.ClipboardItem) {
+      const as = (key, type) => Promise.resolve(made).then((m) => {
+        if (!m[key]) throw new Error(m.detail ?? "nothing to copy");
+        return new Blob([m[key]], { type });
+      });
+      await navigator.clipboard.write([new ClipboardItem({
+        "text/plain": as("text", "text/plain"), "text/html": as("html", "text/html") })]);
+    } else {
+      await navigator.clipboard.writeText((await made).text);
+    }
+    say(message(await made), 6000);
+  } catch {
+    say("could not copy the citation", 8000);
+  }
+}
+
 export function copyBibtex(ids) {
   const text = Promise.all(ids.map((id) => get(`/api/work/${id}`).then((d) => d.bibtex ?? "", () => "")))
     .then((entries) => entries.filter(Boolean).join("\n"));
