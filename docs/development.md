@@ -6,6 +6,9 @@
 git clone https://github.com/williamradaic/refs && cd refs
 uv sync                                  # .venv with the dev tools
 uv run pytest                            # the tests (no network, no real library)
+uv run --isolated --no-project --with-editable . --with pytest pytest
+                                         # the same with the newest dependencies: what `uv tool install`
+                                         # gives people, as it does not read uv.lock
 uv tool install --editable . --force     # the `refs` command, running this checkout
 ```
 

@@ -999,7 +999,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.5.4" },
     { name = "pymupdf", specifier = ">=1.28.2,<2" },
     { name = "rapidfuzz", specifier = ">=3.14.6" },
-    { name = "tokenizers", specifier = ">=0.23.3" },
+    { name = "tokenizers", specifier = ">=0.23.3,<1" },
     { name = "tomlkit", specifier = ">=0.15.2" },
     { name = "uvicorn", specifier = ">=0.54.0" },
     { name = "watchdog", specifier = ">=7.1.0" },

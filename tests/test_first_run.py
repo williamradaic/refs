@@ -271,6 +271,19 @@ def test_a_refused_downloads_folder_leaves_the_page_working(mac, refuse, monkeyp
     assert client.get("/api/downloads").json()["blocked"]["by"] == "macos"
 
 
+def test_a_paper_is_identified_and_named_though_the_search_model_fails(mac, capsys):
+    def broken(_texts, _query):
+        raise AttributeError("no such method")
+    from refs import embed
+    embed.set_encoder(broken)
+    (mac.tmp / "config.toml").write_text('roots = ["Papers"]\ndump = "Papers"\n')
+    pdf(mac.root / "Papers" / "added-26245e9b.pdf", PAPER)
+    assert cli.main(["add", str(mac.root / "Papers" / "added-26245e9b.pdf")]) == 0, capsys.readouterr().out
+    assert not list(mac.root.rglob("added-*.pdf"))
+    [work] = works.load_all(config.load()).values()
+    assert work["meta"]["doi"] == BLP.doi
+
+
 def test_a_downloads_folder_macos_is_asking_about_holds_nothing_up(mac, monkeypatch):
     downloads = mac.tmp / "home" / "Downloads"
     downloads.mkdir(parents=True)

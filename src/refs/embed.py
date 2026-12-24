@@ -320,7 +320,12 @@ def rank(conn: sqlite3.Connection, text: str) -> list[tuple[str, float]]:
         return []
     if _override is None and not bert.downloaded(CACHE_DIR, model_name):
         return []
-    query = encoder(model_name)([text], True)[0]
+    try:
+        query = encoder(model_name)([text], True)[0]
+    except Exception as error:                       # noqa: BLE001 (the words still find papers)
+        print(f"refs: searching by words only, the search model failed ({type(error).__name__}: {error})",
+              file=sys.stderr)
+        return []
     scores = matrix @ query
     # Each unit's rows are contiguous (ORDER BY unit, part): reduce in C.
     unit_scores = np.maximum.reduceat(scores, group_starts) if len(group_starts) < len(scores) else scores

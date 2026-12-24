@@ -262,6 +262,15 @@ def test_searching_does_not_wait_for_the_model(lib, monkeypatch, tmp_path):
         "Automobile Prices in Market Equilibrium"]
 
 
+def test_a_broken_model_leaves_searching_by_words(lib, capsys):
+    def broken(_texts, _query):
+        raise AttributeError("no such method")
+    embed.set_encoder(broken)
+    assert titles(index.search(lib.conn, ["automobile", "prices"], semantic=True)) == [
+        "Automobile Prices in Market Equilibrium"]
+    assert "by words only" in capsys.readouterr().err
+
+
 def test_a_scan_fetches_a_missing_model(lib, monkeypatch, tmp_path):
     asked = []
     embed.set_encoder(None)
