@@ -31,7 +31,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import (access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads,
                 highlights, inbox, index, ingest, keys, library, notes, onboarding, organize, providers, reading, records, rename, resolve,
-                settings, shared, updates, venues, works, zotero)
+                settings, shared, subjects, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
 from .. import contexts as contexts_mod     # sidebar() has a local named `contexts`
@@ -1641,6 +1641,8 @@ def create_app(watch: bool = False) -> FastAPI:
             "zotero": str(zotero.find() or "") or None,    # its data folder, if it is here
             "ai": cfg.ai_provider,
             "ai_services": settings.ai_services(cfg),
+            "subjects": subjects.listing(),
+            "subject": subjects.matching(cfg.fields, cfg.methods),   # None: lists of your own
             "watching": watcher is not None,
             "service": "running" if service.is_loaded() else "installed" if service.PLIST.exists() else "none",
             "read_cap": cfg.read_monthly_cap,

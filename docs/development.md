@@ -72,6 +72,7 @@ select the view). Never capture your real library for them.
 | `appendices.py` | online appendices: recognising one, finding its paper, attaching and detaching by hand |
 | `ingest.py`, `watch.py` | read new PDFs; follow the folders (FSEvents) |
 | `providers.py` | the AI services: default models, prices, the shared chat completions client, checking keys |
+| `subjects.py` | the fields and methods papers are tagged with: ready-made lists by subject, economics first |
 | `compare.py` | `refs compare`: effort levels and models scored against registry records |
 | `budget.py` | the reading ledger, the monthly limit, approval of large batches |
 | `reading.py`, `notes.py` | read status from your markup; your Markdown notes |
@@ -219,7 +220,7 @@ Several numbers were set on the author's library and may want revisiting on
 others: the similarity cut-offs for semantic search and for asking
 (`index.py`, `ask.py`, with the small model), the read-status thresholds
 (`reading.py`), the private-folder name patterns (`onboarding.py`), and the
-field vocabulary given to the model (`llm.py`, economics).
+abbreviations a search expands (`query.py`, economics).
 `scripts/measure_identifiers.py` reports how many papers carry an identifier a
 registry can resolve (about a third, on the first run).
 
