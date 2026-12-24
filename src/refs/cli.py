@@ -1311,7 +1311,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     import getpass
     from pathlib import Path
 
-    from . import keys, onboarding, service, settings, zotero
+    from . import keys, onboarding, service, settings, subjects, zotero
 
     cfg = config.load()
     if config.not_set_up(cfg) is None and not args.again:
@@ -1436,6 +1436,14 @@ def cmd_init(args: argparse.Namespace) -> int:
                 keys.set_api_key(key, choice.provider.id)
                 print("  Saved in the macOS Keychain.")
                 break
+        print("\nThe AI tags papers with fields and methods from your subject's lists (edit them in the settings).")
+        for i, s in enumerate(subjects.SUBJECTS, 1):
+            print(f"  {i}. {s.name}")
+        now = subjects.matching(cfg.fields, cfg.methods)
+        names = [s.name for s in subjects.SUBJECTS]
+        answer = ask("Which subject?", str(names.index(now) + 1) if now else "keep my own lists")
+        subject = subjects.SUBJECTS[int(answer) - 1] if answer.isdigit() and 0 < int(answer) <= len(names) \
+            else next((s for s in subjects.SUBJECTS if s.name.lower() == answer.lower()), None)
         n = onboarding.pdfs_in(found["tree"], roots, exclude) + (holds["pdfs"] if bring and bring["copy_pdfs"] else 0)
         cost = onboarding.estimate(n, choice.per_pdf)
         if settings.api_key_status(cfg) == "missing":
@@ -1453,6 +1461,8 @@ def cmd_init(args: argparse.Namespace) -> int:
                "no_llm": no_llm, "notes_folder": notes_folder, "auto_process": auto,
                "ai_provider": choice.provider.id,
                "contexts": onboarding.rules_for(found, roots)}
+    if subject and subject.name != now:
+        changes |= {"fields": subject.fields, "methods": subject.methods}
     try:
         saved = settings.save(changes)
     except settings.SettingError as error:

@@ -17,26 +17,11 @@ import base64
 import threading
 from typing import TYPE_CHECKING, Literal, Optional
 
-from . import providers
+from . import providers, subjects
 from .providers import ServiceError  # noqa: F401 (what complete() raises)
 
 if TYPE_CHECKING:
     from .config import Config
-
-FIELDS = [
-    "microeconomic theory", "behavioral economics", "public economics",
-    "industrial organization", "econometrics", "macroeconomics", "labor economics",
-    "development economics", "finance", "political economy", "health economics",
-    "international trade", "economic history", "experimental economics",
-    "environmental economics", "urban economics", "education", "psychology",
-    "law and economics", "other",
-]
-METHODS = [
-    "theory", "structural estimation", "reduced-form", "quasi-experiment",
-    "field experiment", "lab experiment", "survey", "descriptive", "simulation",
-    "econometric method", "literature review",
-]
-
 
 # --- What the model returns ---------------------------------------------------------
 # Pydantic models are built lazily so importing llm for MODEL or cost() does
@@ -101,9 +86,9 @@ class ReadingError(Exception):
         self.usage = usage or {}
 
 
-SYSTEM = f"""\
-You are the reading step of a personal reference manager used by an economics PhD \
-student. You receive the opening pages of one PDF, either as text extracted by \
+SYSTEM = """\
+You are the reading step of a personal reference manager used by a \
+researcher. You receive the opening pages of one PDF, either as text extracted by \
 software or as an image of the first page when the PDF is a scan.
 
 Your output is used in two ways. First, a later step searches bibliographic \
@@ -147,8 +132,8 @@ papers; false for published articles and everything else.
 - description: for a paper, book or chapter, two or three plain sentences saying \
 what question it asks, how it answers it, and what it finds, based only on the text \
 you were given. Null for other kinds, or when the pages show too little to say.
-- fields: one or two broad areas, chosen from this list: {", ".join(FIELDS)}.
-- methods: zero to two, chosen from this list: {", ".join(METHODS)}.
+- fields: one or two broad areas, chosen from this list: %(fields)s.
+- methods: %(methods)s.
 - topics: two to five specific topics in lowercase, e.g. "demand estimation", \
 "present bias". Prefer a topic from the existing list in the request when one fits, \
 so the library's vocabulary stays small.
@@ -161,6 +146,14 @@ garbled by OCR"); otherwise null.
 For kinds other than paper, book and chapter, fields, methods and topics can be \
 empty lists.\
 """
+
+
+def instructions(fields: list[str], methods: list[str]) -> str:
+    """What the model is told, with the fields and methods chosen in the settings."""
+    return SYSTEM % {
+        "fields": ", ".join(fields),
+        "methods": f"zero to two, chosen from this list: {', '.join(methods)}" if methods else "always an empty list",
+    }
 
 
 atexit.register(providers.close_clients)
@@ -231,10 +224,12 @@ def _ask_claude(api, model: str, system: list[str], text: str, image_png: bytes 
 
 
 def read(api, choice: providers.Choice, *, text: str | None, image_png: bytes | None,
-         pages: int, known_topics: list[str], effort: str) -> tuple[object, dict]:
+         pages: int, known_topics: list[str], effort: str,
+         fields: list[str], methods: list[str]) -> tuple[object, dict]:
     """Ask the model to read one document. Returns the reading and token usage.
 
     Exactly one of `text` (the normal case) and `image_png` (a scan) is given.
+    `fields` and `methods` are the lists it tags with (subjects.py).
     """
     _, Reading = _reading_models()
     vocabulary = ", ".join(known_topics[:300]) or "(none yet)"
@@ -244,13 +239,15 @@ def read(api, choice: providers.Choice, *, text: str | None, image_png: bytes | 
     else:
         question = f"This is the first page of a scanned PDF. {request}"
     reading, usage, stop = complete(
-        api, choice, system=[SYSTEM, f"Existing topics in the library: {vocabulary}."],
+        api, choice, system=[instructions(fields, methods), f"Existing topics in the library: {vocabulary}."],
         text=question, image_png=None if text is not None else image_png,
         output=Reading, effort=effort,
         max_tokens=16000,                      # a ceiling, not a target; room for thinking + answer
     )
     if reading is None:
         raise ReadingError(f"model stopped with {stop!r}", usage)
+    reading.fields = subjects.only_listed(reading.fields, fields)
+    reading.methods = subjects.only_listed(reading.methods, methods)
     return reading, usage
 
 

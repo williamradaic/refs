@@ -293,7 +293,7 @@ def test_init_in_the_terminal_brings_it_in(mac, monkeypatch, capsys):
     mac.z.pdf(mac.z.paper("Costly Credit", "Doe"), "a.pdf", pdf_bytes("one")[0])
     mac.z.db.commit()
     (mac.root / "Papers" / "x.pdf").write_bytes(pdf_bytes("x")[0])
-    answers = iter(["1", "Papers", "", "", "", "", "", "", "n"])
+    answers = iter(["1", "Papers", "", "", "", "", "", "", "", "n"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     monkeypatch.setattr("refs.settings.api_key_status", lambda cfg: "set")
     assert cli.main(["init"]) == 0
