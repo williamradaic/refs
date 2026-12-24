@@ -6,7 +6,7 @@ import { blockedHtml } from "./access.js";
 const ob = {
   step: 0, info: null, library: null, survey: null, open: new Set(),
   roots: new Set(), dump: "papers-dump", exclude: new Set(), noLlm: new Set(),
-  vault: "", vaultFolder: "refs", read: "dump", saving: false, startedPass: null,
+  notes: null, read: "dump", saving: false, startedPass: null,
   zotero: { folder: "", found: null, error: "", bring: true, copy: true },
 };
 const OB_STEPS = ["welcome", "library", "papers", "dump", "zotero", "private", "notes", "reading", "progress"];
@@ -33,6 +33,9 @@ const obZoteroPdfs = () => (obBringing() && ob.zotero.copy ? ob.zotero.found.pdf
 const obToRead = () => obPdfs() + obZoteroPdfs();
 const megabytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
 const obRules = () => (ob.survey?.term_rules ?? []).filter((r) => obUnder(r.split("/{term}")[0], ob.roots));
+// Where notes go unless you chose: your Obsidian vault, or a folder in the library.
+const obPlainNotes = () => `${ob.library.replace(/\/+$/, "")}/${ob.info.notes_name}`;
+const obNotes = () => ob.notes ?? (ob.info.notes || ob.info.notes_in_vaults[0] || obPlainNotes());
 const dollars = (x) => (x < 0.01 ? "under $0.01" : `about $${x < 10 ? x.toFixed(2) : Math.round(x)}`);
 
 function obTree(node, depth) {
@@ -128,15 +131,17 @@ function drawOnboarding() {
         <button class="act" data-ob-choose="no_llm">keep a folder from Claude…</button></div>
       <div class="ob-nav">${back}${next()}</div>`;
   } else if (name === "notes") {
-    const vaults = [...new Set([...info.vaults, ob.vault].filter(Boolean))];
-    body = `<h1>Reading notes in Obsidian?</h1>
-      <p class="where">refs can keep a note for each paper as a Markdown file in an Obsidian vault, so <code>[[citekey]]</code> links to them.</p>
-      <div class="ob-choices">${vaults.map((v) => `<label><input type="radio" name="ob-vault" value="${esc(v)}"
-        ${v === ob.vault ? " checked" : ""}> ${esc(v)}</label>`).join("")}
-        <label><input type="radio" name="ob-vault" value=""${ob.vault ? "" : " checked"}> no notes for now</label></div>
-      <button class="act" data-ob-choose="vault">choose a vault…</button>
-      ${ob.vault ? `<p style="margin-top:10px">Folder in the vault:</p>
-        <div class="adder"><input id="ob-vault-folder" value="${esc(ob.vaultFolder)}" spellcheck="false"></div>` : ""}
+    const at = obNotes();
+    const places = [...new Set([...info.notes_in_vaults, obPlainNotes(), info.notes, at].filter(Boolean))];
+    const about = (p) => (info.notes_in_vaults.includes(p) ? "in your Obsidian vault"
+      : p === obPlainNotes() ? "in the library folder" : "");
+    body = `<h1>Where should your notes go?</h1>
+      <p class="where">What you write about a paper in refs is saved as a Markdown file, one per paper, in a folder
+      you choose. Open them in any editor; a folder in an Obsidian vault works too. Created if it does not exist.</p>
+      <div class="ob-choices">${places.map((p) => `<label><input type="radio" name="ob-notes" value="${esc(p)}"
+        ${p === at ? " checked" : ""}> ${esc(p)}${about(p) ? ` <span class="badge">· ${about(p)}</span>` : ""}</label>`).join("")}
+        <label><input type="radio" name="ob-notes" value=""${at ? "" : " checked"}> no notes for now</label></div>
+      <button class="act" data-ob-choose="notes">choose another folder…</button>
       <div class="ob-nav">${back}${next()}</div>`;
   } else if (name === "reading") {
     const n = obToRead();
@@ -316,8 +321,9 @@ async function obNext() {
     }
   }
   if (name === "notes") {
-    ob.vault = box.querySelector("input[name=ob-vault]:checked")?.value ?? "";
-    ob.vaultFolder = $("ob-vault-folder")?.value.trim() || "refs";
+    // Kept only when it is not the suggestion, which follows the library folder.
+    const picked = box.querySelector("input[name=ob-notes]:checked")?.value ?? "";
+    if (picked !== obNotes()) ob.notes = picked;
   }
   if (name === "reading") return obFinish();
   do ob.step++; while (obSkipped(OB_STEPS[ob.step]));
@@ -335,7 +341,7 @@ async function obFinish() {
   const changes = {
     dropbox_root: ob.library, roots: [...ob.roots], dump: ob.dump,
     exclude_paths: [...ob.exclude], no_llm: [...ob.noLlm],
-    obsidian_vault: ob.vault, obsidian_folder: ob.vaultFolder, auto_process: ob.read,
+    notes_folder: obNotes(), auto_process: ob.read,
     contexts: obRules(),
   };
   const response = await fetch("/api/settings", { method: "POST",
@@ -356,7 +362,6 @@ export async function maybeOnboard(ctx) {
   ob.library = info.libraries[0]?.path ?? info.library;
   ob.dump = info.dump;
   ob.zotero.folder = info.zotero ?? "";
-  ob.vault = info.vaults[0] ?? "";
   let box = $("onboard");
   if (!box) {
     box = document.createElement("section");
@@ -391,14 +396,14 @@ export async function maybeOnboard(ctx) {
       const kind = d.obChoose;
       if (kind === "zotero" && $("ob-dump")) ob.dump = $("ob-dump").value.trim() || ob.dump;
       const answer = await post("/api/settings/folder", {
-        prompt: { library: "refs: the library folder", vault: "refs: your Obsidian vault",
+        prompt: { library: "refs: the library folder", notes: "refs: a folder for your notes",
                   zotero: "refs: the Zotero data folder (it holds zotero.sqlite)",
                   exclude: "refs: a folder to leave out", no_llm: "refs: a folder to keep from Claude" }[kind],
-        kind: ["library", "vault", "zotero"].includes(kind) ? kind : "folders", library: ob.library });
+        kind: ["library", "notes", "zotero"].includes(kind) ? kind : "folders", library: ob.library });
       if (answer.error) say(answer.error, 8000);
       if (!answer.path) return;
       if (kind === "library") ob.library = answer.path;
-      else if (kind === "vault") ob.vault = answer.path;
+      else if (kind === "notes") ob.notes = answer.path;
       else if (kind === "zotero") {
         ob.zotero.folder = answer.path;
         if (OB_STEPS[ob.step] === "dump") return obNext();
@@ -443,8 +448,8 @@ export async function maybeOnboard(ctx) {
       ob.zotero.copy = el.checked;
     } else if (el.name === "ob-read") {
       ob.read = el.value; ob.readChosen = true; drawOnboarding();
-    } else if (el.name === "ob-vault") {
-      ob.vault = el.value; drawOnboarding();
+    } else if (el.name === "ob-notes") {
+      ob.notes = el.value;
     } else if (el.name === "ob-lib") {
       ob.library = el.value;
     }

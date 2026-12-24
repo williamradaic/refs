@@ -90,11 +90,20 @@ def test_init_in_the_terminal(library, monkeypatch, capsys):
     assert cfg.roots == ["Research", "Classes", "papers-dump"]
     assert (library / "papers-dump").is_dir()
     assert cfg.no_llm == ["Research/referee"] and cfg.auto_process == "none"
-    assert cfg.contexts == ["Classes/{term}/{course}"] and cfg.obsidian_vault is None
+    assert cfg.contexts == ["Classes/{term}/{course}"] and cfg.notes_folder is None
     assert "background service was left alone" in capsys.readouterr().out
     # Set up now: init says so instead of asking again.
     assert cli.main(["init"]) == 0
     assert "already set up" in capsys.readouterr().out
+
+
+def test_init_suggests_a_folder_for_notes(library, monkeypatch):
+    answers = iter(["1", "Research", "", "", "", "", "", "n"])          # Enter: the suggestion
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    monkeypatch.setattr("refs.settings.api_key_status", lambda: "set")
+    assert cli.main(["init"]) == 0
+    assert config.load().notes_folder == library / "paper-notes"
+    assert (library / "paper-notes").is_dir()
 
 
 def test_page_api_for_the_first_run(library):

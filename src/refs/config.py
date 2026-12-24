@@ -89,11 +89,10 @@ DEFAULTS: dict = {
     # that identify themselves with an email. Empty = send none.
     "contact_email": "",
     # Reading notes (notes.py): one Markdown file per paper, named by citekey,
-    # in this folder of this Obsidian vault. The vault is a path on this Mac
-    # ("~/..."), not in Dropbox; the folder is relative to the vault.
-    # "" = no vault: notes are off.
-    "obsidian_vault": "",
-    "obsidian_folder": "refs",
+    # in this folder, a path on this Mac ("~/..."). Any folder works; in one
+    # inside an Obsidian vault, notes also open in Obsidian. "" = notes are off.
+    # (Older files say obsidian_vault and obsidian_folder instead: still read.)
+    "notes_folder": "",
     # Semantic search (embed.py): the local model that turns each paper's text
     # into a vector. Changing it re-embeds the library at the next scan (about
     # a minute). "BAAI/bge-base-en-v1.5" is the larger, somewhat better option.
@@ -155,8 +154,7 @@ class Config:
     layout: str = "folders"
     contexts: list[str] = field(default_factory=list)
     material_dirs: list[str] = field(default_factory=list)
-    obsidian_vault: Path | None = None   # None = no vault, notes are off
-    obsidian_folder: str = "refs"
+    notes_folder: Path | None = None     # None = notes are off
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     ask: str = "auto"
     ask_monthly_cap: float = 1.0
@@ -285,10 +283,7 @@ def _build(user: dict | None = None) -> Config:
         layout=_choice(settings["layout"], "layout", set(contexts.PRESETS)),
         contexts=_rules(settings["contexts"]),
         material_dirs=[str(name) for name in settings["material_dirs"]],
-        # An empty setting must mean "no vault", not Path("") (the current folder).
-        obsidian_vault=(Path(settings["obsidian_vault"]).expanduser()
-                        if str(settings["obsidian_vault"]).strip() else None),
-        obsidian_folder=str(settings["obsidian_folder"]).strip("/"),
+        notes_folder=_notes_folder(settings, user or {}),
         auto_process=_choice(settings["auto_process"], "auto_process", {"all", "dump", "none"}),
         embedding_model=str(settings["embedding_model"]),
         ask=_choice(settings["ask"], "ask", {"auto", "never"}),
@@ -301,6 +296,17 @@ def _build(user: dict | None = None) -> Config:
         downloads_folder=(Path(settings["downloads_folder"]).expanduser()
                           if str(settings["downloads_folder"]).strip() else None),
     )
+
+
+def _notes_folder(settings: dict, user: dict) -> Path | None:
+    """Where the notes are. A file from before `notes_folder` names an Obsidian
+    vault and a folder in it; saving the setting replaces the two (settings.py)."""
+    if "notes_folder" not in user and "obsidian_vault" in user:
+        vault = str(user["obsidian_vault"]).strip()
+        return Path(vault).expanduser() / str(user.get("obsidian_folder", "refs")).strip("/") if vault else None
+    # An empty setting must mean "off", not Path("") (the current folder).
+    text = str(settings["notes_folder"]).strip()
+    return Path(text).expanduser() if text else None
 
 
 def from_toml_text(text: str) -> Config:

@@ -1048,7 +1048,7 @@ def cmd_queue(args: argparse.Namespace) -> int:
 
 
 def cmd_highlights(args: argparse.Namespace) -> int:
-    """Print (or pull into Obsidian) your PDF highlights and margin comments for a paper."""
+    """Print (or pull into its note) your PDF highlights and margin comments for a paper."""
     from . import highlights, notes, works
 
     cfg = config.load()
@@ -1306,13 +1306,17 @@ def cmd_init(args: argparse.Namespace) -> int:
         exclude += pick(ask("Other folders to leave out entirely (paths, or Enter)"), [])
         no_llm += pick(ask("Other folders to keep from Claude (paths, or Enter)"), [])
 
-        # 5. Reading notes in Obsidian.
-        vaults = settings.obsidian_vaults()
-        print("\nReading notes can be Markdown files in an Obsidian vault.")
-        for i, vault in enumerate(vaults, 1):
-            print(f"  {i}. {vault}")
-        answer = ask("Vault (number or path; `none` for no notes)", "1" if vaults else "none")
-        vault = "" if answer == "none" else pick(answer, vaults)[0]
+        # 5. The folder for reading notes.
+        places = [f"{v}/{settings.NOTES_IN_VAULT}" for v in settings.obsidian_vaults()]
+        in_vaults = len(places)
+        places.append(f"{library}/{onboarding.NOTES_FOLDER}")
+        print("\nYour notes on a paper are a Markdown file, in any folder (created if new).")
+        for i, place in enumerate(places):
+            print(f"  {i + 1}. {place}{'  (Obsidian vault)' if i < in_vaults else ''}")
+        answer = ask("Notes folder (number or path; `none` for no notes)", "1")
+        # Not pick(): one path, which can have spaces in it.
+        notes_folder = "" if answer == "none" else places[int(answer) - 1] \
+            if answer.isdigit() and 0 < int(answer) <= len(places) else answer
 
         # 6. A Zotero library, once.
         bring = None
@@ -1361,7 +1365,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         return 1
 
     changes = {"dropbox_root": library, "roots": roots, "dump": dump, "exclude_paths": exclude,
-               "no_llm": no_llm, "obsidian_vault": vault, "auto_process": auto,
+               "no_llm": no_llm, "notes_folder": notes_folder, "auto_process": auto,
                "contexts": onboarding.rules_for(found, roots)}
     try:
         saved = settings.save(changes)
@@ -1615,9 +1619,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--json", action="store_true")
     p.set_defaults(run=cmd_queue)
 
-    p = sub.add_parser("highlights", help="show or pull into Obsidian your PDF highlights for a paper")
+    p = sub.add_parser("highlights", help="show your PDF highlights for a paper, or pull them into its note")
     p.add_argument("query", nargs="+", help="words and key:value filters; the best match")
-    p.add_argument("--to-note", action="store_true", help="pull highlights into the paper's Obsidian note")
+    p.add_argument("--to-note", action="store_true", help="pull highlights into the paper's note")
     p.add_argument("--json", action="store_true")
     p.set_defaults(run=cmd_highlights)
 

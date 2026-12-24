@@ -600,7 +600,7 @@ def create_app(watch: bool = False) -> FastAPI:
     @app.post("/api/work/{work_id}/highlights/pull")
     def pull_highlights_to_note(work_id: str, version: str = Body(default="", embed=True),
                                 x_refs: str | None = Header(default=None)) -> dict:
-        """Pull extracted PDF highlights and comments into the paper's Obsidian note."""
+        """Pull extracted PDF highlights and comments into the paper's note."""
         guard(x_refs)
         found = works.load_one(cfg, work_id)
         if found is None:
@@ -613,14 +613,14 @@ def create_app(watch: bool = False) -> FastAPI:
         try:
             note = notes.pull_highlights(cfg, found, items, version, collections=cols)
         except notes.Conflict:
-            raise HTTPException(409, "the note changed in Obsidian since this page loaded it")
+            raise HTTPException(409, "the note was changed in another program since this page loaded it")
         except FileNotFoundError as error:
             raise HTTPException(404, str(error))
         return {"note": note, "count": len(items)}
 
     @app.post("/api/work/{work_id}/note/sync")
     def sync_note_properties(work_id: str, x_refs: str | None = Header(default=None)) -> dict:
-        """Refresh refs-managed YAML properties on the paper's Obsidian note."""
+        """Refresh refs-managed YAML properties on the paper's note."""
         guard(x_refs)
         found = works.load_one(cfg, work_id)
         if found is None:
@@ -726,8 +726,8 @@ def create_app(watch: bool = False) -> FastAPI:
     @app.post("/api/work/{work_id}/note")
     def save_note(work_id: str, body: str = Body(embed=True), version: str = Body(embed=True),
                   x_refs: str | None = Header(default=None)) -> dict:
-        """Save your reading note (a Markdown file in the Obsidian vault).
-        409 if the file changed since the page loaded it (edited in Obsidian)."""
+        """Save your reading note (a Markdown file, notes.py).
+        409 if the file changed since the page loaded it (edited in Obsidian, say)."""
         guard(x_refs)
         found = works.load_one(cfg, work_id)
         if found is None:
@@ -735,7 +735,7 @@ def create_app(watch: bool = False) -> FastAPI:
         try:
             return {"note": notes.write(cfg, found, body, version)}
         except notes.Conflict:
-            raise HTTPException(409, "the note changed in Obsidian since this page loaded it")
+            raise HTTPException(409, "the note was changed in another program since this page loaded it")
         except FileNotFoundError as error:
             raise HTTPException(404, str(error))
 
@@ -1462,6 +1462,19 @@ def create_app(watch: bool = False) -> FastAPI:
         subprocess.run(["open", *(["-R"] if reveal else []), str(cfg.absolute(path))])
         return {"ok": True}
 
+    @app.post("/api/notes/open")
+    def open_note(file: str = Body(embed=True), x_refs: str | None = Header(default=None)) -> dict:
+        """Open a note of a plain folder in the Mac's editor for .md files, or
+        in its text editor when there is none. (In a vault the page links to
+        Obsidian instead.)"""
+        guard(x_refs)
+        path = notes.open_path(cfg, file)
+        if path is None:
+            raise HTTPException(404, "that note is not there any more")
+        if subprocess.run(["open", str(path)]).returncode:
+            subprocess.run(["open", "-t", str(path)])
+        return {"ok": True}
+
     # --- settings (settings.py) ---------------------------------------------------------
 
     def apply_settings(new_cfg: config.Config) -> None:
@@ -1551,8 +1564,8 @@ def create_app(watch: bool = False) -> FastAPI:
         `library`: the library folder chosen on the first-run page, not saved yet."""
         guard(x_refs)
         root = Path(library).expanduser().resolve() if library else cfg.dropbox_root
-        start = cfg.obsidian_vault.parent if kind == "vault" and cfg.obsidian_vault \
-            else Path.home() if kind in {"vault", "library", "zotero"} else root
+        start = cfg.notes_folder.parent if kind == "notes" and cfg.notes_folder \
+            else Path.home() if kind in {"notes", "library", "zotero"} else root
         chosen = settings.choose_folder(prompt, start)
         if chosen is None:
             return {"path": None}
@@ -1562,7 +1575,7 @@ def create_app(watch: bool = False) -> FastAPI:
                 return {"path": str(chosen.resolve().relative_to(root))}
             except ValueError:
                 return {"path": None, "error": f"{chosen} is not inside the library folder"}
-        return {"path": str(chosen)}
+        return {"path": str(settings.notes_folder_in(chosen) if kind == "notes" else chosen)}
 
     # --- first run (onboarding.py); the answers are saved through /api/settings ------------
 
@@ -1582,7 +1595,9 @@ def create_app(watch: bool = False) -> FastAPI:
             "library": str(cfg.dropbox_root),
             "program": access.program(),              # what macOS must allow (access.py)
             "dump": cfg.dump,
-            "vaults": settings.obsidian_vaults(),
+            "notes": config.short_home(cfg.notes_folder),        # set already, or ""
+            "notes_in_vaults": [f"{v}/{settings.NOTES_IN_VAULT}" for v in settings.obsidian_vaults()],
+            "notes_name": onboarding.NOTES_FOLDER,
             "zotero": str(zotero.find() or "") or None,    # its data folder, if it is here
             "api_key": settings.api_key_status(),
             "watching": watcher is not None,

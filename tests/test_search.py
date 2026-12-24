@@ -112,7 +112,7 @@ def test_only_changed_texts_are_embedded_again(lib):
 def test_notes_are_found_by_word_and_by_meaning(lib, lenient):
     citekey = lib.conn.execute("SELECT citekey FROM files WHERE hash=?",
                                (lib.hashes[BLP],)).fetchone()["citekey"]
-    note = lib.cfg.obsidian_vault / lib.cfg.obsidian_folder / f"{citekey}.md"
+    note = lib.cfg.notes_folder / f"{citekey}.md"
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text("---\ncitekey: x\n---\nNested logit with gelato as the outside good.\n")
 

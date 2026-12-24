@@ -67,7 +67,7 @@ select the view). Never capture your real library for them.
 | `appendices.py` | online appendices: recognising one, finding its paper, attaching and detaching by hand |
 | `ingest.py`, `watch.py` | read new PDFs; follow the folders (FSEvents) |
 | `budget.py` | the reading ledger, the monthly limit, approval of large batches |
-| `reading.py`, `notes.py` | read status from your markup; Obsidian notes |
+| `reading.py`, `notes.py` | read status from your markup; your Markdown notes |
 | `bib.py`, `bibkeys.py` | BibTeX; keys learned from project `.bib` files |
 | `batch.py`, `latex.py` | the batch importer: `.bib` files, links, reading lists; LaTeX accents and markup to Unicode |
 | `zotero.py` | bringing in a Zotero library, once, during setup: reading its database, copying PDFs, drawing the highlights of its reader into the copies |
@@ -140,7 +140,7 @@ is already a work by itself is left there, and the page offers to attach it.
 | Index (rebuildable cache), search vectors, Haiku answers, reading ledger | `~/Library/Application Support/refs/index.db` |
 | Search model (about 70 MB, downloaded once), registry cache | `~/Library/Caches/refs/` |
 | Works, read records, rename journal, `review.json`, `collections.json`, `library.bib`, annotation backups (synced) | `<library>/<state_dir>/`, `.refs/` by default |
-| Reading notes | `<vault>/<obsidian_folder>/<citekey>.md` |
+| Reading notes | `<notes_folder>/<citekey>.md` (`obsidian_vault` and `obsidian_folder` in older settings files are still read) |
 | Anthropic key, OpenAlex key (optional) | macOS Keychain, item `refs` |
 | Login service, log | `~/Library/LaunchAgents/com.williamradaic.refs.plist`, `~/Library/Logs/refs.log` |
 

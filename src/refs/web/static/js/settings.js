@@ -40,11 +40,12 @@ function sField(f) {
   if (f.kind === "choice") {
     edit = `<select data-s-key="${esc(f.key)}">${f.choices.map((c) =>
       `<option${c === value ? " selected" : ""}>${esc(c)}</option>`).join("")}</select>`;
-  } else if (f.kind === "vault") {
-    const options = [...new Set(["", ...settings.data.vaults, value])];
-    edit = `<select data-s-key="${esc(f.key)}">${options.map((v) =>
-      `<option value="${esc(v)}"${v === value ? " selected" : ""}>${v ? esc(v) : "none: notes are off"}</option>`).join("")}</select>
-      ${choose("vault")}`;
+  } else if (f.kind === "notes") {
+    const vaults = settings.data.notes_folders.filter((v) => v !== value);
+    edit = `<input data-s-key="${esc(f.key)}" type="text" value="${esc(value)}"
+      placeholder="${esc(f.placeholder)}" spellcheck="false" autocomplete="off"> ${choose("notes")}
+      ${vaults.map((v) => `<button class="act" data-s-use="${esc(f.key)}" data-value="${esc(v)}"
+        title="a folder in your Obsidian vault">use ${esc(v)}</button>`).join(" ")}`;
   } else if (LIST_KINDS.has(f.kind)) {
     const chips = f.builtin.map((v) => `<span class="chip fixed" title="built in: always on">${esc(v)}</span>`);
     value.forEach((v, i) => chips.push(`<span class="chip">${v === "" ? "<i>(no name)</i>" : esc(v)}<button
@@ -183,6 +184,7 @@ export function wireSettingsEvents(ctx) {
       const field = settings.data.fields.find((f) => f.key === d.sRemove);
       sSet(d.sRemove, sValue(field).filter((_, i) => i !== Number(d.index)));
     }
+    else if (d.sUse) sSet(d.sUse, d.value);
     else if (d.sChoose) {
       const field = settings.data.fields.find((f) => f.key === d.sChoose);
       say("choose a folder in the Finder dialog …", 0);

@@ -1,5 +1,7 @@
 """The shipped defaults are generic, and refs copes with what they leave unset."""
 
+from pathlib import Path
+
 import pytest
 
 from refs import config, notes
@@ -23,7 +25,7 @@ def test_defaults_name_no_one_s_folders(cfg):
     for personal in ["phd", "wr-vault", "william", "canvas-sync", "referee", "admission"]:
         assert personal not in text
     assert cfg.roots == [] and cfg.state_dir == ".refs"
-    assert cfg.obsidian_vault is None and cfg.bib_files == []
+    assert cfg.notes_folder is None and cfg.bib_files == []
 
 
 def test_without_folders_refs_says_it_is_not_set_up(cfg):
@@ -44,7 +46,7 @@ def test_annotation_authors_default_to_this_mac_account(cfg, monkeypatch):
     assert [n for n in [config._macos_full_name()] if n] + [""] == ["Jane Doe", ""]
 
 
-def test_no_vault_means_notes_are_off(cfg):
+def test_no_folder_means_notes_are_off(cfg):
     work = {"id": "w1", "citekey": "doe2020x", "meta": {}}
     assert not notes.enabled(cfg) and notes.folder(cfg) is None
     assert notes.read(cfg, work)["available"] is False
@@ -56,11 +58,18 @@ def test_no_vault_means_notes_are_off(cfg):
     assert not watcher.relevant(str(cfg.dropbox_root / "a.md"), False)
 
 
-def test_an_empty_vault_setting_is_not_the_current_folder(tmp_path, monkeypatch, cfg):
-    settings = tmp_path / "config.toml"
-    settings.write_text('obsidian_vault = ""\n')
-    monkeypatch.setenv("REFS_CONFIG", str(settings))
-    assert config.load().obsidian_vault is None
+@pytest.mark.parametrize("text, folder", [
+    ('notes_folder = ""', None),                         # off, not the current folder
+    ('notes_folder = "/n/papers"', "/n/papers"),
+    # From before notes_folder: an Obsidian vault, and a folder in it.
+    ('obsidian_vault = ""', None),
+    ('obsidian_vault = "/v"', "/v/refs"),
+    ('obsidian_vault = "/v"\nobsidian_folder = "phd/refs"', "/v/phd/refs"),
+    ('obsidian_vault = "/v"\nnotes_folder = "/n"', "/n"),
+    ('obsidian_vault = "/v"\nnotes_folder = ""', None),
+])
+def test_where_the_notes_are(cfg, text, folder):
+    assert config.from_toml_text(text).notes_folder == (Path(folder) if folder else None)
 
 
 def test_layout_and_rules_are_checked_when_loading(tmp_path, monkeypatch, cfg):

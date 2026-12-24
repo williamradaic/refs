@@ -1,12 +1,17 @@
-"""Reading notes: one Markdown file per work, kept in the Obsidian vault.
+"""Reading notes: one Markdown file per work, in a folder you choose.
 
-The note for a work is `<vault>/<folder>/<citekey>.md`. Citekeys never change
-(works.py), so the file name is a stable link between refs and Obsidian, and
-`[[citekey]]` links to the paper from any other note.
+The note for a work is `<notes_folder>/<citekey>.md`. Citekeys never change
+(works.py), so the file name is a stable link to the paper from any other note,
+as `[[citekey]]` or `[text](citekey.md)`.
 
-refs writes the YAML front matter (the "properties" Obsidian shows) once, when
-it creates the file, and never touches it again: properties you add in
-Obsidian stay. The web page shows and edits only the text below it.
+Any folder works, with any editor. When it is inside an Obsidian vault (a
+folder above it, or itself, has `.obsidian`), notes open in Obsidian and the
+whole vault is searched for links to a paper; otherwise they open in the Mac's
+own editor for .md files, and links are looked for in the notes folder.
+
+refs writes the YAML front matter (the "properties" Obsidian shows) when it
+creates the file, and later updates only its own keys: properties you add
+stay. The web page shows and edits only the text below it.
 
 Two programs edit the same file, so every save says which version of the file
 it started from (a hash of its bytes). If the file changed in between, say
@@ -21,10 +26,10 @@ import os
 import re
 import threading
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from . import collection, reading
-from .config import Config
+from .config import Config, short_home
 
 # Front matter: a first line of exactly `---`, then everything up to the next `---` line.
 _FRONT = re.compile(r"\A---\n.*?\n---\n?", re.S)
@@ -34,13 +39,15 @@ _HIGHLIGHTS_BLOCK = re.compile(
     rf"{re.escape(HIGHLIGHTS_START)}.*?{re.escape(HIGHLIGHTS_END)}", re.S
 )
 _WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
+# An ordinary Markdown link to a note: [text](citekey.md), [text](<../a b.md#part>).
+_MDLINK_RE = re.compile(r"\]\((?:<([^<>\n]+?\.md)(?:#[^<>\n]*)?>|([^()<>\s]+?\.md)(?:#[^()\s]*)?)[^()\n]*\)", re.I)
 _SKIP_VAULT_DIRS = {".obsidian", ".trash", ".git", "node_modules"}
 
 # Stat-validated cache of reading note bodies: notes_dir -> {filename: ((ino, size, mtime_ns), body)}
 _bodies_cache: dict[str, dict[str, tuple[tuple[int, int, int], str]]] = {}
 _bodies_lock = threading.Lock()
 
-# Per-vault inverted backlink index, stat-validated via os.scandir (no Path.resolve per file):
+# Inverted backlink index per vault (or plain notes folder), stat-validated via os.scandir (no Path.resolve per file):
 # vault_str -> (files: {rel: ((ino, size, mtime_ns), frozenset[target])}, inverted: {target: set[rel]})
 _vault_backlinks: dict[str, tuple[dict[str, tuple[tuple[int, int, int], frozenset[str]]], dict[str, set[str]]]] = {}
 _backlink_lock = threading.Lock()
@@ -51,13 +58,31 @@ class Conflict(Exception):
 
 
 def enabled(cfg: Config) -> bool:
-    """Notes are on when a vault is set and it really is an Obsidian vault."""
-    return cfg.obsidian_vault is not None and (cfg.obsidian_vault / ".obsidian").is_dir()
+    """Notes are on when their folder is there. One that went missing (moved, or
+    on a disk that is not connected) is not made again, except inside a vault
+    that is there: the first note makes its folder."""
+    return cfg.notes_folder is not None and (cfg.notes_folder.is_dir() or vault(cfg) is not None)
 
 
 def folder(cfg: Config) -> Path | None:
-    """The folder that holds the notes; None when no vault is set."""
-    return cfg.obsidian_vault / cfg.obsidian_folder if cfg.obsidian_vault else None
+    """The folder that holds the notes; None when notes are off."""
+    return cfg.notes_folder
+
+
+def vault_of(place: Path) -> Path | None:
+    """The Obsidian vault this folder is in (or is), if any."""
+    return next((p for p in [place, *place.parents] if (p / ".obsidian").is_dir()), None)
+
+
+def vault(cfg: Config) -> Path | None:
+    return vault_of(cfg.notes_folder) if cfg.notes_folder else None
+
+
+def problem(cfg: Config) -> str:
+    """Why notes cannot be used now; "" when they can."""
+    if cfg.notes_folder is None:
+        return "notes are off: no folder is set for them"
+    return "" if enabled(cfg) else f"the notes folder {short_home(cfg.notes_folder)} was not found"
 
 
 # What a file name or an Obsidian [[link]] cannot hold. Only keys brought in
@@ -89,14 +114,35 @@ def _split(text: str) -> tuple[str, str]:
 
 def _note_response(cfg: Config, work: dict, raw: bytes | None, *, available: bool | None = None) -> dict:
     body = _split(raw.decode("utf-8", errors="replace"))[1].lstrip("\n") if raw is not None else ""
-    relative = f"{cfg.obsidian_folder}/{stem(work['citekey'])}"
+    path = path_for(cfg, work)
+    home = vault(cfg)
     return {
         "body": body, "version": _version(raw), "exists": raw is not None,
         "available": enabled(cfg) if available is None else available,
-        "file": f"{relative}.md",
-        # Opens (or, if it is missing, creates) the note in Obsidian.
-        "uri": f"obsidian://open?vault={quote(cfg.obsidian_vault.name)}&file={quote(relative)}",
+        "problem": problem(cfg) if available is None else "",
+        "file": path.relative_to(home).as_posix() if home else short_home(path),
+        **_link(path, home, folder(cfg)),
     }
+
+
+def _link(path: Path, home: Path | None, base: Path) -> dict:
+    """How the page opens a note: `uri` in Obsidian (which creates a missing
+    one), or for a plain folder `open`, what open_path() takes."""
+    if home is None:
+        return {"uri": "", "open": path.relative_to(base).as_posix()}
+    # Not with_suffix: a citekey can have a dot in it.
+    inside = path.relative_to(home).as_posix().removesuffix(".md")
+    return {"uri": f"obsidian://open?vault={quote(home.name)}&file={quote(inside)}", "open": ""}
+
+
+def open_path(cfg: Config, name: str) -> Path | None:
+    """The Markdown file `name` in the notes folder, or None: only files in
+    there can be opened from the page."""
+    base = folder(cfg)
+    if base is None or not name.endswith(".md"):
+        return None
+    path = (base / name).resolve()
+    return path if path.is_relative_to(base.resolve()) and path.is_file() else None
 
 
 def _atomic_write_text(path: Path, text: str) -> bytes:
@@ -115,10 +161,10 @@ def _atomic_write_text(path: Path, text: str) -> bytes:
 
 def read(cfg: Config, work: dict) -> dict:
     """What the page needs: the text below the front matter, the version, a link."""
-    if cfg.obsidian_vault is None:
-        # No vault set: the page says notes are off and how to turn them on.
+    if cfg.notes_folder is None:
+        # The page says notes are off and how to turn them on.
         return {"body": "", "version": "", "exists": False, "available": False,
-                "file": "", "uri": ""}
+                "problem": problem(cfg), "file": "", "uri": "", "open": ""}
     path = path_for(cfg, work)
     try:
         raw = path.read_bytes()
@@ -147,7 +193,7 @@ def bodies(cfg: Config) -> dict[str, str]:
     """The text of every note, by citekey (front matter left out), for searching.
 
     Hidden files (the temporary file of a save in progress) are skipped. A
-    vault that is missing or unreadable simply yields no notes.
+    folder that is missing or unreadable simply yields no notes.
     """
     note_dir = folder(cfg)
     if note_dir is None:
@@ -222,8 +268,7 @@ def write(cfg: Config, work: dict, body: str, version: str) -> dict:
     longer that version. An empty note that does not exist yet is not created.
     """
     if not enabled(cfg):
-        raise FileNotFoundError(f"no Obsidian vault at {cfg.obsidian_vault}"
-                                if cfg.obsidian_vault else "notes are off: no Obsidian vault is set")
+        raise FileNotFoundError(problem(cfg))
     path = path_for(cfg, work)
     try:
         raw = path.read_bytes()
@@ -337,8 +382,7 @@ def _merge_front_matter(existing_front: str, work: dict, collections: list[str] 
 def sync_front_matter(cfg: Config, work: dict, *, collections: list[str] | None = None) -> dict:
     """Update refs-managed YAML properties on an existing note without touching user keys or prose."""
     if not enabled(cfg):
-        raise FileNotFoundError(f"no Obsidian vault at {cfg.obsidian_vault}"
-                                if cfg.obsidian_vault else "notes are off: no Obsidian vault is set")
+        raise FileNotFoundError(problem(cfg))
     path = path_for(cfg, work)
     try:
         raw = path.read_bytes()
@@ -360,12 +404,11 @@ def sync_front_matter(cfg: Config, work: dict, *, collections: list[str] | None 
 
 def pull_highlights(cfg: Config, work: dict, items: list[dict], version: str,
                     *, collections: list[str] | None = None) -> dict:
-    """Insert or refresh the delimited PDF Highlights block in the paper's Obsidian note."""
+    """Insert or refresh the delimited PDF Highlights block in the paper's note."""
     from . import highlights
 
     if not enabled(cfg):
-        raise FileNotFoundError(f"no Obsidian vault at {cfg.obsidian_vault}"
-                                if cfg.obsidian_vault else "notes are off: no Obsidian vault is set")
+        raise FileNotFoundError(problem(cfg))
     if not items:
         return read(cfg, work)
     path = path_for(cfg, work)
@@ -395,15 +438,15 @@ def pull_highlights(cfg: Config, work: dict, items: list[dict], version: str,
     return _note_response(cfg, work, written, available=True)
 
 
-# --- Vault backlinks (notes referencing [[citekey]]) --------------------------------------
+# --- Backlinks (other notes that link to a paper's note) ------------------------------------
 
-def _parse_wikilinks(path: str) -> frozenset[str]:
+def _parse_links(path: str) -> frozenset[str]:
     try:
         with open(path, encoding="utf-8", errors="replace") as handle:
             text = handle.read()
     except OSError:
         return frozenset()
-    if "[[" not in text:
+    if "[[" not in text and "](" not in text:
         return frozenset()
     targets: set[str] = set()
     for match in _WIKILINK_RE.finditer(text):
@@ -412,11 +455,15 @@ def _parse_wikilinks(path: str) -> frozenset[str]:
             targets.add(target)
             if "/" in target:
                 targets.add(target.rsplit("/", 1)[-1])
+    for match in _MDLINK_RE.finditer(text):
+        target = match.group(1) or match.group(2)
+        if "://" not in target:                  # a web page, not a note
+            targets.add(unquote(target)[:-3].rsplit("/", 1)[-1].lower())
     return frozenset(targets)
 
 
 def _refresh_vault_backlinks(vault: Path) -> dict[str, set[str]]:
-    """Refresh and return the vault's inverted wikilink index (target -> set[rel_path]).
+    """Refresh and return the vault's (or plain folder's) inverted link index (target -> set[rel_path]).
 
     Caller holds `_backlink_lock`. Uses iterative os.scandir + entry.stat(follow_symlinks=False)
     with zero Path.resolve() calls per file, updating only files whose (ino, size, mtime_ns)
@@ -467,7 +514,7 @@ def _refresh_vault_backlinks(vault: Path) -> dict[str, set[str]]:
                                 bucket.discard(rel)
                                 if not bucket:
                                     del inverted[old_t]
-                    targets = _parse_wikilinks(entry.path)
+                    targets = _parse_links(entry.path)
                     files_map[rel] = (sig, targets)
                     for t in targets:
                         inverted.setdefault(t, set()).add(rel)
@@ -488,28 +535,23 @@ def _refresh_vault_backlinks(vault: Path) -> dict[str, set[str]]:
 
 
 def backlinks(cfg: Config, citekey: str) -> list[dict]:
-    """Other Markdown notes in the Obsidian vault that link to `[[citekey]]`."""
-    if not citekey or not enabled(cfg) or cfg.obsidian_vault is None:
+    """Other Markdown notes that link to this paper's: in the whole Obsidian
+    vault, or in the notes folder when it is a plain one."""
+    if not citekey or not enabled(cfg):
         return []
-    vault = cfg.obsidian_vault
-    own_rel = f"{cfg.obsidian_folder}/{stem(citekey)}.md" if cfg.obsidian_folder else f"{stem(citekey)}.md"
-    own_rel_lower = own_rel.lower()
+    home = vault(cfg)
+    base = home or folder(cfg)
+    own_rel_lower = (folder(cfg) / f"{stem(citekey)}.md").relative_to(base).as_posix().lower()
     wanted = stem(citekey.strip()).lower()
     with _backlink_lock:
-        inverted = _refresh_vault_backlinks(vault)
+        inverted = _refresh_vault_backlinks(base)
         rels = list(inverted.get(wanted) or ())
     if not rels:
         return []
-    vault_q = quote(vault.name)
     found: list[dict] = []
     for rel in rels:
         if rel.lower() == own_rel_lower:
             continue
-        rel_no_ext = rel[:-3]
-        found.append({
-            "title": rel_no_ext.rsplit("/", 1)[-1],
-            "file": rel,
-            "uri": f"obsidian://open?vault={vault_q}&file={quote(rel_no_ext)}",
-        })
+        found.append({"title": rel[:-3].rsplit("/", 1)[-1], "file": rel, **_link(base / rel, home, base)})
     found.sort(key=lambda item: item["file"].lower())
     return found

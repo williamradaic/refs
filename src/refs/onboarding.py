@@ -2,8 +2,8 @@
 
 Onboarding runs while refs is not set up (no watched folders, config.not_set_up)
 and asks, in order: the library folder, the folders that hold papers (shown as
-a tree with PDF counts), the quick-add folder, private folders, the Obsidian
-vault, and the API key and how much to read. The answers are saved with
+a tree with PDF counts), the quick-add folder, private folders, the
+folder for notes, and the API key and how much to read. The answers are saved with
 settings.save(), like any change on the settings page.
 
 Everything here only looks: it lists folders and counts PDFs, nothing more.
@@ -25,6 +25,8 @@ COST_PER_PDF = 0.001
 TREE_DEPTH = 3
 # A large library: stop counting after this many seconds and say so.
 TIME_LIMIT = 20.0
+# The notes folder suggested in the library when there is no Obsidian vault.
+NOTES_FOLDER = "paper-notes"
 
 # Folder names that suggest paperwork (leave out entirely) or confidential
 # work (never send to the AI). Whole words only, so "taxation" is not "tax".

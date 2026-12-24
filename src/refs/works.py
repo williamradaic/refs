@@ -771,7 +771,7 @@ def merge(cfg: Config, keep_id: str, drop_id: str) -> dict:
             if qkey in du:
                 ku[qkey] = du[qkey]
 
-    # Obsidian notes: if drop has a note and keep does not, copy drop's note body over.
+    # Notes: if drop has a note and keep does not, copy drop's note body over.
     note_status = "none"
     if notes.enabled(cfg):
         k_note = notes.read(cfg, keep)

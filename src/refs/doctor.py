@@ -146,14 +146,13 @@ def checks(online: bool = True) -> list[Check]:
                              "raise read_monthly_cap on the settings page" if full else ""))
 
         # Notes.
-        if cfg.obsidian_vault is None:
-            out.append(Check(OK, "notes", "off (no Obsidian vault set)"))
+        if cfg.notes_folder is None:
+            out.append(Check(OK, "notes", "off (no folder set)"))
         else:
-            notes_ok = notes.enabled(cfg)
-            out.append(Check(OK if notes_ok else WARN, "notes",
-                             _home(notes.folder(cfg)) if notes_ok else
-                             f"{_home(cfg.obsidian_vault)} is not an Obsidian vault",
-                             "" if notes_ok else "choose the vault on the settings page"))
+            missing = notes.problem(cfg)
+            out.append(Check(WARN if missing else OK, "notes",
+                             missing or _home(cfg.notes_folder) + (" (in an Obsidian vault)" if notes.vault(cfg) else ""),
+                             "put it back, or choose another on the settings page" if missing else ""))
 
         # The search model (downloaded once).
         model_here = embed.CACHE_DIR.is_dir() and any(embed.CACHE_DIR.iterdir())

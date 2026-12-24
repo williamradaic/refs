@@ -1403,28 +1403,31 @@ async function pullMarks(path) {
 }
 
 // --- reading notes --------------------------------------------------------------------
-// The note is a Markdown file in the Obsidian vault (notes.py), so it is also
-// there in Obsidian and on the phone. The box saves a moment after you stop
+// The note is a Markdown file in a folder of yours (notes.py), so any editor,
+// Obsidian included, has it too. The box saves a moment after you stop
 // typing, when you leave it, and on ⌘S. Every save names the version of the
-// file it started from; if the file changed in Obsidian meanwhile, the server
+// file it started from; if the file changed in another program meanwhile, the server
 // refuses and the box keeps your text until you choose what to do.
 
 const noteSaved = {};               // work id → { version, body } last read or written
-const noteConflict = new Set();     // work ids whose last save was refused (changed in Obsidian)
+const noteConflict = new Set();     // work ids whose last save was refused (changed elsewhere)
 let noteQueue = Promise.resolve();  // one save at a time, so versions follow in order
 let noteTimer = null;
 
 function noteHtml(work, data, backlinks = []) {
   if (!data.available) {
-    return `<div class="label">Notes</div><p class="where">Notes are off: no Obsidian vault is set
-      (or it was not found). Set <code>obsidian_vault</code> in ~/.config/refs/config.toml.</p>`;
+    const why = data.file ? `${data.problem}. Is it on a disk that is not connected, or did it move?`
+      : "Notes are off. They can be Markdown files in any folder, one per paper.";
+    return `<div class="label">Notes</div><p class="where">${esc(why[0].toUpperCase() + why.slice(1))}
+      <button class="act" data-note-setup="1">choose a folder in settings</button></p>`;
   }
   return `<div class="label">Notes</div>
     <textarea id="note" class="note" data-work="${esc(work.id)}" spellcheck="true"
-      placeholder="Notes on this paper (Markdown). Saved to Obsidian as ${esc(data.file)}">${esc(data.body)}</textarea>
+      placeholder="Notes on this paper (Markdown). Saved as ${esc(data.file)}">${esc(data.body)}</textarea>
     <div class="acts note-bar">
-      <a class="act" href="${esc(data.uri)}">open in obsidian</a>
-      <button class="act" data-note-sync="1" title="refresh refs-managed YAML properties without touching your own">sync properties</button>
+      ${data.uri ? `<a class="act" href="${esc(data.uri)}">open in obsidian</a>`
+        : `<button class="act" id="noteopen" data-note-open="${esc(data.open)}"${data.exists ? "" : " hidden"}>open file</button>`}
+      <button class="act" data-note-sync="1" title="refresh refs-managed YAML properties (the lines at the top of the file) without touching your own">sync properties</button>
       <span id="notestate" class="badge">${data.exists ? esc(data.file) : ""}</span>
     </div>${backlinksHtml(backlinks)}`;
 }
@@ -1456,12 +1459,15 @@ async function sendNote(workId, body) {
   if (!response.ok) {
     if (response.status === 409) {
       noteConflict.add(workId);
-      if (here()) noteState(`changed in Obsidian, not saved. <button class="act" data-act="note-reload">discard mine, load Obsidian's</button>`);
+      if (here()) noteState(`changed in another program, not saved. <button class="act" data-act="note-reload">discard mine, load that one</button>`);
     } else say(data.detail ?? "the note was not saved", 8000);
     return;
   }
   noteSaved[workId] = { version: data.note.version, body };
-  if (here()) noteState(`saved · ${esc(data.note.file)}`);
+  if (here()) {
+    noteState(`saved · ${esc(data.note.file)}`);
+    if ($("noteopen")) $("noteopen").hidden = !data.note.exists;
+  }
 }
 
 // Save while typing (after a pause), and when leaving the box.
@@ -1473,7 +1479,7 @@ $("detail").addEventListener("input", (event) => {
 });
 $("detail").addEventListener("focusout", (event) => { if (event.target.id === "note") saveNote(); });
 
-// Coming back from Obsidian: show what was written there, unless the box has
+// Coming back from another editor: show what was written there, unless the box has
 // unsaved text of its own.
 window.addEventListener("focus", async () => {
   const box = $("note");
@@ -1485,7 +1491,7 @@ window.addEventListener("focus", async () => {
   if (data.note.version !== noteSaved[workId].version) {
     box.value = data.note.body;
     noteSaved[workId] = { version: data.note.version, body: data.note.body };
-    noteState(`updated from Obsidian · ${esc(data.note.file)}`);
+    noteState(`updated from the file · ${esc(data.note.file)}`);
   }
 });
 
@@ -1647,6 +1653,12 @@ $("detail").addEventListener("click", async (event) => {
     if (item) item.has_note = true;
     renderList(); renderDetail();
   }
+  else if (el.dataset.noteOpen) {
+    await saveNote();
+    const res = await post("/api/notes/open", { file: el.dataset.noteOpen });
+    if (res.detail) say(res.detail, 9000);
+  }
+  else if (el.dataset.noteSetup) $("side").querySelector('.nav[data-view="settings"]')?.click();
   else if (el.dataset.noteSync && currentWork) {
     await saveNote();
     const res = await post(`/api/work/${currentWork.id}/note/sync`, {});
@@ -3602,7 +3614,7 @@ selecting many
   b                    copy BibTeX
   r                    cycle reading status (unread → reading → skimmed → read)
   q / Q                toggle queue / queue with a 1-line reason
-  n                    write a note (saved to Obsidian; esc leaves the box)
+  n                    write a note (a Markdown file; esc leaves the box)
   1 2 3 4              the paper's tabs: overview, note, highlights, record
   a                    add a paper (URL, DOI, arXiv id, NBER number); shift+Enter also queues it
   m                    show course material too
