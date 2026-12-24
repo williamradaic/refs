@@ -228,7 +228,7 @@ function obProgressHtml() {
     const what = !p ? "starting …"
       : p.stage === "scanning" ? `scanning: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} PDFs`
       : p.stage === "zotero" ? `bringing in your Zotero library: ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`
-      : p.stage === "indexing" ? "building the search index (downloading 70 MB search model first time)"
+      : p.stage === "indexing" ? "building the search index (the first time, this downloads a 130 MB search model)"
       : p.stage === "filing" ? "filing what was read and updating the index"
       : `${s.reader === "identifiers" ? "looking up printed identifiers" : `reading with ${s.ai?.name ?? "the AI"}`}: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} PDFs`;
     const share = p && p.total ? Math.round((100 * p.done) / p.total) : 0;
