@@ -214,6 +214,12 @@ def _set_up(cfg: Config, conn: sqlite3.Connection) -> None:
     highlights.ensure_schema(conn)
     budget.ensure_schema(conn)
     conn.execute("DROP INDEX IF EXISTS highlights_hash")
+    # Quotes read another way than now are read again: at the next scan, or when shown.
+    row = conn.execute("SELECT value FROM meta WHERE key = 'highlights_version'").fetchone()
+    if row is None or row["value"] != str(highlights.VERSION):
+        conn.execute("DELETE FROM highlights_done WHERE hash IN (SELECT hash FROM files WHERE marks > 0)")
+        conn.execute("UPDATE files SET marks_by = NULL WHERE marks > 0")
+        conn.execute("INSERT OR REPLACE INTO meta VALUES ('highlights_version', ?)", (str(highlights.VERSION),))
     conn.execute(
         "INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),)
     )
@@ -244,6 +250,9 @@ def _schema_current(conn: sqlite3.Connection) -> bool:
     row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     if row is None or row["value"] != str(SCHEMA_VERSION):
         return False
+    row = conn.execute("SELECT value FROM meta WHERE key = 'highlights_version'").fetchone()
+    if row is None or row["value"] != str(highlights.VERSION):
+        return False
     if "notes" not in {r["name"] for r in conn.execute("PRAGMA table_info(search)")}:
         return False
     have_files = {r["name"] for r in conn.execute("PRAGMA table_info(files)")}
@@ -273,7 +282,7 @@ def count_marks(cfg: Config, conn: sqlite3.Connection, local_paths: dict[str, st
         if file_hash not in todo:
             continue
         todo.discard(file_hash)                  # one path per content is enough
-        # Single PyMuPDF open: count marks and extract highlights in one pass.
+        # One opening of the PDF: count marks and extract highlights in one pass.
         found = reading.survey(cfg.absolute(rel), authors, extract_highlights=True)
         conn.execute("UPDATE files SET pages=?, marked_pages=?, marks=?, marks_by=?, marks_latest=? "
                      "WHERE hash=?",

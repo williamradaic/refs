@@ -3,13 +3,14 @@ and doing what it says."""
 
 import json
 
-import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
 from refs import config, index, keep, library, organize, scan, works
+from refs import pdf as pdf_reader
 from refs.web.app import create_app
 
+import pdfs
 from test_organize import CANONICAL, write_read
 
 H = {"X-Refs": "1"}
@@ -18,17 +19,9 @@ TITLE = "Automobile Prices in Market Equilibrium"
 
 def pdf(text: str, pages: int = 10, marks: list[tuple[str, int]] = ()) -> bytes:
     """A real PDF of `pages` pages, with highlights by (author, page)."""
-    doc = pymupdf.open()
-    for n in range(pages):                    # adding a page frees the earlier page objects
-        doc.new_page().insert_text((72, 72), f"{text} {n}")
-    for n, (author, number) in enumerate(marks):
-        page = doc[number]                    # kept while its mark is made
-        annot = page.add_highlight_annot(pymupdf.Rect(72, 60 + 20 * n, 200, 76 + 20 * n))
-        annot.set_info(title=author, modDate="D:20261101090000")
-        annot.update()
-    data = doc.tobytes()
-    doc.close()
-    return data
+    return pdfs.make([f"{text} {n}" for n in range(pages)],
+                     [pdfs.mark(author, page=number, n=n, date="D:20261101090000")
+                      for n, (author, number) in enumerate(marks)])
 
 
 def read_record(cfg, conn, rel, *, wp=False, verified=False):
@@ -97,9 +90,8 @@ def test_the_copy_with_your_marks_is_kept_and_takes_the_tidy_name(lib):
     assert result["trashed"] == [f"papers-dump/{CANONICAL}"]
     assert result["renamed"] == ("papers-dump/blp-marked.pdf", f"papers-dump/{CANONICAL}")
     # The kept (marked) file now has the tidy name; the clean one is in the Trash.
-    doc = pymupdf.open(lib.root / "papers-dump" / CANONICAL)
-    assert sum(len(list(p.annots())) for p in doc) == 2
-    doc.close()
+    with pdf_reader.open(lib.root / "papers-dump" / CANONICAL) as doc:
+        assert sum(len(doc.marks(n)) for n in range(doc.page_count)) == 2
     assert works.load_all(lib.cfg)[lib.work["id"]]["user"]["former_names"] == ["blp-marked.pdf"]
 
 

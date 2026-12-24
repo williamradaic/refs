@@ -13,6 +13,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import pdf
+
 # How much of the document is read. The model gets three pages (title, abstract,
 # start of the introduction). Identifiers are taken from the first two only:
 # further in, citations start to carry *other* papers' DOIs.
@@ -30,12 +32,6 @@ SSRN_RE = re.compile(r"ssrn\.com/abstract(?:_id)?=(\d{5,9})|abstract_id=(\d{5,9}
 JSTOR_RE = re.compile(r"jstor\.org/stable/(\d{4,10})", re.IGNORECASE)
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]")
 _WS_RE = re.compile(r"\s+")
-
-
-def _mupdf():
-    """Load PyMuPDF lazily so lightweight importers (capture, batch, ask) skip its cost."""
-    from .reading import _mupdf as load_mupdf
-    return load_mupdf()
 
 
 @dataclass
@@ -111,18 +107,17 @@ def read_pdf(path: Path, *, render_scan: bool = False, scan_dpi: int = 110) -> P
     same open handle so scanned PDFs are never opened twice.
     """
     info = PdfInfo()
-    pymupdf = _mupdf()
     try:
-        with pymupdf.open(path) as doc:
+        with pdf.open(path) as doc:
             info.pages = doc.page_count
-            chunks = [doc[i].get_text() for i in range(min(FIRST_PAGES, doc.page_count))]
+            chunks = [doc.text(i) for i in range(min(FIRST_PAGES, doc.page_count))]
             id_text = clean_text(" ".join(chunks[:ID_PAGES]))
             rest_text = clean_text(" ".join(chunks[ID_PAGES:])) if len(chunks) > ID_PAGES else ""
             combined = f"{id_text} {rest_text}".strip()[:MAX_CHARS] if rest_text else id_text
             info.text = combined
             info.has_text = len(info.text) >= 200
             if render_scan and not info.has_text and doc.page_count > 0:
-                info.first_page_png = doc[0].get_pixmap(dpi=scan_dpi).tobytes("png")
+                info.first_page_png = doc.png(0, scan_dpi)
     except Exception as error:        # damaged or password-protected file
         info.error = f"{type(error).__name__}: {error}"
         return info
@@ -134,7 +129,7 @@ def read_pdf(path: Path, *, render_scan: bool = False, scan_dpi: int = 110) -> P
 
 def first_page_png(path: Path, dpi: int = 110) -> bytes:
     """Render page 1 as a PNG image, for scans that have no text layer."""
-    with _mupdf().open(path) as doc:
+    with pdf.open(path) as doc:
         if doc.page_count == 0:
             raise ValueError("PDF has no pages")
-        return doc[0].get_pixmap(dpi=dpi).tobytes("png")
+        return doc.png(0, dpi)

@@ -35,7 +35,7 @@ import threading
 from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath
 
-from . import index, library, organize, reading, records, rename, storage
+from . import index, library, organize, pdf, reading, records, rename, storage
 from .config import Config
 
 TRASH, MAYBE, MERGE, KEEP = "trash", "trash?", "merge", "keep"
@@ -103,13 +103,10 @@ def _made(cfg: Config, rel: str) -> str | None:
         return cached[1]
     made: str | None = None
     try:
-        doc = reading._mupdf().open(path)
+        with pdf.open(path) as doc:
+            made = reading.pdf_date(doc.created)
     except Exception:                                   # noqa: BLE001 (gone, damaged)
         return None
-    try:
-        made = reading.pdf_date(doc.metadata.get("creationDate")) if doc.metadata else None
-    finally:
-        doc.close()
     with _made_lock:
         if len(_made_cache) > 4096:
             _made_cache.clear()

@@ -4,7 +4,6 @@ import json
 import os
 import time
 
-import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
@@ -12,6 +11,8 @@ from refs import (annotations, appendices, cli, config, highlights, index, inges
                   llm, organize, pipeline, records, rename, resolve, works)
 from refs import scan as scanner
 from refs.web.app import create_app
+
+import pdfs
 
 X = {"X-Refs": "1"}
 TITLE = "Automobile Prices in Market Equilibrium"
@@ -29,14 +30,8 @@ def cfg(tmp_path, monkeypatch):
 
 
 def pdf(path, text="text", pages=1, mark=None):
-    doc = pymupdf.open()
-    for _ in range(pages):
-        doc.new_page().insert_text((72, 90), text)
-    if mark:
-        page = doc[0]                      # a mark only lives as long as its page object
-        page.add_highlight_annot(page.search_for(mark)[0]).update()
     path.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(path)
+    path.write_bytes(pdfs.make([text] * pages, [pdfs.mark()] if mark else []))
 
 
 def write_read(cfg, file_hash, title, *, kind="paper", family="Berry", year=1995, doi=None, path="x.pdf", **extra):
@@ -140,11 +135,7 @@ def test_marks_in_the_appendix_are_found_but_do_not_count_as_reading(cfg, paper_
 def test_annotating_the_appendix_keeps_it_one(cfg, paper_and_appendix):
     conn, _, extra = paper_and_appendix
     path = cfg.dropbox_root / "papers-dump/supp.pdf"
-    doc = pymupdf.open(path)
-    page = doc[1]
-    page.add_text_annot((100, 100), "check this").update()
-    doc.saveIncr()
-    doc.close()
+    pdfs.add(path, pdfs.mark(page=1, kind="Text", content="check this"))
     os.utime(path, (1, 1))
     scanner.scan(cfg, conn)
     assert hash_of(conn, "papers-dump/supp.pdf") != extra

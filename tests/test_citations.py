@@ -4,13 +4,14 @@ checked), BibTeX written right, and registries that fail without losing anything
 import dataclasses
 
 import httpx
-import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
 from refs import batch, bib, capture, cli, config, index, ingest, keys, latex, notes, pipeline, records, resolve
 from refs import updates, works
 from refs.web.app import create_app
+
+import pdfs
 
 pytestmark = pytest.mark.generic_defaults
 H = {"X-Refs": "1"}
@@ -293,9 +294,7 @@ def test_lookups_put_off_are_settled_later(lib, web):
 
 def test_a_confidential_pdf_offline_does_not_stop_the_pass(lib, web):
     web.answer = offline
-    with pymupdf.open() as doc:
-        doc.new_page().insert_text((72, 72), "A manuscript to referee")
-        doc.save(lib.dropbox_root / "Papers" / "w12345.pdf")
+    (lib.dropbox_root / "Papers" / "w12345.pdf").write_bytes(pdfs.make(["A manuscript to referee"]))
     private = dataclasses.replace(lib, no_llm=["Papers"])
     read = pipeline.process_file(private, None, "h", "Papers/w12345.pdf")
     assert read["status"] == "confidential" and "could not reach Crossref" in read["issues"][0]

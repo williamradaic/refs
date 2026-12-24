@@ -14,7 +14,7 @@ import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import library, reading, storage
+from . import library, pdf, reading, storage
 
 if TYPE_CHECKING:
     from .config import Config
@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS highlights_done (
 );
 """
 
+# Raised when quotes are read differently, so kept ones are read again. (2: only
+# the marked words; before, a quote could hold its whole page.)
+VERSION = 2
+
 _TEXT_MARKUP = frozenset({"Highlight", "Underline", "StrikeOut", "Squiggly"})
 _HYPHEN_RE = re.compile(r"(\w)-\s*\n\s*(\w)")
 _WS_RE = re.compile(r"\s+")
@@ -46,40 +50,23 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
 
 
-def _hex_color(rgb: list[float] | tuple[float, ...] | None) -> str | None:
-    if not rgb or len(rgb) < 3:
-        return None
-    r, g, b = (max(0, min(255, round(float(c) * 255))) for c in rgb[:3])
-    return f"#{r:02x}{g:02x}{b:02x}"
-
-
 def _clean_quote(text: str) -> str:
     # Rejoin end-of-line hyphenation ("estima-\ntion" -> "estimation") and collapse whitespace.
     text = _HYPHEN_RE.sub(r"\1\2", text)
     return _WS_RE.sub(" ", text).strip()
 
 
-def _quad_text(page, annot, pymupdf, *, textpage=None) -> str:
-    """Extract the text covered by a text-markup annotation's quads (or rect)."""
-    points = annot.vertices
-    rects = []
-    if points and len(points) >= 4:
-        for i in range(0, len(points) - 3, 4):
-            try:
-                rects.append(pymupdf.Quad(points[i:i + 4]).rect)
-            except Exception:  # noqa: BLE001
-                continue
-    if not rects:
-        rects = [annot.rect]
-    parts = []
-    for rect in rects:
-        if rect.is_empty or rect.is_infinite:
-            continue
-        chunk = page.get_text("text", clip=rect, textpage=textpage) if textpage is not None \
-            else page.get_text("text", clip=rect)
-        if chunk and chunk.strip():
-            parts.append(chunk)
-    return _clean_quote(" ".join(parts))
+def on_page(doc: pdf.Document, marks: list[pdf.Mark]) -> list[dict]:
+    """What these marks, all on one page, say, from the top of the page down."""
+    on_text = [mark for mark in marks if mark.kind in _TEXT_MARKUP]
+    quotes = dict(zip((mark.index for mark in on_text), map(_clean_quote, doc.words_under(on_text))))
+    found = []
+    for mark in sorted(marks, key=lambda m: (-round(m.rect[3], 1), round(m.rect[0], 1))):
+        quote, comment = quotes.get(mark.index, ""), mark.content.strip()
+        if quote or comment:
+            found.append({"page": mark.page + 1, "kind": mark.kind, "color": doc.colour(mark), "quote": quote,
+                          "comment": comment, "author": mark.author.strip(), "date": reading.marked_at(mark)})
+    return found
 
 
 def extract(path: Path, authors: set[str]) -> list[dict]:
@@ -89,57 +76,7 @@ def extract(path: Path, authors: set[str]) -> list[dict]:
             return []
     except OSError:
         return []
-    mupdf = reading._mupdf()
-    try:
-        doc = mupdf.open(path)
-    except Exception:  # noqa: BLE001
-        return []
-    found: list[tuple[tuple[int, float, float], dict]] = []
-    try:
-        for page in doc:
-            annots = list(page.annots() or ())
-            if not annots:
-                continue
-            textpage = None
-            for a in annots:
-                kind = a.type[1]
-                if kind not in reading.MARKUP:
-                    continue
-                info = a.info
-                author = (info.get("title") or "").strip()
-                if author.lower() not in authors:
-                    continue
-                comment = (info.get("content") or "").strip()
-                if kind in _TEXT_MARKUP:
-                    if textpage is None:
-                        textpage = page.get_textpage()
-                    quote = _quad_text(page, a, mupdf, textpage=textpage)
-                else:
-                    quote = ""
-                if not quote and not comment:
-                    continue
-                colors = a.colors or {}
-                color = _hex_color(colors.get("stroke") or colors.get("fill"))
-                when = reading.pdf_date(info.get("modDate")) or reading.pdf_date(info.get("creationDate"))
-                rect = a.rect
-                found.append((
-                    (page.number, round(rect.y0, 1), round(rect.x0, 1)),
-                    {
-                        "page": page.number + 1,
-                        "kind": kind,
-                        "color": color,
-                        "quote": quote,
-                        "comment": comment,
-                        "author": author,
-                        "date": when,
-                    },
-                ))
-    except Exception:  # noqa: BLE001
-        pass
-    finally:
-        doc.close()
-    found.sort(key=lambda item: item[0])
-    return [item for _, item in found]
+    return reading.survey(path, authors, extract_highlights=True)["highlights"]
 
 
 def store(conn: sqlite3.Connection, file_hash: str, items: list[dict]) -> None:
