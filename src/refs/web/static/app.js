@@ -15,7 +15,7 @@ import {
 
 const state = {
   query: "",          // what is typed in the search bar
-  view: "all",        // sidebar preset: all | queue | unread | reading | skimmed | read | review | wanted | updates | import | renames | copies | downloads | inbox | settings | sidebar
+  view: "all",        // sidebar preset: all | queue | unread | reading | skimmed | read | review | wanted | notices | updates | import | renames | copies | downloads | inbox | settings | sidebar
   context: null,      // selected folder key, e.g. "referee/econometrica"
   collection: null,   // selected collection (course or project), e.g. "220a" or "219a/public-economics"
   collectionFilter: "all", // per-collection filter pill: all | queued | unread | reading | skimmed | read | wanted
@@ -39,6 +39,11 @@ const state = {
 // half = transcribed only, empty = no PDF). Circles belong to your reading.
 const GLYPH = { verified: "■", confirmed: "▣", imported: "◆", extracted: "◧",
   "needs-review": "!", "no-file": "□", classified: "·" };
+
+// Retractions and corrections (notices.py): the tag in the list, and in words.
+const NOTICE_TAG = { retracted: "RETRACTED", concern: "CONCERN", corrected: "corrected" };
+const NOTICE_WORDS = { retracted: "retracted", concern: "under an expression of concern", corrected: "corrected" };
+const noticeText = (n) => NOTICE_WORDS[n.kind] + (n.date ? ` ${n.date}` : "");
 
 // --- columns ---------------------------------------------------------------------
 // Each column knows its header label, default width (in characters; null = takes
@@ -92,7 +97,9 @@ const COLUMNS = {
                  ? `<span class="qhint">— ${esc([i.queue_note, i.queue_for && `#${i.queue_for}`].filter(Boolean).join(" · "))}</span>`
                  : i.why ? `<span class="qhint">✦ ${esc(i.why)}</span>` : "";
                const extra = i.has_appendix ? `<span class="apx" title="has an appendix (A opens it)">+appendix</span>` : "";
-               return `<span class="ti left">${esc(text)}${extra}${hint}</span>`; } },
+               const worst = i.notices?.[0];
+               const flag = worst ? `<span class="ntc ${worst.kind}" title="${esc(noticeText(worst))} (from Crossref)">${NOTICE_TAG[worst.kind]}</span>` : "";
+               return `<span class="ti left">${flag}${esc(text)}${extra}${hint}</span>`; } },
   abbr:    { label: "journal", width: 9,  cls: "ab", sort: (i) => (i.abbr ?? i.venue_label ?? last).toLowerCase(),
              text: (i) => i.abbr ?? i.venue_label ?? "" },
   venue:   { label: "publication", name: "publication", width: 22, cls: "ve",
@@ -255,6 +262,7 @@ function drawSidebar() {
   const everything = (data.presets.review ?? 0) + (data.presets.renames ?? 0) + (data.presets.copies ?? 0);
   html = review("triage", "everything", everything);
   html += review("review", "needs review", data.presets.review);
+  html += review("notices", "retracted", data.presets.notices ?? 0);
   html += review("updates", "published", data.presets.updates ?? 0);
   html += review("renames", "renames", data.presets.renames);
   html += review("copies", "copies", data.presets.copies);
@@ -1120,6 +1128,13 @@ function setCiteStyle(style) {
   const box = $("citation");
   if (box && currentCitations) box.innerHTML = currentCitations[style].html;
 }
+// What a "copied" message starts with (its end can be cut off) when some of those papers were retracted.
+function retractedNote(ids) {
+  const flagged = state.items.filter((i) => ids.includes(i.work_id) && ["retracted", "concern"].includes(i.notices?.[0]?.kind));
+  if (!flagged.length) return "";
+  return ids.length === 1 ? `careful, ${noticeText(flagged[0].notices[0])} · `
+    : `careful, ${flagged.length} retracted or doubted · `;
+}
 // Copy finished references: { work_ids } or { name } (a collection).
 function copyCitations(which, style = citeStyle) {
   setCiteStyle(style);
@@ -1131,7 +1146,7 @@ function copyCitations(which, style = citeStyle) {
   const unsure = ids.length === 1 && ["needs-review", "extracted", "imported"].includes(status);
   return copyReference(ready ?? post("/api/citations", { style, ...which }), (made) => {
     const count = made.count ?? 1;
-    return `copied ${CITE_STYLES[style]} ${count === 1 ? "citation" : `citations for ${count} papers`}${
+    return `${retractedNote(ids)}copied ${CITE_STYLES[style]} ${count === 1 ? "citation" : `citations for ${count} papers`}${
       which.name ? ` in #${which.name}` : ""}${unsure ? " · no registry confirmed this record, so check it" : ""}`;
   });
 }
@@ -1170,7 +1185,7 @@ async function drawDetail() {
   const token = ++detailToken;        // ignore a slow answer for a row we already left
 
   // Full metadata (first names, volume, pages, BibTeX, highlights, backlinks) exists only for works.
-  let work = null, bibtex = "", citations = null, noteData = null, copies = [], hlItems = [], backlinks = [], extras = [], parent = null;
+  let work = null, bibtex = "", citations = null, noteData = null, copies = [], hlItems = [], backlinks = [], extras = [], parent = null, paperNotices = [], noticesSeen = true;
   if (item.work_id) {
     const controller = new AbortController();
     detailAbort = controller;
@@ -1185,6 +1200,7 @@ async function drawDetail() {
     work = data.work; bibtex = data.bibtex; citations = data.citations; noteData = data.note;
     copies = data.copies ?? []; hlItems = data.highlights ?? []; backlinks = data.backlinks ?? [];
     extras = data.appendices ?? []; parent = data.appendix_of;
+    paperNotices = data.notices ?? []; noticesSeen = data.notices_seen ?? true;
   }
   const copyAt = Object.fromEntries(copies.map((c) => [c.path, c]));
   const meta = work?.meta ?? {};
@@ -1221,6 +1237,14 @@ async function drawDetail() {
   if (status === "needs-review") {
     head += `<div class="banner bad">! needs review · the PDF's metadata and the best registry match disagree
       <button class="act" data-tab="4">see the record <kbd>4</kbd></button></div>`;
+  }
+  // Retracted or corrected: the worst kind here, all of them in the record tab.
+  const worst = paperNotices[0];
+  if (worst) {
+    const link = worst.doi ? `<a class="act" href="https://doi.org/${esc(worst.doi)}" target="_blank" rel="noreferrer">read the notice</a>` : "";
+    head += `<div class="banner${worst.kind === "corrected" ? "" : " bad"}">${worst.kind === "corrected" ? "" : "! "}${
+      esc(noticeText(worst))} · listed by Crossref ${link}${noticesSeen ? ""
+        : ` · <button class="act" data-act="notices-seen" title="takes it out of Triage; the paper stays flagged">mark as seen</button>`}</div>`;
   }
   if (parent) {
     head += `<div class="banner">this looks like the appendix of ${esc(parent.title)} (@${esc(parent.citekey)})
@@ -1302,6 +1326,10 @@ async function drawDetail() {
   }
   for (const key of work?.aliases ?? []) html += `<dt>also</dt><dd>${esc(key)}</dd>`;
   if (meta.doi) html += `<dt>doi</dt><dd><a href="https://doi.org/${esc(meta.doi)}" target="_blank" rel="noreferrer">${esc(meta.doi)}</a></dd>`;
+  for (const n of paperNotices) {
+    html += `<dt>notice</dt><dd>${esc(noticeText(n))}${n.doi
+      ? ` <span class="badge">·</span> <a href="https://doi.org/${esc(n.doi)}" target="_blank" rel="noreferrer">${esc(n.doi)}</a>` : ""}</dd>`;
+  }
   html += `<dt>kind</dt><dd>${esc(item.kind)}</dd>`;
   const when = (day, at) => esc(day) + (at != null ? ` <span class="badge">${clock(at)}</span>` : "");
   if (item.added) html += `<dt>added</dt><dd>${when(item.added, item.added_at)}</dd>`;
@@ -1773,6 +1801,7 @@ $("detail").addEventListener("click", async (event) => {
   }
   else if (el.dataset.act === "cancel-edit") $("editor").innerHTML = "";
   else if (el.dataset.act === "note-reload") renderDetail();
+  else if (el.dataset.act === "notices-seen") changeWork("notices/seen", {}, "marked as seen; the paper stays flagged");
   else if (el.dataset.act === "confirm") changeWork("confirm", {}, "accepted as is");
   else if (el.dataset.act === "revert") changeWork("edit", { fields: {} }, "back to the automatic record");
   else if (el.dataset.citeStyle) setCiteStyle(el.dataset.citeStyle);
@@ -1864,7 +1893,7 @@ async function act(name) {
   }
   if (name === "bibtex" && $("detail").dataset.bibtex) {
     await navigator.clipboard.writeText($("detail").dataset.bibtex);
-    say(`copied bibtex for ${item.citekey}`);
+    say(`${retractedNote([item.work_id])}copied bibtex for ${item.citekey}`);
   }
   if (name === "cite" && item.work_id) await copyCitations({ work_ids: [item.work_id] });
   if ((name === "read" || name === "queue") && item.work_id) {
@@ -3172,7 +3201,7 @@ function rowMenu(row) {
       const pref = preferredCitekey(item);
       copyText(`\\cite{${pref.key}}`, `copied \\cite{${pref.key}}`);
     } },
-    w && { label: "copy BibTeX", key: "b", run: () => copyBibtex([w]) },
+    w && { label: "copy BibTeX", key: "b", run: () => copyBibtex([w], retractedNote([w])) },
     ...(w ? citeItems({ work_ids: [w] }, "copy citation") : []),
     w && { label: "save as RIS file", run: () => saveRis({ work_ids: [w] }) },
     SEP,
@@ -3235,7 +3264,7 @@ function batchMenu() {
     SEP,
     keys.length && { label: "copy citekeys", run: () => copyText(keys.join(", "), `copied ${keys.length} citekeys`) },
     keys.length && { label: "copy \\cite{…}", run: () => copyText(`\\cite{${keys.join(", ")}}`, `copied \\cite with ${keys.length} keys`) },
-    ids.length && { label: "copy BibTeX", run: () => copyBibtex(ids) },
+    ids.length && { label: "copy BibTeX", run: () => copyBibtex(ids, retractedNote(ids)) },
     ...(ids.length ? citeItems({ work_ids: ids }, "copy citations") : []),
     ids.length && { label: "save as RIS file", run: () => saveRis({ work_ids: ids }) },
     SEP,
@@ -3588,7 +3617,8 @@ const BAR = {
     const p = state.sidebar?.presets ?? {};
     return [
       viewItem("triage", "Everything", (p.review ?? 0) + (p.renames ?? 0) + (p.copies ?? 0)), SEP,
-      viewItem("review", "Needs review", p.review), viewItem("updates", "Published since", p.updates ?? 0),
+      viewItem("review", "Needs review", p.review),
+      viewItem("notices", "Retracted", p.notices ?? 0), viewItem("updates", "Published since", p.updates ?? 0),
       viewItem("renames", "Renames", p.renames), viewItem("copies", "Copies", p.copies),
       viewItem("downloads", "Downloads", p.downloads), viewItem("inbox", "Inbox", p.inbox),
       p.unprocessed ? viewItem("unprocessed", "Not identified", p.unprocessed) : null,
@@ -3721,6 +3751,7 @@ search filters
   tag:theory    kind:book   status:needs-review   topic:demand
   read:read     read:skimmed   read:reading   read:unread   queued:yes
   has:appendix  (papers with an online appendix)
+  has:retraction   has:correction   (listed by Crossref, checked every week)
 
   with words typed, the list is ranked by match (a column click sorts instead):
   =  matched your words    ≈  found by meaning    ✦  the AI's pick, its reason under the title

@@ -735,6 +735,8 @@ def merge(cfg: Config, keep_id: str, drop_id: str) -> dict:
         ku["hidden_tags"] = hidden
     if refused := list(dict.fromkeys([*(ku.get("not_appendices") or []), *(du.get("not_appendices") or [])])):
         ku["not_appendices"] = refused
+    if seen := list(dict.fromkeys([*(ku.get("seen_notices") or []), *(du.get("seen_notices") or [])])):
+        ku["seen_notices"] = seen
     if former := list(dict.fromkeys([*(ku.get("former_names") or []), *(du.get("former_names") or [])])):
         ku["former_names"] = former
     if du.get("notes") and du["notes"] not in (ku.get("notes") or ""):

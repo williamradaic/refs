@@ -82,10 +82,10 @@ export async function copyReference(made, message) {
   }
 }
 
-export function copyBibtex(ids) {
+export function copyBibtex(ids, note = "") {
   const text = Promise.all(ids.map((id) => get(`/api/work/${id}`).then((d) => d.bibtex ?? "", () => "")))
     .then((entries) => entries.filter(Boolean).join("\n"));
-  copyText(text, `copied BibTeX for ${ids.length === 1 ? "1 paper" : `${ids.length} papers`}`);
+  copyText(text, `${note}copied BibTeX for ${ids.length === 1 ? "1 paper" : `${ids.length} papers`}`);
 }
 
 // An RIS file of some papers ({ work_ids }) or a collection ({ name }), saved
