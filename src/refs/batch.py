@@ -1,7 +1,7 @@
-"""Resilient batch import: `.bib` files, lists of DOIs/URLs, and syllabus reading lists.
+"""Resilient batch import: `.bib` and `.ris` files, lists of DOIs/URLs, and syllabus reading lists.
 
 Design principle: decouple reconciliation from PDF acquisition.
-  1. Parse the input (`.bib`, identifiers/URLs, or plain-text reading list).
+  1. Parse the input (`.bib`, RIS, identifiers/URLs, or plain-text reading list).
   2. Preview against the existing library + Crossref/OpenAlex: papers already in
      refs are matched and simply tagged into the target collection; new papers
      show whether an open-access PDF was found or whether they will enter as
@@ -20,7 +20,7 @@ import sqlite3
 import threading
 from typing import TYPE_CHECKING
 
-from . import bib, collection, index, latex, naming, reading, records, shared, venues, works
+from . import bib, collection, index, latex, naming, reading, records, ris, shared, venues, works
 
 if TYPE_CHECKING:
     from .config import Config
@@ -300,12 +300,14 @@ def _llm_parse_syllabus(cfg: Config, text: str) -> list[dict]:
 
 
 def parse_input(text: str, *, use_llm: Config | None = None) -> list[dict]:
-    """Parse `.bib`, DOI/URL lines, or a plain-text syllabus into raw items."""
+    """Parse `.bib`, RIS, DOI/URL lines, or a plain-text syllabus into raw items."""
     from . import capture
 
     text = (text or "").strip()
     if not text:
         return []
+    if ris.is_ris(text):
+        return ris.parse(text)
     if _ENTRY_START.search(text):
         return parse_bibtex(text)
 
@@ -440,7 +442,7 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
         url = entry.get("url")
         topic = entry.get("topic")
         topic_slug = collection.topic_part(topic) if topic else None
-        key = entry.get("key")                  # its citation key in your .bib file
+        key = entry.get("key")                  # its citation key in your file
         # The same, for a paper refs has under another name (and no other paper has as its key).
         other = key if key and key.lower() not in taken else None
         note: str | None = None
@@ -458,6 +460,7 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
             "issue": entry.get("issue"),
             "pages": entry.get("pages"),
             "publisher": entry.get("publisher"),
+            "abstract": entry.get("abstract"),
             "source": "import",
         }
         existing_id = _match_existing(raw_rec, by_doi, by_title_author, by_title)
@@ -533,6 +536,7 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
                     if rec_obj is not None:
                         resolved_rec = rec_obj.to_dict()
                         resolved_rec["venue"] = venues.clean(resolved_rec.get("venue"))
+                        resolved_rec["abstract"] = resolved_rec.get("abstract") or raw_rec["abstract"]
                         if resolved_rec.get("doi") and not pdf_urls:
                             pdf_urls = capture_mod.open_copies(resolved_rec["doi"])
                 except Exception as error:  # noqa: BLE001 (keep batch resilient)
@@ -596,7 +600,7 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
 
 
 def _citekey_for(record: dict, key: str | None, taken: set[str]) -> str:
-    """The citekey of a new paper: the one your .bib file gives it, so that the
+    """The citekey of a new paper: the one your file gives it, so that the
     \\cite commands you have keep working, unless another paper has it."""
     if works.usable_citekey(key, taken):
         return key
@@ -628,7 +632,7 @@ def commit(cfg: Config, conn: sqlite3.Connection, items: list[dict], *,
     used_cols: dict[str, list[str]] = {}   # cleaned collection name -> list of work_ids added
 
     def _add_alias(work: dict, key: str | None) -> None:
-        """The key a paper has in your .bib file finds it too, unless it is another paper's."""
+        """The key a paper has in your file finds it too, unless it is another paper's."""
         if key and key.lower() not in taken_citekeys and key not in work.get("aliases", []):
             work["aliases"] = [*work.get("aliases", []), key]
             dirty.add(work["id"])

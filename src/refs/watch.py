@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Callable
 
-from . import access, budget, index, ingest, librarybib, notes, providers, zotero
+from . import access, budget, index, ingest, librarybib, notes, notices, providers, zotero
 from . import scan as scanner
 from .config import Config
 
@@ -135,6 +135,8 @@ class Watcher:
         self._everything = False                # the page asked: identify all that is left
         # Keeps library.bib current; started with the watcher (one per Mac).
         self.exporter: librarybib.Exporter | None = None
+        # Asks Crossref about retractions and corrections, in the same way.
+        self.checker: notices.Checker | None = None
 
     def _use(self, cfg: Config) -> None:
         """Take these settings: what to watch, and what to ignore."""
@@ -157,6 +159,8 @@ class Watcher:
             self._notes_prefix = notes_prefix
         if getattr(self, "exporter", None) is not None:
             self.exporter.cfg = cfg
+        if getattr(self, "checker", None) is not None:
+            self.checker.cfg = cfg
 
     def _schedule(self) -> None:
         """Ask FSEvents for changes in the watched folders and the notes folder."""
@@ -266,6 +270,8 @@ class Watcher:
         threading.Thread(target=self._loop, name="refs-watch", daemon=True).start()
         self.exporter = librarybib.Exporter(self.cfg, log=_log)
         self.exporter.start()
+        self.checker = notices.Checker(self.cfg, on_change=self._noticed, log=_log)
+        self.checker.start()
         return True
 
     def stop(self) -> None:
@@ -273,6 +279,8 @@ class Watcher:
         self._wake.set()
         if self.exporter is not None:
             self.exporter.stop()
+        if self.checker is not None:
+            self.checker.stop()
         if self._observer is not None:
             self._observer.stop()
             self._observer.join(timeout=2.0)
@@ -382,6 +390,8 @@ class Watcher:
         # library.bib is written only if its text actually changes.
         if self.exporter is not None:
             self.exporter.poke()
+        if self.checker is not None:             # papers just added are asked about now
+            self.checker.poke()
         return results
 
     def _stage(self, stage: str, done: int, total: int, file: str | None = None) -> None:
@@ -485,6 +495,21 @@ class Watcher:
             self._tell("refs cannot read a folder",
                        f"{sorted(new)[0]}" + (f" and {len(new) - 1} more" if len(new) > 1 else "")
                        + ". Open refs to see how to allow it.")
+
+    def _noticed(self, result: dict) -> None:
+        """Crossref lists notices refs did not know of: the page reloads its
+        list. Only a retraction or an expression of concern is worth interrupting for."""
+        self.generation += 1
+        serious = {work["id"]: (work, notice) for work, notice in reversed(result["new"])
+                   if notice["kind"] != "corrected"}
+        if not serious:
+            return
+        work, notice = next(iter(serious.values()))
+        what = "retracted" if notice["kind"] == "retracted" else "under an expression of concern"
+        self.last_message = (f"@{work['citekey']} is {what}" if len(serious) == 1
+                             else f"{len(serious)} papers are retracted or under an expression of concern")
+        self._tell("refs: retracted paper" if notice["kind"] == "retracted" else "refs: expression of concern",
+                   f"{work['meta'].get('title')}" + (f" and {len(serious) - 1} more" if len(serious) > 1 else ""))
 
     @staticmethod
     def _message(results: list[ingest.Ingested]) -> str:

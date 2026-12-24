@@ -25,6 +25,7 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 from rapidfuzz import fuzz
@@ -92,7 +93,7 @@ class Unavailable(Exception):
     reached) or "error" (it answered with an error, or with something else)."""
 
     def __init__(self, host: str, why: str = "limit", detail: str = "") -> None:
-        self.host, self.why = host, why
+        self.host, self.why, self.detail = host, why, detail
         name = _NAMES.get(host, host)
         super().__init__({
             "limit": f"{name}'s usage limit is reached",
@@ -264,9 +265,11 @@ def _write_cache(cached: Path, data: bytes) -> None:
         raise
 
 
-def _get(url: str, params: dict | None = None, *, refresh: bool = False) -> httpx.Response | None:
+def _get(url: str, params: dict | None = None, *, refresh: bool = False,
+         store: bool = True) -> httpx.Response | None:
     """GET a URL, returning None on 404. Successful bodies are cached forever
-    unless `refresh=True` (used by updates.py to re-check working papers)."""
+    unless `refresh=True` (used by updates.py to re-check working papers).
+    `store=False` leaves the answer out of the cache."""
     key = hashlib.sha1((url + json.dumps(params or {}, sort_keys=True)).encode()).hexdigest()
     cached = CACHE_DIR / key
     if not refresh:
@@ -327,7 +330,8 @@ def _get(url: str, params: dict | None = None, *, refresh: bool = False) -> http
             continue
         break
     if response.status_code == 404:
-        _write_cache(cached, b"404")     # remember misses too
+        if store:
+            _write_cache(cached, b"404")     # remember misses too
         return None
     if not response.is_success:          # other errors are not cached
         error = Unavailable(host, "error", f"error {response.status_code}")
@@ -335,7 +339,8 @@ def _get(url: str, params: dict | None = None, *, refresh: bool = False) -> http
     if "html" in response.headers.get("content-type", ""):
         # The sign-in page of a hotel or campus network, not the registry.
         raise Unavailable(host, "error", "a web page answered in its place")
-    _write_cache(cached, response.content)
+    if store:
+        _write_cache(cached, response.content)
     return response
 
 
@@ -345,6 +350,9 @@ _TAGS_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 _TRAIL_FOOTNOTE_RE = re.compile(r"\s*[*†‡]+$")
 _CHAPTER_PREFIX_RE = re.compile(r"^Chapter\s+\d+[.:]?\s+", re.IGNORECASE)
+# Publishers put "RETRACTED:" in front of a retracted paper's title. It is not part
+# of the title (or of a citekey or file name made from it): notices.py says it instead.
+_RETRACTED_PREFIX_RE = re.compile(r"^\W*(?:(?i:retracted(?: article| by the authors?)?)|WITHDRAWN|REMOVED)\W*:\s*")
 _OPENALEX_PUNCT_RE = re.compile(r"[^\w\s]")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _SUBTITLE_RE = re.compile(r"[:?]")
@@ -358,7 +366,9 @@ def _strip_tags(text: str) -> str:
 
 
 def _clean_title(title: str) -> str:
-    """Remove publisher debris: a footnote star at the end, "Chapter 16" at the start."""
+    """Remove publisher debris: a footnote star at the end, "Chapter 16" or
+    "RETRACTED:" at the start."""
+    title = _RETRACTED_PREFIX_RE.sub("", title)
     title = _TRAIL_FOOTNOTE_RE.sub("", title)
     return _CHAPTER_PREFIX_RE.sub("", title).strip()
 
@@ -427,6 +437,38 @@ def by_doi(doi: str, *, refresh: bool = False) -> Record | None:
         if record.authors:
             record.authors_source = "openalex"
     return record
+
+
+def updates_to(dois: list[str]) -> dict[str, list[dict]]:
+    """The notices (retractions, corrections, ...) Crossref has on each of these
+    DOIs, in one request: DOI -> its `updated-by` list, empty for most papers.
+    DOIs Crossref does not know are missing. Never answered from the cache."""
+    if not dois:
+        return {}
+    # A comma separates filters, so a DOI that holds one is asked for by itself.
+    awkward = [d for d in dois if "," in d]
+    plain = [d for d in dois if "," not in d]
+    found: dict[str, list[dict]] = {}
+    for doi in awkward:
+        response = _get(f"https://api.crossref.org/works/{quote(doi, safe='')}", refresh=True, store=False)
+        if response is not None:
+            found[doi] = response.json()["message"].get("updated-by") or []
+    if plain:
+        try:
+            response = _get("https://api.crossref.org/works",
+                            {"filter": ",".join(f"doi:{d}" for d in plain),
+                             "select": "DOI,updated-by", "rows": len(plain)}, refresh=True, store=False)
+        except Unavailable as error:
+            if error.detail != "error 400":
+                raise
+            # One DOI it cannot read spoils the request: find it by halves.
+            if len(plain) == 1:
+                return found
+            half = len(plain) // 2
+            return {**found, **updates_to(plain[:half]), **updates_to(plain[half:])}
+        for item in response.json()["message"].get("items") or [] if response is not None else []:
+            found[(item.get("DOI") or "").lower()] = item.get("updated-by") or []
+    return found
 
 
 # --- arXiv ------------------------------------------------------------------------
@@ -531,7 +573,7 @@ def _from_openalex(work: dict) -> Record:
     biblio = work.get("biblio") or {}
     pages = "-".join(p for p in [biblio.get("first_page"), biblio.get("last_page")] if p) or None
     return Record(
-        title=_strip_tags(work.get("title") or work.get("display_name") or ""),
+        title=_RETRACTED_PREFIX_RE.sub("", _strip_tags(work.get("title") or work.get("display_name") or "")),
         authors=authors, year=work.get("publication_year"),
         venue=source.get("display_name"), type=kind,
         doi=(work.get("doi") or "").lower().removeprefix("https://doi.org/") or None,

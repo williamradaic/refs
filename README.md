@@ -80,17 +80,17 @@ Open any `#project` or `#course` from the sidebar to enter its dedicated workspa
 ![A project workspace: reading progress, status filter pills, workspace actions, and papers grouped by sub-collection](docs/screenshots/project.png)
 
 - **Progress & quick filters**: See reading progress at a glance (`read / skimmed / queued`) and slice the collection with one-click pills (`all`, `queued`, `unread`, `reading`, `skimmed`, `read`, `no pdf`).
-- **Workspace actions**: `+ add to #name`, `import list/.bib`, `append to .bib`, `copy BibTeX`, `open folder`, and `open next 5 via proxy` (to quickly grab paywalled stubs through your university library proxy).
+- **Workspace actions**: `+ add to #name`, `import list/.bib/.ris`, `append to .bib`, `copy BibTeX`, `open folder`, and `open next 5 via proxy` (to quickly grab paywalled stubs through your university library proxy).
 - **Flexible hierarchy & sidebar**: Nest sub-collections with slashes (`219a/public-economics`, automatically included in `219a`). Pin favorites to *Pinned*, drag to reorder projects, sort sections (custom order, A–Z, newest, recently used, size, or term), fold or hide sections and old terms, and act on anything via right-click menus (or `.` on the highlighted paper). Pinning, ordering, and hidden state sync via `collections.json`.
 
 ### Capture: 1-click PDF bookmarklet, quick add & resilient batch import
 - **1-click PDF bookmarklet** (`/bookmarklet` → drag **+ refs** to your bookmarks bar): Works on both open PDFs (native browser PDFs, publisher viewers like Wiley/Econometrica, Chicago/JPE, T&F, AEA, OUP, ScienceDirect, SSRN, arXiv, NBER, signed CDNs, and library-proxy sessions) and article pages. It reads the PDF straight from your browser's own authenticated session/cache and uploads it directly into your library folder — no downloading to `~/Downloads`, no hitting Enter, resilient to COOP/CSP/popup blockers. On a paywalled article page with a **library proxy** configured in settings (e.g., `https://libproxy.berkeley.edu/login?qurl=`), it reopens the page through your proxy. A sticky *into* field remembers your target collection during a literature review.
 - **Quick add & drag-and-drop**: Press `a` (or run `refs add`) and paste a URL, DOI, arXiv ID, or NBER number; add `#collection` (Tab-completed, current term's courses first) to file immediately, or press `Shift+Enter` to also queue it. Drag PDFs onto the page (or drop them into your library folder from Finder/iPad/Dropbox) and the watcher picks them up automatically. Paywalled papers are saved as clean `no pdf` stubs that attach automatically once the PDF arrives.
 - **Online appendices**: An online appendix or journal supplement (*"Supplement to …"*, *"Online Appendix"*, *"Internet Appendix"*) is filed with its paper, marked `+appendix` in the list, and never counted as a copy, a version, or a paper of its own. `refs` recognises one from its first page and finds the paper it belongs to (saving that paper without a PDF if you do not have it yet). Add one yourself under *Appendices* in the overview tab (drop, choose, or paste a PDF link) or with `refs add <pdf> --appendix-of <paper>`; open it with `A`; and turn an existing entry into one with *appendix of…*. Your highlights in it are searchable through the paper.
-- **Resilient 3-stage batch importer** (*batch import* in the sidebar): Paste or drop a `.bib` file, a list of DOIs/URLs/arXiv/NBER IDs, or a plain-text syllabus reading list (with optional AI parsing for messy syllabi):
+- **Resilient 3-stage batch importer** (*batch import* in the sidebar): Paste or drop a `.bib` or `.ris` file, a list of DOIs/URLs/arXiv/NBER IDs, or a plain-text syllabus reading list (with optional AI parsing for messy syllabi):
   1. **Parse** entries and section/week headings (into sub-collections).
   2. **Preview & reconcile** against your existing library and Crossref/OpenAlex first — papers you already own are matched and simply tagged into the target collection (zero duplicates).
-  3. **Commit** immediately: entries a registry confirms are `verified`, the others stay as your file has them, marked `imported`. Your `.bib` file's citation keys are kept (as a second key when the paper is already in `refs`), so existing `\cite` commands keep working. Reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct PDFs) download in the background, while paywalled papers enter as clean `no pdf` stubs ready for batch proxy capture.
+  3. **Commit** immediately: entries a registry confirms are `verified`, the others stay as your file has them, marked `imported`. Your file's citation keys are kept (as a second key when the paper is already in `refs`), so existing `\cite` commands keep working. Reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct PDFs) download in the background, while paywalled papers enter as clean `no pdf` stubs ready for batch proxy capture.
 - **Downloads & Course Inboxes** (*Review → downloads / inbox*): Scans `~/Downloads`, unindexed course folders, and course-site sync folders locally (for free) to separate real papers from receipts, tickets, and slides. Pull selected papers straight into the library with course/topic pre-filled (moving from `~/Downloads` or copying out of managed sync folders), and safely **trash** `~/Downloads` copies whose exact bytes are already in `refs`.
 
 ### 3-tier hybrid search
@@ -104,7 +104,7 @@ Search starts instant and free, escalating to the AI only when needed:
 | **Meaning (local)** | On-device embedding model matches descriptions against titles, tags, summaries, notes, and highlights — so *"frozen desserts"* finds an ice-cream demand paper. | Free |
 | **AI rerank** | Ranks ~40 local candidates and explains *why* each fits. Triggered only when you press Enter on a natural-language description and local results look unsure, or explicitly via `?` / `refs ask`. | ~$0.0005 (capped at \$1/mo) |
 
-Combine free text with structured filters: `#collection` (or `collection:`), `course:`, `project:`, `term:`, `area:`, `in:`, `topic:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`.
+Combine free text with structured filters: `#collection` (or `collection:`), `course:`, `project:`, `term:`, `area:`, `in:`, `topic:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`, `has:retraction`, `has:correction`.
 
 ### Reading status, reading log, queue & searchable PDF highlights
 - **4-state reading cycle** (`r`): `unread` (`○`) → `reading` (`◐`) → `skimmed` (`◔`) → `read` (`●`). Manual choices always win; otherwise `refs` detects reading progress automatically from your own PDF highlights, underlines, notes, and ink (marks on ≥30% of pages and ≥5 pages → *read*; ≥2 pages → *reading*; books >150 pages cap at *reading*). Configure your annotation author names under Settings (*"find names in my PDFs"*) so an instructor's or coauthor's markup never counts as yours.
@@ -126,6 +126,7 @@ Combine free text with structured filters: `#collection` (or `collection:`), `co
 
 ### Working-paper upgrades & library maintenance (`Review`)
 - **Working paper → published checker** (*Review → published* / `refs updates --check`): Re-queries Crossref and OpenAlex for your NBER, arXiv, SSRN, and draft papers (bypassing old cached misses) and surfaces verified journal publications. Accepting upgrades venue, year, volume, issue, pages, and DOI while keeping your citekey, collections, reading log, notes, PDF, and original working-paper provenance intact.
+- **Retractions & corrections** (*Triage → retracted* / `refs notices`): Once a week `refs` asks Crossref, which includes the Retraction Watch database, whether any paper in your library has been retracted, corrected, or put under an expression of concern, however long ago you added it. Such papers are flagged in the list and on their record with a link to the notice (`has:retraction` and `has:correction` find them), copying a flagged paper's citation or BibTeX says so, and a new retraction sends a notification. Retractions and expressions of concern wait in Triage until you *mark as seen*; the flag stays. Papers without a DOI, and arXiv preprints, cannot be checked.
 - **Needs review, PDF re-read, merge & tags**: Fix metadata or fetch by DOI, re-read a single paper or a multi-selected batch with the AI and fresh registry lookups while preserving all user state, merge duplicate works (combining files, collections, and notes under the target citekey), add personal tags, and hide noisy auto-tags (restorable anytime).
 - **Copies & renames**: *Copies* spots identical files, marked-up vs. clean copies, and working papers next to published versions, recommending which copy to keep (weighing your marks first, then version, location, and name) with one-click cleanup for safe sets. *Renames* proposes tidy canonical filenames (`surname-year-short-title.pdf`) with an undo journal (`u` / `refs rename --undo`).
 
@@ -134,6 +135,7 @@ Combine free text with structured filters: `#collection` (or `collection:`), `co
 - **Finished citations**: press `c` to copy a reference in APA, Chicago or AER style, italics included, and paste it into Word, Google Docs or an email. It works on a selection or a whole collection too (as an alphabetical list), and as `refs cite blp --style aer`. The *record* tab shows the reference before you copy it: titles are put into the style's capitals by rule, so give an unusual name a look.
 - **Project `.bib` awareness**: Point `refs` at your project `.bib` files (read-only, per collection or in settings) and it learns the citation keys those projects already use — so `refs find o2006optimal` finds `odonoghue2006optimal`, and pressing `y` inside a project copies that project's key.
 - **Duplicate-free append**: `refs bib '#bets' --append` (or *append to .bib* in the workspace) appends entries to a `.bib` file while skipping any paper already present under *any* key (matched by key, DOI, or title).
+- **RIS in and out**: The batch importer also reads RIS files, the format journal sites, databases and other reference managers export, by the same rules as `.bib` files. *save as RIS file* in the menu of a paper, a selection or a collection (or `refs ris '#bets' --out bets.ris`; `--library` for everything) makes one for EndNote, Mendeley or Zotero. It holds references only, not PDFs, notes or tags.
 - **Live `library.bib`**: Continuously maintained in `.refs/library.bib` with relative `file` paths and `keywords` for JabRef and Zotero portability.
 
 ### Coding agents (Claude Code & Codex)
@@ -153,7 +155,7 @@ Every paper in the list shows a status mark indicating how far to trust its bibl
 | `!` | needs review | Something did not match cleanly; inspect under *Review → needs review* |
 | `·` | classified | Non-library item (slides, problem set, syllabus, etc.) |
 | `·` | confidential | In a `never sent to the AI` folder; read from printed identifiers only |
-| `◆` | imported | From Zotero or a `.bib` file, and not checked against a registry |
+| `◆` | imported | From Zotero or a `.bib` or `.ris` file, and not checked against a registry |
 | `□` | no file | Metadata stub saved without a PDF yet |
 
 ---
@@ -247,7 +249,7 @@ The AI tags each paper with one or two broad fields and up to two methods, chose
 
 ### Privacy & safety
 - **Never sent to AI**: Filenames, your notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to the AI*).
-- **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
+- **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. The weekly retraction check sends the DOIs in your library to Crossref. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
 - **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1` and uses a per-Mac token for the bookmarklet.
 - **Non-destructive file handling**: `refs` only renames files automatically in your quick-add/library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero.
 
@@ -281,6 +283,7 @@ refs queue                                 # list reading queue (use `refs queue
 refs wanted                                # papers saved as stubs without a PDF yet
 refs highlights blp --to-note              # extract PDF highlights (and pull into its note)
 refs updates --check                       # check working papers for published journal versions
+refs notices                               # retracted and corrected papers (--check asks Crossref now)
 
 # Projects, courses & shared folders
 refs project new bets --folder phd/research/bets/readings --shared --bib ~/phd/research/bets/refs.bib
@@ -293,6 +296,7 @@ refs marks blp --pull '#bets'              # pull annotations from a shared copy
 refs bib blp                               # print BibTeX (or `refs bib '#bets'`)
 refs cite blp --style aer                  # a finished reference (apa, chicago or aer)
 refs bib '#bets' --append                  # append to the collection's .bib (deduplicated)
+refs ris '#bets' --out bets.ris            # an RIS file for EndNote, Mendeley or Zotero
 refs bib --library                         # regenerate .refs/library.bib now
 refs rename in:dump                        # propose tidy names (--apply to rename; --undo N to revert)
 refs dupes                                 # list duplicate file locations

@@ -24,7 +24,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
-from . import appendices, budget, collection, contexts, embed, highlights, naming, notes, query, reading, records, works
+from . import appendices, budget, collection, contexts, embed, highlights, naming, notes, notices, query, reading, records, works
 from .config import Config
 
 # Bump when the tables change. An older index is simply dropped and rebuilt.
@@ -61,8 +61,10 @@ CREATE TABLE IF NOT EXISTS files (
     marks_by    TEXT,               -- JSON {author: marks}: everyone's marks in this file,
     marks_latest TEXT,              --   and the newest one's date (annotations.py)
     is_working_paper INTEGER,       -- 1 when this file's read record is a working paper
-    appendix    TEXT                -- for an appendix of the work: what it is called
+    appendix    TEXT,               -- for an appendix of the work: what it is called
                                     --   ("Online appendix"); NULL = the paper itself
+    notices     TEXT                -- JSON list: the work's retractions and corrections,
+                                    --   worst first (notices.py); NULL = none known
 );
 
 CREATE TABLE IF NOT EXISTS paths (
@@ -232,7 +234,7 @@ def _set_up(cfg: Config, conn: sqlite3.Connection) -> None:
 ADDED_COLUMNS = [("pages", "INTEGER"), ("marked_pages", "INTEGER"), ("marks", "INTEGER"),
                  ("read_status", "TEXT"), ("queued", "TEXT"), ("collections", "TEXT"),
                  ("marks_by", "TEXT"), ("marks_latest", "TEXT"), ("is_working_paper", "INTEGER"),
-                 ("appendix", "TEXT")]
+                 ("appendix", "TEXT"), ("notices", "TEXT")]
 ADDED_PATH_COLUMNS = [("birthtime", "REAL")]
 
 # What connect() creates, so it can tell, by reading only, that there is nothing to do.
@@ -665,6 +667,7 @@ def _refresh_derived_with_aux(
             "description, notes) VALUES (?,?,?,?,?,?,?,?,?,?)",
             stub_search,
         )
+    notices.update_index(cfg, conn, all_works)
     return finished, note_text, hl_text
 
 
@@ -728,6 +731,7 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
     note_body = notes.read(cfg, work)["body"].strip() if citekey and notes.enabled(cfg) else ""
     read_status = reading.effective(work)[0]
     queued = user.get("queued")
+    found_notices = notices.of(work, notices.load(cfg))      # a corrected DOI has its own
 
     rows = conn.execute(
         "SELECT hash, g_ids, collections FROM files WHERE work_id=? AND appendix IS NULL", (work_id,)
@@ -755,6 +759,8 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
              json.dumps(tags, ensure_ascii=False), citekey, read_status, queued,
              1 if meta.get("is_working_paper") else 0, file_hash),
         )
+        conn.execute("UPDATE files SET notices=? WHERE hash=?",
+                     (json.dumps(found_notices, ensure_ascii=False) if found_notices else None, file_hash))
         locs = conn.execute(
             "SELECT path, context, topic, section FROM paths WHERE hash=?", (file_hash,)
         ).fetchall() if not is_stub else []
@@ -871,6 +877,7 @@ def _file_dict(row: sqlite3.Row, locations: list[sqlite3.Row]) -> dict:
         "first_seen": row["first_seen"],      # when refs first indexed this content
         "collections": [] if not raw_cols or raw_cols == "[]" else json.loads(raw_cols),
         "is_working_paper": bool(row["is_working_paper"]),
+        "notices": json.loads(row["notices"] or "[]"),      # retractions, corrections (notices.py)
         "locations": [
             {
                 "path": loc["path"], "context": loc["context"], "area": loc["area"],
@@ -932,6 +939,10 @@ def _match_expression(terms: list[str], any_word: bool = False) -> str:
     return (" OR " if any_word else " AND ").join(parts)
 
 
+# has:retraction and has:correction -> the kinds of notice they find (notices.py).
+HAS_NOTICE = {"retraction": {"retracted", "concern"}, "correction": {"corrected"}}
+
+
 def search(
     conn: sqlite3.Connection, terms: list[str], filters: dict[str, str] | None = None,
     limit: int | None = 50, *, semantic: bool = False, wide: bool = False,
@@ -974,8 +985,8 @@ def search(
     status_wanted = filters.get("status")
     read_wanted = filters.get("read")
     has_wanted = filters.get("has")
-    if has_wanted is not None and has_wanted not in {"appendix", "appendices"}:
-        raise ValueError(f"has:{has_wanted} (only has:appendix is known)")
+    if has_wanted is not None and has_wanted not in {"appendix", "appendices", *HAS_NOTICE}:
+        raise ValueError(f"has:{has_wanted} (known: has:appendix, has:retraction, has:correction)")
 
     # Appendices on disk, by work: listed with their paper, never as a result.
     appendices_of: dict[str, list[dict]] = {}
@@ -1119,7 +1130,10 @@ def search(
             return False
         if queued_wanted is not None and bool(row["queued"]) != queued_wanted:
             return False
-        if has_wanted is not None and row["work_id"] not in appendices_of:
+        if has_wanted in HAS_NOTICE:
+            if not any(n["kind"] in HAS_NOTICE[has_wanted] for n in json.loads(row["notices"] or "[]")):
+                return False
+        elif has_wanted is not None and row["work_id"] not in appendices_of:
             return False
         if collection_filters:
             have = collection.cleaned(json.loads(row["collections"] or "[]"))
