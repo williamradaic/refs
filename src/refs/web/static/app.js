@@ -1243,7 +1243,8 @@ async function drawDetail() {
 
   // The overview ends with the record in one line: its status and source, when
   // it came in, and the way to the rest.
-  const source = meta.source ? (meta.source === "pdf" ? "read from the pdf" : `via ${meta.source}`) : "";
+  const unchecked = meta.status === "imported" ? "imported, not checked by a registry" : "";
+  const source = unchecked || (meta.source ? (meta.source === "pdf" ? "read from the pdf" : `via ${meta.source}`) : "");
   const quiet = status === "verified" || status === "confirmed";
   html += `<p class="recline"><span class="st ${status}">${quiet ? "" : `${GLYPH[status] ?? "·"} `}</span>${
     esc([status, source, item.added && `added ${item.added}`].filter(Boolean).join(" · "))}
@@ -1253,11 +1254,12 @@ async function drawDetail() {
   // 4 record: metadata and lifecycle actions (edit, confirm, copy link, merge, remove), then BibTeX.
   html = `<div class="label">Record</div><dl class="meta">`;
   html += `<dt>status</dt><dd><span class="st ${status}">${GLYPH[status] ?? "·"}</span> ${esc(status)}${
-    meta.source ? ` <span class="badge">· ${esc(meta.source === "pdf" ? "read from the pdf" : "from " + meta.source)}</span>` : ""}</dd>`;
+    meta.source ? ` <span class="badge">· ${esc(unchecked || (meta.source === "pdf" ? "read from the pdf" : "from " + meta.source))}</span>` : ""}</dd>`;
   if (item.citekey) html += `<dt>citekey</dt><dd>${esc(item.citekey)}</dd>`;
   for (const [key, file] of Object.entries(work?.bib_keys ?? {})) {
     html += `<dt>also</dt><dd>${esc(key)} <span class="badge">· ${esc(file.replace(/^(~|Dropbox)\//, ""))}</span></dd>`;
   }
+  for (const key of work?.aliases ?? []) html += `<dt>also</dt><dd>${esc(key)}</dd>`;
   if (meta.doi) html += `<dt>doi</dt><dd><a href="https://doi.org/${esc(meta.doi)}" target="_blank" rel="noreferrer">${esc(meta.doi)}</a></dd>`;
   html += `<dt>kind</dt><dd>${esc(item.kind)}</dd>`;
   const when = (day, at) => esc(day) + (at != null ? ` <span class="badge">${clock(at)}</span>` : "");
@@ -1270,7 +1272,7 @@ async function drawDetail() {
       <button class="act" data-act="edit">edit</button>
       ${item.locations.length
         ? `<button class="act" data-act="reread" title="Re-scan the PDF with Claude and refresh registry metadata">re-read pdf</button>` : ""}
-      ${["needs-review", "extracted", "imported"].includes(status)
+      ${["needs-review", "extracted", "imported"].includes(status === "no-file" ? meta.status : status)
         ? `<button class="act" data-act="confirm">accept as is</button>` : ""}
       ${work.user?.overrides && Object.keys(work.user.overrides).length
         ? `<button class="act" data-act="revert">undo my edits</button>` : ""}
@@ -3805,6 +3807,10 @@ function renderNotice(status) {
   } else if (status.limit_reached) {
     html = `this month's reading limit is reached; new PDFs wait.
       <button class="act" data-notice="settings">raise it</button>`;
+  } else if (status.openalex?.limited_until) {
+    html = `OpenAlex's daily limit is used up until ${esc(clock(status.openalex.limited_until))};
+      papers Crossref does not settle are looked up again after that.
+      ${status.openalex.key === "missing" ? `<button class="act" data-notice="settings">add a free key</button>` : ""}`;
   }
   $("notice").innerHTML = html;
 }

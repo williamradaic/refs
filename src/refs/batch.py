@@ -5,7 +5,8 @@ Design principle: decouple reconciliation from PDF acquisition.
   2. Preview against the existing library + Crossref/OpenAlex: papers already in
      refs are matched and simply tagged into the target collection; new papers
      show whether an open-access PDF was found or whether they will enter as
-     verified `no-file` stubs.
+     `no-file` stubs, and whether a registry confirmed them ("verified") or
+     they stand as your file has them ("imported").
   3. Commit: existing papers are tagged and new stubs are created immediately.
      Only reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct .pdf) are
      downloaded in the background; any blocked/paywalled paper stays cleanly as
@@ -15,16 +16,18 @@ Design principle: decouple reconciliation from PDF acquisition.
 from __future__ import annotations
 
 import re
-import secrets
 import sqlite3
 import threading
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from . import bib, collection, index, naming, reading, records, shared, venues, works
+from . import bib, collection, index, latex, naming, reading, records, shared, venues, works
 
 if TYPE_CHECKING:
     from .config import Config
+
+
+# As in pipeline.py: below this title similarity an identifier is another paper's.
+ID_TITLE_FLOOR = 75
 
 
 # --- 1. Parsing inputs ------------------------------------------------------------------
@@ -42,9 +45,18 @@ _PLAIN_CITE_RE = re.compile(
     r"\((?P<year>(?:19|20)\d{2})[a-z]?\)[.,:\s]+"
     r"[\"“]?(?P<title>.+?)[\"”]?\.?$"
 )
-_BRACES_TABLE = str.maketrans("", "", "{}")
+_STRING_START = re.compile(r"@string\s*[{(]\s*([^\s={}]+)\s*=\s*", re.I)
 _WS_RE = re.compile(r"\s+")
-_AND_SPLIT_RE = re.compile(r"\s+and\s+", re.I)
+_AND_RE = re.compile(r"\s+and\s+", re.I)
+# BibTeX entry type -> the registries' word for it. What is not here is a draft.
+_BIB_TYPES = {
+    "article": "journal-article", "book": "book", "mvbook": "book", "booklet": "book",
+    "proceedings": "edited-book", "collection": "edited-book", "mvcollection": "edited-book",
+    "incollection": "book-chapter", "inbook": "book-chapter", "inreference": "reference-entry",
+    "inproceedings": "proceedings-article", "conference": "proceedings-article",
+    "techreport": "report", "report": "report",
+    "phdthesis": "dissertation", "mastersthesis": "dissertation", "thesis": "dissertation",
+}
 _ARXIV_EPRINT_RE = re.compile(r"\d{4}\.\d{4,5}(?:v\d+)?")
 _ARXIV_VER_RE = re.compile(r"v\d+$")
 _YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
@@ -100,33 +112,71 @@ def _read_braced(text: str, pos: int) -> tuple[str, int]:
     if text[pos] == '"':
         pos += 1
         start = pos
-        while pos < n and text[pos] != '"':
+        depth = 0                              # a quote inside braces ({\"o}) does not end it
+        while pos < n and (text[pos] != '"' or depth > 0):
             if text[pos] == "\\" and pos + 1 < n:
                 pos += 2
                 continue
+            depth += {"{": 1, "}": -1}.get(text[pos], 0)
             pos += 1
         return text[start:pos], min(n, pos + 1)
     start = pos
-    while pos < n and text[pos] not in ",}\n":
+    while pos < n and text[pos] not in ",}#\n":
         pos += 1
     return text[start:pos].strip(), pos
 
 
-def _clean_bib_val(val: str) -> str:
-    return _WS_RE.sub(" ", val.translate(_BRACES_TABLE)).strip()
+def _read_value(text: str, pos: int, strings: dict[str, str]) -> tuple[str, int]:
+    """A whole field value: pieces joined by `#`, with @string names filled in."""
+    pieces: list[str] = []
+    while True:
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        bare = pos < len(text) and text[pos] not in '{"'
+        piece, pos = _read_braced(text, pos)
+        pieces.append(strings.get(piece.lower(), piece) if bare else piece)
+        after = pos
+        while after < len(text) and text[after].isspace():
+            after += 1
+        if after >= len(text) or text[after] != "#":
+            return "".join(pieces), pos
+        pos = after + 1
+
+
+def _split_outside_braces(text: str, separator: re.Pattern) -> list[str]:
+    """`text` cut at each `separator` that is not inside braces."""
+    parts, start, pos = [], 0, 0
+    while pos < len(text):
+        if text[pos] == "\\":                 # \\{ or an accent: not a group of its own
+            pos += 2
+        elif text[pos] == "{":
+            pos = latex.group_end(text, pos)
+        elif m := separator.match(text, pos):
+            parts.append(text[start:pos])
+            start = pos = m.end()
+        else:
+            pos += 1
+    return [*parts, text[start:]]
 
 
 def _parse_bib_authors(raw: str) -> list[dict]:
+    """The people of an author field. Braces keep a name whole, so
+    {Organisation for Economic Co-operation and Development} is one author."""
     out = []
-    for part in _AND_SPLIT_RE.split(raw.strip()):
-        part = _clean_bib_val(part)
-        if not part:
+    for part in _split_outside_braces(raw.strip(), _AND_RE):
+        part = part.strip()
+        if not part or part.lower() == "others":
             continue
-        if "," in part:
-            family, given = [x.strip() for x in part.split(",", 1)]
+        if part.startswith("{") and not part.startswith("{\\") and latex.group_end(part, 0) == len(part):
+            given, family = "", latex.decode(part)
+        elif len(halves := _split_outside_braces(part, re.compile(","))) > 1:
+            family, given = latex.decode(halves[0]), latex.decode(",".join(halves[1:]))
         else:
-            words = part.split()
-            given, family = " ".join(words[:-1]), words[-1]
+            words = [latex.decode(w) for w in _split_outside_braces(part, re.compile(r"[\s~]+"))]
+            words = [w for w in words if w]
+            # "Ludwig van Beethoven": the surname starts at the first small letter.
+            at = next((n for n, w in enumerate(words[:-1]) if n and w[0].islower()), len(words) - 1)
+            given, family = " ".join(words[:at]), " ".join(words[at:])
         if family:
             out.append({"given": given, "family": family})
     return out
@@ -138,6 +188,9 @@ def parse_bibtex(text: str) -> list[dict]:
 
     starts = list(_ENTRY_START.finditer(text))
     items: list[dict] = []
+    strings: dict[str, str] = {}               # @string{aer = "American Economic Review"}
+    for m in _STRING_START.finditer(text):
+        strings[m.group(1).lower()] = _read_value(text, m.end(), strings)[0]
     for idx, match in enumerate(starts):
         entry_type = match.group(1).lower()
         if entry_type in {"string", "comment", "preamble"}:
@@ -146,41 +199,46 @@ def parse_bibtex(text: str) -> list[dict]:
         body = text[match.end():end]
         fields: dict[str, str] = {}
         pos = 0
-        while pos < len(body):
+        while pos < len(body) and body[pos] != "}":       # the brace that closes the entry
             m = _FIELD_NAME.match(body, pos)
             if not m:
                 pos += 1
                 continue
             name = m.group(1).lower()
-            val, pos = _read_braced(body, m.end())
-            fields[name] = _clean_bib_val(val)
+            fields[name], pos = _read_value(body, m.end(), strings)
             while pos < len(body) and body[pos] in " \t\r\n,":
                 pos += 1
-        doi = (fields.get("doi") or "").lower().removeprefix("https://doi.org/").removeprefix("http://dx.doi.org/")
+
+        def said(*names: str) -> str | None:
+            return next((v for name in names if (v := latex.decode(fields.get(name) or ""))), None)
+
+        doi = bib.clean_doi(fields.get("doi") or "")
         ids: dict[str, str] = {}
         if doi:
             ids["doi"] = doi
-        if eprint := fields.get("eprint"):
+        if eprint := latex.verbatim(fields.get("eprint") or ""):
             if _ARXIV_EPRINT_RE.fullmatch(eprint):
                 ids["arxiv"] = _ARXIV_VER_RE.sub("", eprint)
-        url = fields.get("url") or ""
+        url = latex.verbatim(fields.get("url") or "")
         if url:
             parsed = capture.parse(url)
             for k, v in parsed.ids.items():
                 ids.setdefault(k, v)
-        year_str = fields.get("year") or ""
+        year_str = said("year", "date") or ""
+        record_type = _BIB_TYPES.get(entry_type, "posted-content")
         year = int(m_yr.group(0)) if (m_yr := _YEAR_RE.search(year_str)) else None
         items.append({
             "raw": match.group(2),
-            "title": fields.get("title") or "",
-            "authors": _parse_bib_authors(fields.get("author") or ""),
+            "key": match.group(2),
+            "title": said("title") or "",
+            "authors": _parse_bib_authors(fields.get("author") or fields.get("editor") or ""),
             "year": year,
-            "venue": fields.get("journal") or fields.get("booktitle") or fields.get("publisher") or None,
-            "volume": fields.get("volume") or None,
-            "issue": fields.get("number") or None,
-            "pages": fields.get("pages") or None,
-            "type": "book" if entry_type == "book" else "book-chapter" if entry_type == "incollection"
-                    else "journal-article" if entry_type == "article" else "posted-content",
+            "venue": said("journal", "journaltitle", "booktitle", "institution", "school"),
+            "volume": said("volume"),
+            "issue": said("number", "issue"),
+            "pages": re.sub(r"\s*[-–—]+\s*", "-", said("pages") or "") or None,
+            "publisher": said("publisher"),
+            "type": record_type,
             "ids": ids,
             "url": url or None,
             "topic": None,
@@ -342,13 +400,16 @@ def _match_existing(record: dict, by_doi: dict, by_title_author: dict, by_title:
 
 
 def _existing_item(idx: int, wid: str, work: dict, fallback_title: str | None,
-                   topic_slug: str | None, url: str | None) -> dict:
+                   topic_slug: str | None, url: str | None, key: str | None) -> dict:
     meta = work.get("meta") or {}
+    known = {work.get("citekey"), *(work.get("aliases") or []), *(work.get("bib_keys") or {})}
     return {
         "idx": idx,
         "status": "existing",
         "work_id": wid,
         "citekey": work.get("citekey"),
+        "key": key,
+        "note": f"your key {key} will find it too" if key and key not in known else None,
         "title": meta.get("title") or fallback_title,
         "authors": [a["family"] for a in meta.get("authors") or [] if a.get("family")],
         "year": meta.get("year"),
@@ -363,32 +424,44 @@ def _existing_item(idx: int, wid: str, work: dict, fallback_title: str | None,
 
 def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
             *, resolve_online: bool = True) -> dict:
-    """Reconcile parsed entries against the library and registries without writing anything."""
+    """Reconcile parsed entries against the library and registries without writing anything.
+
+    A new paper's `record` is a registry's when one matched (`checked`), else
+    the entry as you gave it. `trouble` says why some could not be looked up."""
     all_works = works.load_all_readonly(cfg)
     by_doi, by_title_author, by_title = _existing_lookup(all_works)
     out: list[dict] = []
     counts = {"existing": 0, "new_oa": 0, "new_stub": 0, "unresolved": 0}
     capture_mod = resolve_mod = None
     # Deduplicate online lookups within the same batch.
-    resolved_cache: dict[tuple, tuple[dict | None, list[str]]] = {}
+    resolved_cache: dict[tuple, tuple[dict | None, list[str], str | None, bool]] = {}
+    trouble: dict[str, None] = {}              # what kept registries from answering, each once
+    unasked = 0                                # entries that this left unchecked
+    taken = works.taken_keys(all_works)
 
     for idx, entry in enumerate(entries):
         ids = dict(entry.get("ids") or {})
         url = entry.get("url")
         topic = entry.get("topic")
         topic_slug = collection.topic_part(topic) if topic else None
+        key = entry.get("key")                  # its citation key in your .bib file
+        # The same, for a paper refs has under another name (and no other paper has as its key).
+        other = key if key and key.lower() not in taken else None
+        note: str | None = None
+        incomplete = False                      # some registry could not be asked
 
         # First try matching raw entry directly against existing library (zero network).
         raw_rec = {
             "title": entry.get("title") or "",
             "authors": entry.get("authors") or [],
             "year": entry.get("year"),
-            "venue": entry.get("venue"),
+            "venue": venues.clean(entry.get("venue")),
             "type": entry.get("type") or "journal-article",
             "doi": ids.get("doi"),
             "volume": entry.get("volume"),
             "issue": entry.get("issue"),
             "pages": entry.get("pages"),
+            "publisher": entry.get("publisher"),
             "source": "import",
         }
         existing_id = _match_existing(raw_rec, by_doi, by_title_author, by_title)
@@ -397,8 +470,17 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
         if existing_id is None and ids.get("arxiv"):
             existing_id = by_doi.get(f"10.48550/arxiv.{ids['arxiv']}")
 
+        # A DOI copied from another entry must not file this paper under that one
+        # (online, the lookup below settles it; so it does for a paper since retitled).
+        if existing_id is not None and resolve_online and raw_rec["title"]:
+            theirs = (all_works[existing_id].get("meta") or {}).get("title") or ""
+            if bib._norm_title(theirs) != bib._norm_title(raw_rec["title"]):
+                from . import resolve
+                if resolve.title_similarity(raw_rec["title"], theirs) < ID_TITLE_FLOOR:
+                    existing_id = None
+
         if existing_id is not None:
-            out.append(_existing_item(idx, existing_id, all_works[existing_id], raw_rec["title"], topic_slug, url))
+            out.append(_existing_item(idx, existing_id, all_works[existing_id], raw_rec["title"], topic_slug, url, other))
             counts["existing"] += 1
             continue
 
@@ -415,9 +497,11 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
                 raw_rec["year"],
             )
             if cache_key in resolved_cache:
-                cached_rec, cached_urls = resolved_cache[cache_key]
+                cached_rec, cached_urls, note, incomplete = resolved_cache[cache_key]
                 resolved_rec = dict(cached_rec) if cached_rec is not None else None
                 pdf_urls = list(cached_urls)
+                if note:                        # (its DOI turned out to be another paper's)
+                    raw_rec["doi"] = None
             else:
                 try:
                     target = capture_mod.Target(ids=dict(ids), page_url=url if url and not pdf_urls else None,
@@ -428,38 +512,62 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
                     ids.update(target.ids)
                     pdf_urls = list(target.pdf_urls)
 
-                    rec_obj, _ = resolve_mod.by_ids(ids) if ids else (None, None)
+                    surnames = [a["family"] for a in raw_rec["authors"] if a.get("family")]
+                    reasons: list[str] = []
+                    rec_obj = None
+                    try:
+                        rec_obj, _ = resolve_mod.by_ids(ids) if ids else (None, None)
+                    except resolve_mod.Unavailable as error:
+                        reasons.append(str(error))
+                    # A DOI copied from another entry must not turn this paper into that one.
+                    if rec_obj is not None and raw_rec["title"] and resolve_mod.check(
+                            rec_obj, raw_rec["title"], surnames, raw_rec["year"]).title_similarity < ID_TITLE_FLOOR:
+                        note = f"its DOI or link belongs to another paper: {rec_obj.title}"
+                        rec_obj, raw_rec["doi"], pdf_urls = None, None, []
                     if rec_obj is None and raw_rec["title"]:
-                        surnames = [a["family"] for a in raw_rec["authors"] if a.get("family")]
-                        match, _ = resolve_mod.best_match(raw_rec["title"], surnames, raw_rec["year"],
-                                                          venue=raw_rec["venue"])
+                        match, skipped = resolve_mod.best_match(raw_rec["title"], surnames, raw_rec["year"],
+                                                                venue=raw_rec["venue"])
                         if match is not None:
                             rec_obj = match.record
+                        elif skipped:
+                            reasons.append(str(resolve_mod.trouble_with(skipped)))
+                    if rec_obj is None and reasons:
+                        incomplete = True
+                        trouble.update(dict.fromkeys(reasons))
                     if rec_obj is not None:
                         resolved_rec = rec_obj.to_dict()
                         resolved_rec["venue"] = venues.clean(resolved_rec.get("venue"))
                         if resolved_rec.get("doi") and not pdf_urls:
                             pdf_urls = capture_mod.open_copies(resolved_rec["doi"])
-                except Exception:  # noqa: BLE001 (keep batch resilient)
-                    resolved_rec = None
-                resolved_cache[cache_key] = (resolved_rec, list(pdf_urls))
+                except Exception as error:  # noqa: BLE001 (keep batch resilient)
+                    resolved_rec, incomplete = None, True
+                    trouble[f"a lookup failed ({type(error).__name__})"] = None
+                resolved_cache[cache_key] = (resolved_rec, list(pdf_urls), note, incomplete)
+            unasked += incomplete
 
         final_rec = resolved_rec or (raw_rec if raw_rec["title"] else None)
         if final_rec is not None:
             # Re-check against existing works after resolution (e.g. a URL resolved to a paper we own).
             if (existing_id := _match_existing(final_rec, by_doi, by_title_author, by_title)) is not None:
                 out.append(_existing_item(idx, existing_id, all_works[existing_id], final_rec.get("title"),
-                                          topic_slug, url))
+                                          topic_slug, url, other))
                 counts["existing"] += 1
                 continue
 
             status = "new_oa" if pdf_urls else "new_stub"
             source_url = url or (f"https://doi.org/{final_rec['doi']}" if final_rec.get("doi") else None)
+            citekey = _citekey_for(final_rec, key, taken)
+            taken |= {citekey, citekey.lower()}
+            if key and citekey != key:
+                note = "; ".join(filter(None, [note, f"your key {key} is taken, so it becomes {citekey}"]))
             out.append({
                 "idx": idx,
                 "status": status,
                 "work_id": None,
-                "citekey": None,
+                "citekey": citekey,
+                "key": key,
+                "note": note,
+                "checked": final_rec.get("source") in works.REGISTRIES,
                 "title": final_rec.get("title"),
                 "authors": [a["family"] for a in final_rec.get("authors") or [] if a.get("family")],
                 "year": final_rec.get("year"),
@@ -488,14 +596,23 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
             })
             counts["unresolved"] += 1
 
-    return {"items": out, "counts": counts}
+    return {"items": out, "counts": counts, "trouble": list(trouble), "unasked": unasked}
+
+
+def _citekey_for(record: dict, key: str | None, taken: set[str]) -> str:
+    """The citekey of a new paper: the one your .bib file gives it, so that the
+    \\cite commands you have keep working, unless another paper has it."""
+    if works.usable_citekey(key, taken):
+        return key
+    surnames = [a["family"] for a in record.get("authors") or [] if a.get("family")]
+    return works.make_citekey(surnames, record.get("year"), record.get("title") or "", taken)
 
 
 # --- 3. Commit selected items -----------------------------------------------------------
 
 def commit(cfg: Config, conn: sqlite3.Connection, items: list[dict], *,
            collection_name: str | None = None, queue: bool = False) -> dict:
-    """Tag existing papers and create verified stubs for new ones immediately.
+    """Tag existing papers and create stubs for new ones immediately.
 
     Loads all works once, creates/updates every work in memory, writes each
     touched work file once, and updates collections & index in a single pass.
@@ -510,10 +627,15 @@ def commit(cfg: Config, conn: sqlite3.Connection, items: list[dict], *,
 
     all_works = works.load_all(cfg)
     by_key = {k: wid for wid, w in all_works.items() for k in w.get("keys") or ()}
-    taken_citekeys = {w["citekey"] for w in all_works.values() if w.get("citekey")}
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    taken_citekeys = works.taken_keys(all_works)
     dirty: set[str] = set()
     used_cols: dict[str, list[str]] = {}   # cleaned collection name -> list of work_ids added
+
+    def _add_alias(work: dict, key: str | None) -> None:
+        """The key a paper has in your .bib file finds it too, unless it is another paper's."""
+        if key and key.lower() not in taken_citekeys and key not in work.get("aliases", []):
+            work["aliases"] = [*work.get("aliases", []), key]
+            dirty.add(work["id"])
 
     def _add_col_in_memory(work: dict, col_name: str) -> None:
         clean = collection.clean_name(col_name)
@@ -534,6 +656,7 @@ def commit(cfg: Config, conn: sqlite3.Connection, items: list[dict], *,
             wid = item["work_id"]
             work = all_works.get(wid)
             if work is not None:
+                _add_alias(work, item.get("key"))
                 for c in cols:
                     _add_col_in_memory(work, c)
                 if queue:
@@ -542,34 +665,17 @@ def commit(cfg: Config, conn: sqlite3.Connection, items: list[dict], *,
             tagged.append(wid)
         elif status in {"new_oa", "new_stub"} and item.get("record"):
             rec = item["record"]
-            surnames = [a["family"] for a in rec.get("authors") or [] if a.get("family")]
-            keys = []
-            if rec.get("doi"):
-                keys.append(f"doi:{rec['doi']}")
-            if rec.get("title"):
-                first = naming.slugify(surnames[0]) if surnames else ""
-                keys.append(f"title:{naming.slugify(rec['title'])[:80]}|{first}")
+            keys = works.record_keys(rec)
             existing_wid = next((by_key[k] for k in keys if k in by_key), None)
             if existing_wid is not None:
                 work = all_works[existing_wid]
                 wid = existing_wid
+                _add_alias(work, item.get("key"))
             else:
-                wid = "w" + secrets.token_hex(5)
-                ck = works.make_citekey(surnames, rec.get("year"), rec.get("title") or "", taken_citekeys)
-                taken_citekeys.add(ck)
-                work = {
-                    "id": wid,
-                    "citekey": ck,
-                    "created": now,
-                    "keys": keys,
-                    "files": [],
-                    "meta": {**{k: rec.get(k) for k in ("title", "authors", "year", "venue", "type", "doi",
-                                                        "volume", "issue", "pages", "publisher", "source")},
-                             "kind": "paper", "status": "verified", "is_working_paper": False},
-                    "description": rec.get("abstract"), "tags": [],
-                    "user": {"read_status": "unread", "tags": [], "notes": "",
-                             "source_url": item.get("source_url")},
-                }
+                citekey = _citekey_for(rec, item.get("key"), taken_citekeys)
+                taken_citekeys |= {citekey, citekey.lower()}
+                work = works.new_stub(rec, item.get("source_url"), citekey)
+                wid = work["id"]
                 all_works[wid] = work
                 for k in keys:
                     by_key.setdefault(k, wid)

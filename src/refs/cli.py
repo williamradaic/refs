@@ -798,7 +798,11 @@ def cmd_add(args: argparse.Namespace) -> int:
     with closing(index.connect(cfg)) as conn:
         # 2. No PDF could be fetched: save the paper itself, to be completed later.
         if path is None:
-            record, _ = resolve.by_ids(target.ids) if target.ids else (None, None)
+            try:
+                record, _ = resolve.by_ids(target.ids) if target.ids else (None, None)
+            except resolve.Unavailable as error:
+                print(f"Nothing was added: {error}. Try again later.")
+                return 1
             if record is None:
                 print("Could not identify a paper or find an open PDF from that. "
                       f"Download the PDF yourself and save it into {cfg.dump}.")
@@ -1093,6 +1097,8 @@ def cmd_updates(args: argparse.Namespace) -> int:
         print(json.dumps(data, indent=2, ensure_ascii=False))
         return 0
     items = data.get("items") or []
+    if args.check and data.get("errors"):
+        print(f"{_plural(data['errors'], 'paper')} could not be checked: {data['trouble']}.", file=sys.stderr)
     if not items:
         hint = "" if args.check else " Run `refs updates --check` to query Crossref and OpenAlex."
         print(f"No published-version updates waiting.{hint}")
@@ -1488,6 +1494,14 @@ def cmd_setup_key(args: argparse.Namespace) -> int:
 
     from . import keys
 
+    if args.openalex:
+        key = getpass.getpass(f"Paste your OpenAlex key ({keys.OPENALEX_PAGE}; it will not be shown): ").strip()
+        if problem := keys.problem_with_openalex(key):
+            print(f"{problem[0].upper()}{problem[1:]}. Nothing was saved.")
+            return 1
+        keys.set_openalex_key(key)
+        print("Key saved to the macOS Keychain and verified.")
+        return 0
     key = getpass.getpass("Paste your Anthropic API key (it will not be shown): ").strip()
     if problem := keys.problem_with(key):
         print(f"{problem[0].upper()}{problem[1:]}. Nothing was saved.")
@@ -1692,6 +1706,8 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(run=cmd_service)
 
     p = sub.add_parser("setup-key", help="store the Anthropic API key in the Keychain")
+    p.add_argument("--openalex", action="store_true",
+                   help="store an OpenAlex key instead (optional, free: more registry searches a day)")
     p.set_defaults(run=cmd_setup_key)
 
     p = sub.add_parser("doctor", help="check that everything is in order (send this when asking for help)")

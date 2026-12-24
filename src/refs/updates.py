@@ -118,23 +118,34 @@ def check_all(cfg: Config, *, refresh: bool = True,
 
     todo = candidates(cfg)
     found: list[dict] = []
-    errors = 0
+    errors = checked = 0
+    trouble = None                          # why some could not be checked
+    # What an earlier check found stands for a paper this one cannot settle.
+    before = {i.get("work_id"): i for i in (records.read_json(_updates_path(cfg)) or {}).get("items") or []}
     for idx, work in enumerate(todo, 1):
-        if resolve.blocked_for("api.crossref.org") and resolve.blocked_for("api.openalex.org"):
+        if resolve.blocked_for("api.crossref.org") and resolve.blocked_for(resolve.OPENALEX):
+            trouble = "the registries' usage limits are reached"
+            found += [before[w["id"]] for w in todo[idx - 1:] if w["id"] in before]
+            errors += len(todo) - idx + 1
             break
         if progress:
             progress(idx, len(todo), work.get("citekey") or work["id"])
         try:
             proposal = check_one(work, refresh=refresh)
-        except Exception:  # noqa: BLE001 (network blip on one paper must not abort the run)
+        except Exception as error:  # noqa: BLE001 (network blip on one paper must not abort the run)
             errors += 1
+            trouble = str(error) if isinstance(error, resolve.Unavailable) else type(error).__name__
+            if work["id"] in before:
+                found.append(before[work["id"]])
             continue
+        checked += 1
         if proposal is not None:
             found.append(proposal)
     data = {
         "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "checked": len(todo),
+        "checked": checked,
         "errors": errors,
+        "trouble": trouble,
         "items": found,
     }
     records.write_json(_updates_path(cfg), data)

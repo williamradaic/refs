@@ -29,7 +29,7 @@ from pathlib import Path
 import httpx
 from rapidfuzz import fuzz
 
-from . import venues
+from . import keys, venues
 
 CACHE_DIR = Path.home() / "Library" / "Caches" / "refs" / "http"
 _cache_dir_ready = False
@@ -81,8 +81,23 @@ def _host_lock(host: str) -> threading.Lock:
         return _host_locks[host]
 
 
+OPENALEX = "api.openalex.org"
+_NAMES = {"api.crossref.org": "Crossref", OPENALEX: "OpenAlex", "export.arxiv.org": "arXiv"}
+
+
 class Unavailable(Exception):
-    """A registry cannot be used for now (its usage quota is exhausted)."""
+    """A registry could not answer: its message says which one and why.
+
+    `why`: "limit" (its usage quota is used up), "offline" (it cannot be
+    reached) or "error" (it answered with an error, or with something else)."""
+
+    def __init__(self, host: str, why: str = "limit", detail: str = "") -> None:
+        self.host, self.why = host, why
+        name = _NAMES.get(host, host)
+        super().__init__({
+            "limit": f"{name}'s usage limit is reached",
+            "offline": f"could not reach {name}; check the internet connection",
+        }.get(why, f"{name} is having trouble" + (f" ({detail})" if detail else "")))
 
 
 # When a registry says "come back in N seconds" with a large N, that is a used-up
@@ -123,6 +138,31 @@ def blocked_for(host: str) -> float:
     return max(0.0, until - time.time())
 
 
+def unblock(host: str) -> None:
+    """Forget a used-up quota (a new key has its own)."""
+    if blocked_for(host):
+        _block(host, 0)
+
+
+def _quota_wait(response: httpx.Response) -> int | None:
+    """Seconds until a used-up quota is renewed, or None if this answer is
+    only "slow down". Crossref says it with a long Retry-After; OpenAlex, whose
+    free allowance is a daily one, with the x-ratelimit headers."""
+    if response.status_code != 429:
+        return None
+    asked = response.headers.get("retry-after", "")
+    if asked.isdigit() and int(asked) > _QUOTA_THRESHOLD:
+        return int(asked)
+    reset = response.headers.get("x-ratelimit-reset", "")
+    try:                                       # less than one search costs (0.001)
+        spent = float(response.headers.get("x-ratelimit-remaining", "")) < 0.001
+    except ValueError:
+        spent = False
+    if spent or b"not_enough_credits" in response.content:
+        return min(int(reset), 86400) if reset.isdigit() and int(reset) > 0 else 3600
+    return None
+
+
 def _block(host: str, seconds: float) -> None:
     global _block_cache
     with _block_lock:
@@ -146,6 +186,17 @@ def _block(host: str, seconds: float) -> None:
             _block_cache = ((st.st_ino, st.st_size, st.st_mtime_ns), blocks)
         except OSError:
             _block_cache = (None, blocks)
+
+
+# A registry that timed out or kept failing is left alone for a minute, so a
+# long import does not wait on it for every paper: host -> (until, the error).
+_REST = 60
+_resting: dict[str, tuple[float, Unavailable]] = {}
+
+
+def _rest(error: Unavailable) -> Unavailable:
+    _resting[error.host] = (time.monotonic() + _REST, error)
+    return error
 
 
 _email_cache: tuple[tuple[str, int, int, int] | None, str] = (None, "")
@@ -231,8 +282,13 @@ def _get(url: str, params: dict | None = None, *, refresh: bool = False) -> http
     host = httpx.URL(url).host
     if blocked_for(host):
         raise Unavailable(host)
+    if host in _resting and _resting[host][0] > time.monotonic():
+        raise _resting[host][1]
     email = _contact_email()
-    agent = f"{USER_AGENT[:-1]}; mailto:{email})" if email else USER_AGENT
+    headers = {"User-Agent": f"{USER_AGENT[:-1]}; mailto:{email})" if email else USER_AGENT}
+    if host == OPENALEX and (openalex_key := keys.get_openalex_key()):
+        # In a header, so it is in no address, cache name or error message.
+        headers["Authorization"] = f"Bearer {openalex_key}"
     hlock = _host_lock(host)
     http = _client()
     for attempt in range(MAX_ATTEMPTS):
@@ -247,7 +303,12 @@ def _get(url: str, params: dict | None = None, *, refresh: bool = False) -> http
             time.sleep(wait)
         if blocked_for(host):
             raise Unavailable(host)
-        response = http.get(url, params=params, headers={"User-Agent": agent})
+        try:
+            response = http.get(url, params=params, headers=headers)
+        except httpx.TransportError as error:
+            offline = Unavailable(host, "offline")
+            # (No connection at all says so at once: nothing to save by resting.)
+            raise (_rest(offline) if isinstance(error, httpx.TimeoutException) else offline) from error
         # "x-rate-limit-limit: 1" with "x-rate-limit-interval: 1s" means one
         # request per second: space requests accordingly, plus a margin.
         limit = response.headers.get("x-rate-limit-limit", "")
@@ -258,8 +319,8 @@ def _get(url: str, params: dict | None = None, *, refresh: bool = False) -> http
         # Rate limit or temporary outage: wait (as long as the server asks,
         # otherwise 2, 4, 8, ... seconds) and try again.
         asked = response.headers.get("retry-after", "")
-        if response.status_code == 429 and asked.isdigit() and int(asked) > _QUOTA_THRESHOLD:
-            _block(host, int(asked))               # quota used up: do not wait for it
+        if (wait := _quota_wait(response)) is not None:
+            _block(host, wait)                     # quota used up: do not wait for it
             raise Unavailable(host)
         if response.status_code in {429, 500, 502, 503, 504} and attempt < MAX_ATTEMPTS - 1:
             time.sleep(min(float(asked) if asked.isdigit() else 2 ** (attempt + 1), 60))
@@ -268,7 +329,12 @@ def _get(url: str, params: dict | None = None, *, refresh: bool = False) -> http
     if response.status_code == 404:
         _write_cache(cached, b"404")     # remember misses too
         return None
-    response.raise_for_status()          # other errors are not cached
+    if not response.is_success:          # other errors are not cached
+        error = Unavailable(host, "error", f"error {response.status_code}")
+        raise _rest(error) if response.status_code == 429 or response.status_code >= 500 else error
+    if "html" in response.headers.get("content-type", ""):
+        # The sign-in page of a hotel or campus network, not the registry.
+        raise Unavailable(host, "error", "a web page answered in its place")
     _write_cache(cached, response.content)
     return response
 
@@ -396,22 +462,30 @@ def by_arxiv(arxiv_id: str, *, refresh: bool = False) -> Record | None:
 # --- One entry point ----------------------------------------------------------------
 
 def by_ids(ids: dict[str, str], *, refresh: bool = False) -> tuple[Record | None, str | None]:
-    """Try each identifier in order of reliability. Returns (record, which id worked)."""
-    if doi := ids.get("doi"):
-        if record := by_doi(doi, refresh=refresh):
-            return record, "doi"
-    if nber := ids.get("nber"):
+    """Try each identifier in order of reliability. Returns (record, which id worked).
+
+    Raises Unavailable if none worked and some registry could not be asked."""
+    trouble: Unavailable | None = None
+    for kind, look_up in (
+        ("doi", lambda doi: by_doi(doi, refresh=refresh)),
         # NBER registers every working paper under this DOI pattern.
-        if record := by_doi(f"10.3386/w{nber}", refresh=refresh):
-            return record, "nber"
-    if arxiv := ids.get("arxiv"):
-        if record := by_arxiv(arxiv, refresh=refresh):
-            return record, "arxiv"
-    if jstor := ids.get("jstor"):
+        ("nber", lambda nber: by_doi(f"10.3386/w{nber}", refresh=refresh)),
+        ("arxiv", lambda arxiv: by_arxiv(arxiv, refresh=refresh)),
         # Older JSTOR-hosted articles are registered as 10.2307/<stable id>.
-        if record := by_doi(f"10.2307/{jstor}", refresh=refresh):
-            return record, "jstor"
+        ("jstor", lambda jstor: by_doi(f"10.2307/{jstor}", refresh=refresh)),
+    ):
+        if value := ids.get(kind):
+            try:
+                if record := look_up(value):
+                    return record, kind
+            except Unavailable as error:
+                trouble = trouble or error
+    if trouble is not None:
+        raise trouble
     return None, None
+
+
+_last_trouble: dict[str, Unavailable] = {}       # host -> why best_match last skipped it
 
 
 # --- Searching by title ---------------------------------------------------------------
@@ -443,8 +517,11 @@ def is_published(record: Record) -> bool:
 def _from_openalex(work: dict) -> Record:
     source = ((work.get("primary_location") or {}).get("source") or {})
     kind = work.get("type")
-    if kind == "article" and source.get("type") == "journal":
-        kind = "journal-article"          # use Crossref's vocabulary throughout
+    # Use Crossref's vocabulary throughout.
+    if kind in {"article", "review", "letter"} and source.get("type") == "journal":
+        kind = "journal-article"
+    elif kind == "article" and source.get("type") == "conference":
+        kind = "proceedings-article"
     authors = []
     for item in work.get("authorships") or []:
         name = ((item.get("author") or {}).get("display_name") or "").strip()
@@ -566,7 +643,9 @@ def best_match(title: str, surnames: list[str], year: int | None, *,
                venue: str | None = None, is_working_paper: bool = False,
                refresh: bool = False) -> tuple[Match | None, list[str]]:
     """Search the registries and return the best candidate that passes the check,
-    plus the names of any registry that had to be skipped (quota used up).
+    plus the names of any registry that had to be skipped (quota used up, out
+    of reach, or answering with errors): one registry's trouble never costs
+    what the other found.
 
     Passing the check (title and authors agree) establishes that a candidate is
     the same *work*. This function then picks the right *version* of it:
@@ -597,7 +676,8 @@ def best_match(title: str, surnames: list[str], year: int | None, *,
                              ("openalex", lambda: search_openalex(title, refresh=refresh))):
         try:
             found = candidates()
-        except Unavailable:
+        except Unavailable as error:
+            _last_trouble[error.host] = error
             skipped.append(name)
             continue
         accepted += [m for m in (check(r, title, surnames, year) for r in found) if m.accepted]
@@ -613,18 +693,26 @@ def best_match(title: str, surnames: list[str], year: int | None, *,
     return best, skipped
 
 
+def trouble_with(skipped: list[str]) -> Unavailable:
+    """Why the registries `best_match` skipped could not be asked."""
+    hosts = [h for h, name in _NAMES.items() if name.lower() in skipped]
+    errors = [_last_trouble.get(h) or Unavailable(h, "error") for h in hosts]
+    return next((e for e in errors if e.why != "limit"), errors[0])
+
+
 def find_published(title: str, surnames: list[str], year: int | None, *,
                    doi: str | None = None, refresh: bool = True) -> tuple[Match | None, str | None]:
     """Look specifically for a finished published version of a working paper.
 
     Tries OpenAlex's record for the working-paper DOI first (OpenAlex often links
     an NBER/arXiv DOI directly to its published journal article), then searches
-    Crossref and OpenAlex by title and authors with `refresh=True`.
+    Crossref and OpenAlex by title and authors with `refresh=True`. Raises
+    Unavailable when it found none and a registry could not be asked.
     """
     if doi:
         try:
             response = _get(f"https://api.openalex.org/works/doi:{doi}", refresh=refresh)
-        except (httpx.HTTPError, Unavailable):
+        except Unavailable:
             response = None
         if response is not None:
             rec = _from_openalex(response.json())
@@ -632,7 +720,9 @@ def find_published(title: str, surnames: list[str], year: int | None, *,
                 m = check(rec, title, surnames, year)
                 if m.accepted and (not year or not rec.year or rec.year >= year - 1):
                     return m, "openalex-doi"
-    match, _ = best_match(title, surnames, year, is_working_paper=True, refresh=refresh)
+    match, skipped = best_match(title, surnames, year, is_working_paper=True, refresh=refresh)
     if match is not None and is_published(match.record):
         return match, match.record.source or "search"
+    if skipped:                                # not "there is none": nobody could say
+        raise trouble_with(skipped)
     return None, None

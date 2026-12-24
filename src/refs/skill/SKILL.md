@@ -55,7 +55,8 @@ has none.
 `status` says how far to trust the metadata: `verified` (a registry record
 matches the PDF) and `confirmed` (the user checked it) are reliable;
 `extracted` is the model's transcription of the first page (fine for drafts
-and job market papers, but say so when it matters); `needs-review` means
+and job market papers, but say so when it matters); `imported` came from
+Zotero or a .bib file and no registry has confirmed it; `needs-review` means
 something did not add up, so double-check before citing.
 
 `refs find --json` never calls a model. When a description finds nothing

@@ -60,8 +60,20 @@ def folder(cfg: Config) -> Path | None:
     return cfg.obsidian_vault / cfg.obsidian_folder if cfg.obsidian_vault else None
 
 
+# What a file name or an Obsidian [[link]] cannot hold. Only keys brought in
+# from a .bib file have such characters (DBLP:conf/nips/VaswaniSPUJGKP17).
+_NOT_IN_NAMES = re.compile(r'[\\/:*?"<>|#^\[\]]|^\.')
+
+
+def stem(citekey: str | None) -> str:
+    """The name of a paper's note: its citekey, with a short code added when
+    some characters had to go, so that two such keys never share a note."""
+    clean = _NOT_IN_NAMES.sub("-", citekey or "")
+    return clean if clean == (citekey or "") else f"{clean}-{hashlib.sha256(citekey.encode()).hexdigest()[:4]}"
+
+
 def path_for(cfg: Config, work: dict) -> Path:
-    return folder(cfg) / f"{work['citekey']}.md"
+    return folder(cfg) / f"{stem(work['citekey'])}.md"
 
 
 def _version(raw: bytes | None) -> str:
@@ -77,7 +89,7 @@ def _split(text: str) -> tuple[str, str]:
 
 def _note_response(cfg: Config, work: dict, raw: bytes | None, *, available: bool | None = None) -> dict:
     body = _split(raw.decode("utf-8", errors="replace"))[1].lstrip("\n") if raw is not None else ""
-    relative = f"{cfg.obsidian_folder}/{work['citekey']}"
+    relative = f"{cfg.obsidian_folder}/{stem(work['citekey'])}"
     return {
         "body": body, "version": _version(raw), "exists": raw is not None,
         "available": enabled(cfg) if available is None else available,
@@ -175,6 +187,11 @@ def bodies(cfg: Config) -> dict[str, str]:
     return found
 
 
+def _yaml(key: str) -> str:
+    """A citekey as a YAML value: quoted only if it needs to be."""
+    return key if re.fullmatch(r"[A-Za-z][\w-]*", key) else json.dumps(key, ensure_ascii=False)
+
+
 def _front_matter(work: dict) -> str:
     """Properties for a new note. Values are written as JSON, which is valid YAML."""
     meta = work.get("meta") or {}
@@ -191,7 +208,7 @@ def _front_matter(work: dict) -> str:
         lines.append(f"year: {meta['year']}")
     if meta.get("doi"):
         lines.append(f"doi: {json.dumps(meta['doi'])}")
-    lines.append(f"citekey: {work['citekey']}")
+    lines.append(f"citekey: {_yaml(work['citekey'])}")
     lines.append(f"refs: {work['id']}")
     if names:
         lines += ["aliases:", f"  - {json.dumps(f'{names} ({meta.get('year') or 'n.d.'})', ensure_ascii=False)}"]
@@ -251,7 +268,7 @@ def _managed_blocks(work: dict, collections: list[str] | None = None) -> dict[st
         blocks["venue"] = [f"venue: {json.dumps(meta['venue'], ensure_ascii=False)}"]
     if meta.get("doi"):
         blocks["doi"] = [f"doi: {json.dumps(meta['doi'])}"]
-    blocks["citekey"] = [f"citekey: {work['citekey']}"]
+    blocks["citekey"] = [f"citekey: {_yaml(work['citekey'])}"]
     blocks["refs"] = [f"refs: {work['id']}"]
     if cols:
         blocks["collections"] = ["collections:", *(f"  - {json.dumps(c, ensure_ascii=False)}" for c in cols)]
@@ -475,9 +492,9 @@ def backlinks(cfg: Config, citekey: str) -> list[dict]:
     if not citekey or not enabled(cfg) or cfg.obsidian_vault is None:
         return []
     vault = cfg.obsidian_vault
-    own_rel = f"{cfg.obsidian_folder}/{citekey}.md" if cfg.obsidian_folder else f"{citekey}.md"
+    own_rel = f"{cfg.obsidian_folder}/{stem(citekey)}.md" if cfg.obsidian_folder else f"{stem(citekey)}.md"
     own_rel_lower = own_rel.lower()
-    wanted = citekey.strip().lower()
+    wanted = stem(citekey.strip()).lower()
     with _backlink_lock:
         inverted = _refresh_vault_backlinks(vault)
         rels = list(inverted.get(wanted) or ())
@@ -489,9 +506,8 @@ def backlinks(cfg: Config, citekey: str) -> list[dict]:
         if rel.lower() == own_rel_lower:
             continue
         rel_no_ext = rel[:-3]
-        stem = rel_no_ext.rsplit("/", 1)[-1]
         found.append({
-            "title": stem,
+            "title": rel_no_ext.rsplit("/", 1)[-1],
             "file": rel,
             "uri": f"obsidian://open?vault={vault_q}&file={quote(rel_no_ext)}",
         })

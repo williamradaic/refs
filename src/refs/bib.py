@@ -7,6 +7,9 @@ so accented letters are left as they are rather than turned into LaTeX escapes.
 from __future__ import annotations
 
 import re
+import unicodedata
+
+from . import latex
 
 _SPECIAL = str.maketrans({"&": r"\&", "%": r"\%", "#": r"\#", "_": r"\_"})
 
@@ -69,12 +72,34 @@ def _entry_type(meta: dict) -> str:
         return "article"
     if record_type in {"book", "monograph", "edited-book", "reference-book"}:
         return "book"
-    if record_type == "book-chapter" or kind == "chapter":
+    if record_type in {"book-chapter", "reference-entry"} or kind == "chapter":
         return "incollection"
+    if record_type == "proceedings-article":
+        return "inproceedings"
+    if record_type == "dissertation":
+        return "phdthesis"
     if record_type in {"report", "posted-content"} and meta.get("venue") is None and \
             (meta.get("doi") or "").startswith("10.3386/"):
         return "techreport"
-    return "unpublished" if record_type != "journal-article" else "article"
+    if record_type == "report" and (meta.get("venue") or meta.get("publisher")):
+        return "techreport"
+    # (OpenAlex calls some journal articles just that; with no journal it is a draft.)
+    if record_type == "journal-article" or (record_type in {"article", "review", "letter"} and meta.get("venue")):
+        return "article"
+    return "unpublished"
+
+
+def _person(author: dict) -> str:
+    """One name of an author field. An organisation is kept whole by braces:
+    without them "Organisation for Economic Co-operation and Development" is
+    read as two people."""
+    family, given = _tex(author["family"]), _tex(author.get("given") or "")
+    whole = " and " in f" {family} ".lower() or "," in family or (not given and " " in family.strip())
+    if whole:
+        family = f"{{{family}}}"
+    if " and " in f" {given} ".lower():
+        given = f"{{{given}}}"
+    return f"{family}, {given}" if given else family
 
 
 def entry(work: dict, extra: list[tuple[str, str]] | None = None) -> str:
@@ -84,12 +109,9 @@ def entry(work: dict, extra: list[tuple[str, str]] | None = None) -> str:
     kind = _entry_type(meta)
     fields: list[tuple[str, str]] = []
 
-    authors = " and ".join(
-        f"{a['family']}, {a['given']}" if a.get("given") else a["family"]
-        for a in meta.get("authors") or [] if a.get("family")
-    )
+    authors = " and ".join(_person(a) for a in meta.get("authors") or [] if a.get("family"))
     if authors:
-        fields.append(("author", _tex(authors)))
+        fields.append(("author", authors))
     fields.append(("title", _protect_title(meta.get("title") or "")))
     if meta.get("year"):
         fields.append(("year", str(meta["year"])))
@@ -97,8 +119,13 @@ def entry(work: dict, extra: list[tuple[str, str]] | None = None) -> str:
     doi = meta.get("doi") or ""
     if kind == "article":
         fields += [("journal", _tex(meta.get("venue") or ""))]
-    elif kind == "incollection":
+    elif kind in {"incollection", "inproceedings"}:
         fields += [("booktitle", _tex(meta.get("venue") or ""))]
+    elif kind == "phdthesis":
+        fields += [("school", _tex(meta.get("venue") or meta.get("publisher") or ""))]
+    elif kind == "techreport" and not doi.startswith("10.3386/"):
+        fields += [("institution", _tex(meta.get("venue") or meta.get("publisher") or "")),
+                   ("number", _tex(meta.get("issue") or ""))]
     elif kind == "techreport":
         # NBER registers working paper NNNNN as DOI 10.3386/wNNNNN.
         fields += [("institution", "National Bureau of Economic Research"),
@@ -107,10 +134,10 @@ def entry(work: dict, extra: list[tuple[str, str]] | None = None) -> str:
         fields.append(("note", _tex(meta.get("venue") or "Working paper")))
 
     for name, key in (("volume", "volume"), ("number", "issue"), ("publisher", "publisher")):
-        if meta.get(key) and not (kind in {"techreport", "unpublished"}) \
+        if meta.get(key) and kind not in {"techreport", "unpublished", "phdthesis"} \
                 and not (name == "publisher" and kind == "article"):
             fields.append((name, _tex(meta[key])))
-    if meta.get("pages") and kind in {"article", "incollection"}:
+    if meta.get("pages") and kind in {"article", "incollection", "inproceedings"}:
         fields.append(("pages", _PAGES_DASH_RE.sub("--", meta["pages"])))
     if doi:
         fields.append(("doi", doi))            # verbatim: biblatex prints DOIs as-is
@@ -127,16 +154,25 @@ def entry(work: dict, extra: list[tuple[str, str]] | None = None) -> str:
 # the file, whatever key it is under there.
 
 _ENTRY = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,", re.IGNORECASE)
-# A field value in braces (one level of nested braces allowed) or in quotes.
-_VALUE = r"\s*=\s*(\{(?:[^{}]|\{[^{}]*\})*\}|\"[^\"]*\")"
+# A field value in braces (two levels of nested braces allowed: {Garc{\'{\i}}a}) or in quotes.
+_VALUE = r"\s*=\s*(\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|\"(?:[^\"{}]|\{[^{}]*\})*\")"
 _DOI_FIELD_RE = re.compile(rf"\bdoi{_VALUE}", re.IGNORECASE)
 _TITLE_FIELD_RE = re.compile(rf"\btitle{_VALUE}", re.IGNORECASE)
 _PAGES_DASH_RE = re.compile(r"\s*[-–]+\s*")
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]")
+_DOI_LINK_RE = re.compile(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)")
+
+
+def clean_doi(text: str) -> str:
+    """A .bib file's DOI, however it is written: bare, as a link, with escapes."""
+    return _DOI_LINK_RE.sub("", latex.verbatim(text).lower()).strip()
 
 
 def _norm_title(title: str) -> str:
-    """Lowercase letters and digits only: "{The} Case for {AI}" == "the case for ai"."""
+    """Lowercase letters and digits only: "{The} Case for {AI}" == "the case for ai".
+    Accents go too, so an entry that spells them differently still matches."""
+    if not title.isascii():
+        title = "".join(ch for ch in unicodedata.normalize("NFKD", title) if not unicodedata.combining(ch))
     return _NON_ALNUM_RE.sub("", title.lower())
 
 
@@ -153,10 +189,8 @@ def read_entries(text: str) -> list[dict]:
         end = starts[n + 1].start() if n + 1 < n_starts else text_len
         doi_m = _DOI_FIELD_RE.search(text, start, end)
         title_m = _TITLE_FIELD_RE.search(text, start, end)
-        doi = (doi_m.group(1)[1:-1].replace("{", "").replace("}", "").strip().lower()
-               .removeprefix("https://doi.org/") if doi_m else "") or None
-        title = (_norm_title(title_m.group(1)[1:-1].replace("{", "").replace("}", "").strip())
-                 if title_m else "") or None
+        doi = (clean_doi(doi_m.group(1)[1:-1]) if doi_m else "") or None
+        title = (_norm_title(latex.decode(title_m.group(1)[1:-1])) if title_m else "") or None
         entries.append({"key": match.group(2), "doi": doi, "title": title})
     return entries
 

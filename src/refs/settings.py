@@ -166,6 +166,7 @@ def current(cfg: config.Config | None = None, path: Path | None = None) -> dict:
         "file_exists": path.is_file(),
         "not_set_up": config.not_set_up(cfg),
         "api_key": api_key_status(),
+        "openalex": openalex(),
         "vaults": obsidian_vaults(),
         "fields": [{**asdict(f), "value": _value(cfg, f.key),
                     "builtin": list(config.DEFAULTS[f.key]) if f.key in config.PROTECTIVE else []}
@@ -179,6 +180,17 @@ def api_key_status() -> str:
         return "environment"
     from . import keys
     return "set" if keys.get_api_key() else "missing"
+
+
+def openalex() -> dict:
+    """The optional OpenAlex key ("set", "environment" or "missing"), where to
+    get one, and until when today's allowance is used up (a time, or None)."""
+    import time
+
+    from . import keys, resolve
+    left = resolve.blocked_for(resolve.OPENALEX)
+    return {"key": keys.openalex_status(), "page": keys.OPENALEX_PAGE,
+            "limited_until": round(time.time() + left) if left else None}
 
 
 def obsidian_vaults() -> list[str]:
