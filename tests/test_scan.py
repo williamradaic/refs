@@ -289,3 +289,25 @@ def test_new_file_with_known_content_is_not_taken_for_a_moved_edit(lib):
     report = lib.scan()
     assert report.modified == []
     assert lib.paths() == {"papers-dump/c.pdf"}
+
+
+def test_a_new_index_opened_by_many_at_once(tmp_path):
+    # The page's first requests arrive together, each opening the index.
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from refs.config import Config
+    for i in range(15):
+        cfg = Config(dropbox_root=tmp_path, index_db=tmp_path / str(i) / "index.db")
+        together = threading.Barrier(8, timeout=10)
+
+        def open_it(_):
+            together.wait()
+            conn = index.connect(cfg)
+            try:
+                return conn.execute("SELECT COUNT(*) FROM search").fetchone()[0]
+            finally:
+                conn.close()
+
+        with ThreadPoolExecutor(8) as pool:
+            assert list(pool.map(open_it, range(8))) == [0] * 8

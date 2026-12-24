@@ -14,12 +14,15 @@ rebuilt with `refs scan`. Tables:
 from __future__ import annotations
 
 import copy
+import fcntl
 import json
 import os
 import re
 import sqlite3
 import threading
-from pathlib import PurePosixPath
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
 
 from . import appendices, budget, collection, contexts, embed, highlights, naming, notes, query, reading, records, works
 from .config import Config
@@ -121,6 +124,18 @@ _verified_dbs: dict[tuple[str, int, int], int] = {}
 _verified_lock = threading.Lock()
 
 
+@contextmanager
+def _setting_up(db_path: Path) -> Iterator[None]:
+    """Only one at a time creates or changes the tables, among the threads of
+    this program and other refs programs (the page's first requests arrive
+    together, and a command can run beside it). The others wait here, then find
+    it done. An OS file lock next to the index, like ingest.exclusive, which
+    cannot be used: whoever holds that one opens the index too."""
+    with db_path.with_name(db_path.name + ".lock").open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)       # released when the file is closed
+        yield
+
+
 def connect(cfg: Config) -> sqlite3.Connection:
     """Open (and if needed create) the index."""
     db_path = cfg.index_db
@@ -144,17 +159,27 @@ def connect(cfg: Config) -> sqlite3.Connection:
             if _verified_dbs.get(db_key) == cookie:
                 return conn
 
-    conn.execute("PRAGMA journal_mode = WAL")  # lets a reader and a writer coexist
-
     # The usual case: the index is already as this version wants it. Then
     # nothing is written, so opening it never waits for a scan that holds the
     # write lock (the web page opens the index on every request).
-    if _schema_current(conn):
-        if db_key is not None:
-            with _verified_lock:
-                _verified_dbs[db_key] = conn.execute("PRAGMA schema_version").fetchone()[0]
-        return conn
+    if not _schema_current(conn):
+        with _setting_up(db_path):
+            conn.execute("PRAGMA journal_mode = WAL")  # lets a reader and a writer coexist
+            if not _schema_current(conn):              # not done by another while this one waited
+                _set_up(cfg, conn)
+    try:
+        st = db_path.stat()
+        with _verified_lock:
+            _verified_dbs[(str(db_path), st.st_dev, st.st_ino)] = (
+                conn.execute("PRAGMA schema_version").fetchone()[0]
+            )
+    except OSError:
+        pass
+    return conn
 
+
+def _set_up(cfg: Config, conn: sqlite3.Connection) -> None:
+    """Create the tables, or bring an older index up to date. The caller holds _setting_up()."""
     # An index from an older version of the program is thrown away, not migrated:
     # everything in it can be recomputed from the files on disk.
     has_meta = conn.execute(
@@ -195,15 +220,6 @@ def connect(cfg: Config) -> sqlite3.Connection:
     if rebuild_search:
         refresh_derived(cfg, conn)
     conn.commit()
-    try:
-        st = db_path.stat()
-        with _verified_lock:
-            _verified_dbs[(str(db_path), st.st_dev, st.st_ino)] = (
-                conn.execute("PRAGMA schema_version").fetchone()[0]
-            )
-    except OSError:
-        pass
-    return conn
 
 
 # Columns newer than the base schema 3 tables (added in place by connect()).
