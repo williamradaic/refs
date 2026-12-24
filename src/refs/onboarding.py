@@ -19,8 +19,6 @@ from pathlib import Path
 
 from . import access, config, contexts
 
-# Cost of reading one PDF (llm.py, Haiku; about $0.001), for the estimate.
-COST_PER_PDF = 0.001
 # How deep the tree the page shows goes (counts still include everything below).
 TREE_DEPTH = 3
 # A large library: stop counting after this many seconds and say so.
@@ -182,9 +180,9 @@ def survey(root: Path, ignore_dirs: frozenset[str] | None = None,
             "seconds": round(time.monotonic() - started, 1)}
 
 
-def estimate(pdfs: int) -> dict:
-    """What reading this many PDFs costs, roughly."""
-    dollars = pdfs * COST_PER_PDF
+def estimate(pdfs: int, per_pdf: float) -> dict:
+    """What reading this many PDFs costs, roughly (`per_pdf`: providers.py)."""
+    dollars = pdfs * per_pdf
     return {"pdfs": pdfs, "dollars": round(dollars, 2),
             "minutes": max(1, round(pdfs * 4 / 60))}       # about 4 s a PDF, one at a time
 

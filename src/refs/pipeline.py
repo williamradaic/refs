@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 
-from . import appendices, extract, llm, naming, records, resolve
+from . import appendices, extract, llm, naming, providers, records, resolve
 from .config import Config
 from .records import LIBRARY_KINDS, final_metadata, known_topics, load_read, reads_dir  # noqa: F401
 
@@ -110,15 +110,16 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
             if not info.has_text:
                 image_png = info.first_page_png if info.first_page_png is not None else extract.first_page_png(cfg.absolute(rel))
             reading, usage = llm.read(
-                api,
+                api, providers.of(cfg), effort=cfg.read_effort,
                 text=info.text if info.has_text else None,
                 image_png=image_png,
                 pages=info.pages, known_topics=known_topics or [],
             )
         except Exception as error:             # API failure, refusal, cut-off output
             result["issues"].append(f"reading failed: {type(error).__name__}: {error}")
+            result["usage"] = getattr(error, "usage", {})
             return save()
-        result["usage"], result["model"] = usage, llm.MODEL
+        result["usage"], result["model"] = usage, providers.of(cfg).model
     return _look_up(cfg, result, reading, ids, refresh)
 
 

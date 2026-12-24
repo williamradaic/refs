@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Callable
 
-from . import access, budget, index, ingest, librarybib, notes, zotero
+from . import access, budget, index, ingest, librarybib, notes, providers, zotero
 from . import scan as scanner
 from .config import Config
 
@@ -125,8 +125,8 @@ class Watcher:
         self.held: dict | None = None
         self._approved = False
         self.limit_reached = False
-        # "claude", or "identifiers" when there is no API key (pipeline.identify).
-        self.reader = "claude"
+        # "ai", or "identifiers" when there is no API key (pipeline.identify).
+        self.reader = "ai"
         # Folders and files the last scan could not read (access.py), and the
         # ones you were already told about.
         self.blocked: list[dict] = []
@@ -336,19 +336,19 @@ class Watcher:
                     pending = [p for p in pending if p[1] not in zotero.loose_files(cfg)]
                 # Without a key, files are identified by what they print: free,
                 # so nothing waits for an OK, and each is tried once.
-                free = bool(pending) and ingest.claude() is None
+                free = bool(pending) and ingest.reader(cfg) is None
                 if free:
                     tried = ingest.looked_up(conn)
                     pending = [p for p in pending if p[1] not in tried]
                     self._approved = False      # an OK was for this, not for paid reading later
                 if pending:
-                    self.reader = "identifiers" if free else "claude"
+                    self.reader = "identifiers" if free else "ai"
                 # Papers in the quick-add folder (you added them) are read; a large
                 # batch anywhere else waits for your OK on the page (budget.py).
                 added = [p for p in pending if ingest.in_dump(cfg, p[0])]
                 others = [p for p in pending if not ingest.in_dump(cfg, p[0])]
                 if len(others) > budget.BULK and not self._approved and not free:
-                    self.held = {"pdfs": len(others), "dollars": budget.estimate(len(others))}
+                    self.held = {"pdfs": len(others), "dollars": budget.estimate(cfg, len(others))}
                     others = []
                 else:
                     self.held = None
@@ -474,7 +474,8 @@ class Watcher:
         if any(item.looked_up for item in results) and not self._warned_no_key:
             self._warned_no_key = True
             self._tell("refs: some PDFs are not identified",
-                       "They print no DOI, arXiv or NBER number refs could use. With an Anthropic key, Claude can read them.")
+                       "They print no DOI, arXiv or NBER number refs could use. With an API key, "
+                       f"{providers.of(self.cfg).provider.name} can read them.")
         new = {b["path"] for b in self.blocked} - self._told_blocked
         self._told_blocked = {b["path"] for b in self.blocked}
         if new:

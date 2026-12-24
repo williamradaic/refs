@@ -28,7 +28,7 @@ def lib(tmp_path, monkeypatch):
         return record
 
     monkeypatch.setattr(pipeline, "process_file", fake_process)
-    monkeypatch.setattr("refs.llm.client", lambda: object())
+    monkeypatch.setattr("refs.llm.client", lambda cfg: object())
     monkeypatch.setattr("refs.works.sync", lambda cfg: {})
     monkeypatch.setattr("refs.works.load_all", lambda cfg: {})
     lib.root, lib.reads = root, reads
@@ -69,7 +69,7 @@ def test_a_large_batch_waits_for_your_ok(lib):
     watcher.run_pass()
     # The two you added are read; the batch is held, with its size and cost.
     assert sorted(lib.reads) == ["papers-dump/p0.pdf", "papers-dump/p1.pdf"]
-    assert watcher.status()["held"] == {"pdfs": budget.BULK + 5, "dollars": budget.estimate(budget.BULK + 5)}
+    assert watcher.status()["held"] == {"pdfs": budget.BULK + 5, "dollars": budget.estimate(config.load(), budget.BULK + 5)}
     watcher.approve()
     watcher.run_pass()
     assert len(lib.reads) == budget.BULK + 7 and watcher.status()["held"] is None

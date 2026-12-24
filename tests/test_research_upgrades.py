@@ -503,7 +503,7 @@ def test_reread_single_batch_and_clear_overrides(env, monkeypatch):
                               status="verified", wp=False)
         return rec
 
-    monkeypatch.setattr(llm, "client", lambda: object())
+    monkeypatch.setattr(llm, "client", lambda cfg: object())
     monkeypatch.setattr(pipeline, "process_file", fake_process_file)
 
     client = TestClient(create_app(watch=False))

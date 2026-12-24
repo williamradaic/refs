@@ -262,32 +262,28 @@ def _parse_plain_authors(raw: str) -> list[dict]:
     return out
 
 
-def _llm_parse_syllabus(text: str) -> list[dict]:
-    """Use Claude Haiku to parse an unstructured syllabus reading list."""
-    from . import keys, llm
+def _llm_parse_syllabus(cfg: Config, text: str) -> list[dict]:
+    """Use the chosen model to parse an unstructured syllabus reading list."""
+    from . import llm, providers
 
-    api_key = keys.get_api_key()
-    if not api_key:
+    try:
+        api = llm.client(cfg)
+    except SystemExit:                          # no API key
         return []
-    SyllabusParsed = _syllabus_parsed_model()
-    api = llm.client(api_key=api_key)
-    response = api.messages.parse(
-        model=llm.MODEL,
-        max_tokens=8000,
-        system=(
+    parsed, _, _ = llm.complete(
+        api, providers.of(cfg), output=_syllabus_parsed_model(), effort="low", max_tokens=8000,
+        system=[
             "Extract academic papers, books, or chapters from this syllabus or reading list. "
             "For each item, return its title, author surnames (in order), year (if present), "
             "and the section/topic heading it falls under (short lowercase label, or null). "
             "Skip course logistics, office hours, and grading notes."
-        ),
-        messages=[{"role": "user", "content": text[:20000]}],
-        output_format=SyllabusParsed,
-        output_config={"effort": "low"},
+        ],
+        text=text[:20000],
     )
-    if not response.parsed_output:
+    if parsed is None:
         return []
     out = []
-    for entry in response.parsed_output.items:
+    for entry in parsed.items:
         if not entry.title.strip():
             continue
         out.append({
@@ -303,7 +299,7 @@ def _llm_parse_syllabus(text: str) -> list[dict]:
     return out
 
 
-def parse_input(text: str, *, use_llm: bool = False) -> list[dict]:
+def parse_input(text: str, *, use_llm: Config | None = None) -> list[dict]:
     """Parse `.bib`, DOI/URL lines, or a plain-text syllabus into raw items."""
     from . import capture
 
@@ -357,7 +353,7 @@ def parse_input(text: str, *, use_llm: bool = False) -> list[dict]:
         unparsed_lines.append(line)
 
     if use_llm and (unparsed_lines and not items or len(unparsed_lines) >= 3):
-        llm_items = _llm_parse_syllabus(text)
+        llm_items = _llm_parse_syllabus(use_llm, text)
         if llm_items:
             return llm_items
     return items

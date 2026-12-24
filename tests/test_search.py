@@ -155,7 +155,7 @@ class FakeAPI:
         self.messages = self
 
     def parse(self, **request):
-        self.prompts.append(request["messages"][0]["content"])
+        self.prompts.append(request["messages"][0]["content"][-1]["text"])
         return SimpleNamespace(
             usage=SimpleNamespace(input_tokens=4000, output_tokens=200),
             stop_reason="end_turn",

@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Callable, Iterator
 
-from . import appendices, budget, records, rename, works
+from . import appendices, budget, providers, records, rename, works
 from . import scan as scanner
 from .config import Config
 
@@ -138,12 +138,12 @@ def unread_files(cfg: Config, conn: sqlite3.Connection, *, dump_only: bool = Fal
     return sorted((rel, h) for h, rel in chosen.items())
 
 
-def claude():
-    """The API client, or None when no Anthropic key is stored: then PDFs are
-    identified by what they print (pipeline.identify), for free."""
+def reader(cfg: Config):
+    """The client of the chosen AI service, or None when there is no key for it:
+    then PDFs are identified by what they print (pipeline.identify), for free."""
     from . import llm
     try:
-        return llm.client()
+        return llm.client(cfg)
     except SystemExit:
         return None
 
@@ -174,7 +174,7 @@ def _identify(cfg: Config, conn: sqlite3.Connection, item: Ingested,
         return not isinstance(error, httpx.TransportError)
     if item.read is None:
         item.looked_up = True
-        item.skipped = f"{why}; with an Anthropic API key, Claude can read it"
+        item.skipped = f"{why}; with an API key, {providers.of(cfg).provider.name} can read it"
         conn.execute("INSERT OR REPLACE INTO lookups VALUES (?, ?, ?)",
                      (item.file_hash, datetime.now(timezone.utc).isoformat(timespec="seconds"), why))
     else:
@@ -230,7 +230,7 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
             from . import llm as llm_mod, pipeline as pipeline_mod
         if api is None and not confidential and not no_key:
             try:
-                api = llm_mod.client()
+                api = llm_mod.client(cfg)
             except SystemExit:                  # no API key stored
                 no_key = True
         if api is None and not confidential:
@@ -240,7 +240,7 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
                 item.skipped = "the registries cannot be reached; refs will try again"
             _tell(on_result, item)
             continue
-        if budget_left is not None and not confidential and spent + budget.PER_PDF > budget_left:
+        if budget_left is not None and not confidential and spent + budget.per_pdf(cfg) > budget_left:
             item.skipped = "this month's reading limit is reached (read_monthly_cap)"
             _tell(on_result, item)
             continue
@@ -296,7 +296,7 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
 
 def look_up_again(cfg: Config, conn: sqlite3.Connection) -> int:
     """Repeat the registry step for PDFs whose lookup had to be put off (the
-    daily limit was used up, or a registry was out of reach). Free: what Claude
+    daily limit was used up, or a registry was out of reach). Free: what the model
     read is reused. Stops as soon as a registry is out again. Returns how many
     were settled. The caller holds `exclusive(cfg)`."""
     waiting = {h: read for h, read in records.load_all_reads_readonly(cfg).items()
@@ -374,7 +374,7 @@ def reread(cfg: Config, conn: sqlite3.Connection,
            targets: list[tuple[str | None, str, str]], *,
            clear_overrides: bool = False,
            progress: Callable[[int, int, str], None] | None = None) -> dict:
-    """Re-read existing PDFs through Claude and fresh registry lookups to repopulate metadata.
+    """Re-read existing PDFs through the model and fresh registry lookups to repopulate metadata.
 
     `targets` is a list of `(work_id | None, rel_path, file_hash)`. Citekeys,
     collections, reading history, queue and Obsidian notes are preserved.
@@ -396,14 +396,14 @@ def reread(cfg: Config, conn: sqlite3.Connection,
         confidential = cfg.is_confidential(rel)
         if api is None and not confidential and not no_key:
             try:
-                api = llm.client()
+                api = llm.client(cfg)
             except SystemExit:
                 no_key = True
         if api is None and not confidential:
-            # What Claude read is worth more than what an identifier gives: keep it.
+            # What the model read is worth more than what an identifier gives: keep it.
             before = records.load_read(cfg, file_hash)
             if before is not None and not pipeline.by_identifier(before):
-                failed.append((rel, "no Anthropic API key (run `refs setup-key`)"))
+                failed.append((rel, "no API key (run `refs setup-key`)"))
                 continue
             item = Ingested(rel=rel, file_hash=file_hash)
             _identify(cfg, conn, item, None)

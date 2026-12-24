@@ -5,7 +5,7 @@
     refs scan                 bring the index in line with Dropbox
     refs status               what the library holds
     refs find blp             search; add filters like course:101 kind:paper
-    refs ask "IO paper on ice cream"   let Haiku rank the candidates (about $0.0005)
+    refs ask "IO paper on ice cream"   let the AI rank the candidates (about $0.0005)
     refs contexts             the courses and projects the app has recognised
     refs collection           collections (courses, projects); add papers to them
     refs project new bets     a new project (a collection, optionally with a folder)
@@ -21,13 +21,14 @@ coding agents use the library.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import subprocess
 import sys
 from contextlib import closing
 from pathlib import PurePosixPath
 
-from . import __version__, config, index, query
+from . import __version__, config, index, providers, query
 from . import scan as scanner
 
 
@@ -195,7 +196,7 @@ def cmd_find(args: argparse.Namespace) -> int:
     cfg = config.load()
     words, forced = query.strip_force(args.query)
     terms, filters = _split_query(words)
-    # Haiku is asked automatically only for a person at the terminal: --json
+    # The model is asked automatically only for a person at the terminal: --json
     # (scripts, coding agents) and --local never ask unless the query starts
     # with "?", and `refs ask` always does.
     mode = ("force" if forced or getattr(args, "force", False)
@@ -253,7 +254,7 @@ def cmd_find(args: argparse.Namespace) -> int:
 
 
 def cmd_ask(args: argparse.Namespace) -> int:
-    """`refs ask ...` is `refs find ...` that always asks Haiku."""
+    """`refs ask ...` is `refs find ...` that always asks the model."""
     args.force, args.local = True, False
     return cmd_find(args)
 
@@ -618,7 +619,7 @@ def cmd_process(args: argparse.Namespace) -> int:
     from . import ingest, llm, pipeline, resolve
 
     cfg = config.load()
-    with_key = ingest.claude() is not None
+    with_key = ingest.reader(cfg) is not None
     terms, filters = _split_query(args.query)
     if not terms and not filters and not args.all:
         print("Say which files (e.g. `refs process course:101 kind:paper`), or pass --all.",
@@ -638,7 +639,7 @@ def cmd_process(args: argparse.Namespace) -> int:
                 return old is not None and bool(old.get("reading")) and not pipeline.by_identifier(old)
             if old is None or args.redo:
                 return True
-            # Identified without a key, by its DOI alone: Claude adds a summary and tags.
+            # Identified without a key, by its DOI alone: the model adds a summary and tags.
             if with_key and pipeline.by_identifier(old):
                 return True
             # A lookup that was skipped because OpenAlex's quota was used up is
@@ -657,7 +658,7 @@ def cmd_process(args: argparse.Namespace) -> int:
         # A large run says what it costs first (budget.py); --yes skips the question.
         from . import budget
         if len(todo) > budget.BULK and not args.yes and not args.relookup:
-            question = f"Reading {len(todo):,} PDFs costs about ${budget.estimate(len(todo)):.2f}. Go ahead? [y/N] "
+            question = f"Reading {len(todo):,} PDFs costs about ${budget.estimate(cfg, len(todo)):.2f}. Go ahead? [y/N] "
             if not sys.stdin.isatty():
                 print(f"{question.split(' Go')[0]} Run again with --yes to go ahead.", file=sys.stderr)
                 return 1
@@ -665,9 +666,10 @@ def cmd_process(args: argparse.Namespace) -> int:
                 print("Nothing was read.")
                 return 1
 
-        api = llm.client()
+        api = llm.client(cfg)
         topics = pipeline.known_topics(cfg)
         totals = {"input_tokens": 0, "output_tokens": 0}
+        dollars = 0.0
         statuses: dict[str, int] = {}
 
         # A few files at a time: most of the wait is the network, not this computer.
@@ -683,7 +685,8 @@ def cmd_process(args: argparse.Namespace) -> int:
                 if not read["reused_reading"]:      # a reused reading costs nothing now
                     for key in totals:
                         totals[key] += read["usage"].get(key, 0)
-                    budget.record(conn, llm.cost(read["usage"]))     # counts toward the month
+                    dollars += (cost := llm.cost(read["usage"]))
+                    budget.record(conn, cost)     # counts toward the month
                 meta = pipeline.final_metadata(read)
                 kind = (read.get("reading") or {}).get("kind") or "?"
                 who = ", ".join(meta["surnames"][:3]) + (" et al." if len(meta["surnames"]) > 3 else "")
@@ -695,8 +698,8 @@ def cmd_process(args: argparse.Namespace) -> int:
 
         print("\n" + ", ".join(f"{n} {status}" for status, n in sorted(statuses.items())))
         print(f"Tokens: {totals['input_tokens']:,} in, {totals['output_tokens']:,} out. "
-              f"Cost at list price: ${llm.cost(totals):.4f} "
-              f"(${llm.cost(totals) / len(todo):.5f} per file).")
+              f"Cost at list price: ${dollars:.4f} "
+              f"(${dollars / len(todo):.5f} per file).")
         return 0
 
 
@@ -704,13 +707,13 @@ def _process_free(cfg, conn, files: list[dict]) -> int:
     """`refs process` without an API key: look PDFs up by the identifiers they print."""
     from . import ingest
 
-    print("No Anthropic API key: looking up the DOI, arXiv or NBER number each PDF prints (free).")
+    print("No API key: looking up the DOI, arXiv or NBER number each PDF prints (free).")
     with ingest.exclusive(cfg):
         results = ingest.ingest(cfg, conn, [(f["locations"][0]["path"], f["hash"]) for f in files],
                                 on_result=lambda item: print(f"  {ingest.headline(item)}"))
     found = sum(item.processed_now for item in results)
     print(f"\nIdentified {found:,} of {_plural(len(files), 'file')}."
-          + ("" if found == len(files) else " `refs setup-key` lets Claude read the rest."))
+          + ("" if found == len(files) else " With an API key (`refs setup-key`), the AI can read the rest."))
     return 0
 
 
@@ -777,6 +780,57 @@ def cmd_eval(args: argparse.Namespace) -> int:
     print("\n".join(problems))
     print(f"\nYear differs only (often working paper vs published, or the name is off): {len(year_notes)}")
     print("\n".join(year_notes))
+    return 0
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    """Read some of your papers at several effort levels (or with other models)
+    and score each against the registries' records. The library is not changed."""
+    from . import budget, compare, keys, llm
+
+    cfg = config.load()
+    choices = [providers.of(cfg)]
+    if args.model:
+        choices = []
+        for name in args.model:                # "openai:gpt-6-luna", or "openai" for its default
+            service, _, model = name.partition(":")
+            if service not in providers.PROVIDERS:
+                print(f"refs: {name!r} does not start with a service: {', '.join(providers.PROVIDERS)}.", file=sys.stderr)
+                return 2
+            choices.append(providers.Choice(providers.PROVIDERS[service], model or providers.PROVIDERS[service].model))
+    todo = []
+    for choice in choices:
+        key = keys.get_api_key(choice.provider.id)
+        if not key:
+            print(f"refs: no {choice.provider.company} API key (`refs setup-key --provider {choice.provider.id}`).",
+                  file=sys.stderr)
+            return 1
+        todo += [(providers.client(choice.provider, key), choice, effort) for effort in args.effort]
+
+    with closing(index.connect(cfg)) as conn:
+        papers = compare.sample(cfg, conn, args.limit)
+        if not papers:
+            print("No verified papers to compare with yet.")
+            return 1
+        cost = len(papers) * sum(choice.per_pdf for _, choice, _ in todo)
+        question = (f"Reading {_plural(len(papers), 'paper')} {len(todo)} times costs about ${max(cost, 0.01):.2f}. "
+                    "Go ahead? [y/N] ")
+        if not args.yes:
+            if not sys.stdin.isatty():
+                print(f"{question.split(' Go')[0]} Run again with --yes to go ahead.", file=sys.stderr)
+                return 1
+            if not input(question).strip().lower().startswith("y"):
+                print("Nothing was read.")
+                return 1
+        scores = compare.run(cfg, papers, todo, workers=args.workers, tell=print)
+        budget.record(conn, sum(s.dollars for s in scores))      # counts toward the month
+    print(f"\nOf {_plural(len(papers), 'paper')}, how many each setting read as the registry has them:\n")
+    print("\n".join(compare.table(scores, len(papers))))
+    if args.misses:
+        for s in scores:
+            print(f"\n{s.choice.model}, effort {s.effort}: {len(s.misses)} differ")
+            print("\n".join(f"  {line}" for line in s.misses))
+    print("\nSet the one you want on the settings page (AI: model, effort for reading).")
     return 0
 
 
@@ -1316,7 +1370,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         if offered:
             print("\nFolders whose names suggest they are private:")
             for i, s in enumerate(offered, 1):
-                what = "never send to Claude" if s["kind"] == "no_llm" else "leave out entirely"
+                what = "never send to the AI" if s["kind"] == "no_llm" else "leave out entirely"
                 print(f"  {i}. [{'x' if s['ticked'] else ' '}] {s['path']}  ({what})")
             ticked = " ".join(str(i) for i, s in enumerate(offered, 1) if s["ticked"])
             answer = ask("Which to use (numbers; `none` for none)", ticked or "none")
@@ -1324,7 +1378,7 @@ def cmd_init(args: argparse.Namespace) -> int:
                 kind = next((s["kind"] for s in offered if s["path"] == path), "exclude")
                 (no_llm if kind == "no_llm" else exclude).append(path)
         exclude += pick(ask("Other folders to leave out entirely (paths, or Enter)"), [])
-        no_llm += pick(ask("Other folders to keep from Claude (paths, or Enter)"), [])
+        no_llm += pick(ask("Other folders to keep from the AI (paths, or Enter)"), [])
 
         # 5. The folder for reading notes.
         places = [f"{v}/{settings.NOTES_IN_VAULT}" for v in settings.obsidian_vaults()]
@@ -1357,23 +1411,31 @@ def cmd_init(args: argparse.Namespace) -> int:
 
         # 7. The API key and what to read.
         print("\nTo tell what each PDF is, refs sends the text of its first three pages (an image of")
-        print("page one for scans) to Claude Haiku, then checks Crossref and OpenAlex. Never file")
-        print("names, notes or private folders. About $0.001 a PDF, on your own Anthropic API key.")
+        print("page one for scans) to an AI service, then checks Crossref and OpenAlex. Never file")
+        print("names, notes or private folders. It runs on your own API key for the service.")
         print("Without a key, refs identifies the PDFs that print a DOI, arXiv or NBER number, for free.")
-        if settings.api_key_status() == "missing":
+        choice = providers.of(cfg)
+        if settings.api_key_status(cfg) == "missing":
+            for p in providers.PROVIDERS.values():
+                each = providers.Choice(p, p.model)
+                print(f"  {p.id:<11} {p.label}, about ${each.per_pdf:.4f} a PDF with {p.model}")
+            wanted = ask("Which service?", choice.provider.id).lower()
+            if wanted in providers.PROVIDERS and wanted != choice.provider.id:
+                cfg = dataclasses.replace(cfg, ai_provider=wanted, ai_model="")
+                choice = providers.of(cfg)
             for _ in range(2):
-                key = getpass.getpass("Anthropic API key (hidden; Enter to skip for now): ").strip()
+                key = getpass.getpass(f"{choice.provider.company} API key (hidden; Enter to skip for now): ").strip()
                 if not key:
                     break
-                if problem := keys.problem_with(key):
+                if problem := providers.problem_with(choice, key):
                     print(f"  {problem}.")
                     continue
-                keys.set_api_key(key)
+                keys.set_api_key(key, choice.provider.id)
                 print("  Saved in the macOS Keychain.")
                 break
         n = onboarding.pdfs_in(found["tree"], roots, exclude) + (holds["pdfs"] if bring and bring["copy_pdfs"] else 0)
-        cost = onboarding.estimate(n)
-        if settings.api_key_status() == "missing":
+        cost = onboarding.estimate(n, choice.per_pdf)
+        if settings.api_key_status(cfg) == "missing":
             answer = ask(f"Look up [a]ll {n:,} PDFs now (free), only papers [d]umped from now on, "
                          "or [n]othing", "a").lower()[:1]
         else:
@@ -1386,6 +1448,7 @@ def cmd_init(args: argparse.Namespace) -> int:
 
     changes = {"dropbox_root": library, "roots": roots, "dump": dump, "exclude_paths": exclude,
                "no_llm": no_llm, "notes_folder": notes_folder, "auto_process": auto,
+               "ai_provider": choice.provider.id,
                "contexts": onboarding.rules_for(found, roots)}
     try:
         saved = settings.save(changes)
@@ -1481,7 +1544,7 @@ def cmd_skill(args: argparse.Namespace) -> int:
 
 
 def cmd_setup_key(args: argparse.Namespace) -> int:
-    """Store the Anthropic API key in the macOS Keychain and check that it works."""
+    """Store an AI service's API key in the macOS Keychain and check that it works."""
     import getpass
 
     from . import keys
@@ -1494,12 +1557,21 @@ def cmd_setup_key(args: argparse.Namespace) -> int:
         keys.set_openalex_key(key)
         print("Key saved to the macOS Keychain and verified.")
         return 0
-    key = getpass.getpass("Paste your Anthropic API key (it will not be shown): ").strip()
-    if problem := keys.problem_with(key):
+    cfg = config.load()
+    provider = providers.PROVIDERS[args.provider or cfg.ai_provider]
+    choice = providers.of(cfg) if provider.id == cfg.ai_provider else providers.Choice(provider, provider.model)
+    key = getpass.getpass(f"Paste your {provider.company} API key (it will not be shown): ").strip()
+    if problem := providers.problem_with(choice, key):
         print(f"{problem[0].upper()}{problem[1:]}. Nothing was saved.")
         return 1
-    keys.set_api_key(key)
+    keys.set_api_key(key, provider.id)
     print("Key saved to the macOS Keychain (item \"refs\") and verified.")
+    if provider.id != cfg.ai_provider:
+        from . import service, settings
+        settings.save({"ai_provider": provider.id})
+        print(f"refs now uses {provider.company} ({choice.model}). Change it on the settings page.")
+        if service.is_loaded():
+            print(service.restart())
     return 0
 
 
@@ -1545,11 +1617,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--all", action="store_true", help="no limit")
     p.add_argument("--json", action="store_true")
     p.add_argument("--local", action="store_true",
-                   help="never ask Haiku (it is asked only when a query reads like a "
+                   help="never ask the AI (it is asked only when a query reads like a "
                         "description and the local results look unsure)")
     p.set_defaults(run=cmd_find)
 
-    p = sub.add_parser("ask", help='let Haiku rank the candidates, e.g. `refs ask IO paper on ice cream`')
+    p = sub.add_parser("ask", help='let the AI rank the candidates, e.g. `refs ask IO paper on ice cream`')
     p.add_argument("query", nargs="+", help="a description, plus key:value filters if you like")
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--all", action="store_true", help="no limit")
@@ -1696,7 +1768,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("action", choices=["install", "uninstall", "restart", "status"])
     p.set_defaults(run=cmd_service)
 
-    p = sub.add_parser("setup-key", help="store the Anthropic API key in the Keychain")
+    p = sub.add_parser("compare", help="try effort levels or other models on some of your papers, and score them")
+    p.add_argument("--effort", nargs="+", choices=providers.EFFORTS, default=providers.EFFORTS)
+    p.add_argument("--model", nargs="+", metavar="SERVICE[:MODEL]",
+                   help="models to try, e.g. anthropic openai openrouter:qwen/qwen3.8-27b (default: the one in use)")
+    p.add_argument("--limit", type=int, default=20, help="how many papers (default 20)")
+    p.add_argument("--workers", type=int, default=4, help=argparse.SUPPRESS)
+    p.add_argument("--misses", action="store_true", help="list the papers each setting read differently")
+    p.add_argument("--yes", action="store_true", help="do not ask before spending")
+    p.set_defaults(run=cmd_compare)
+
+    p = sub.add_parser("setup-key", help="store the API key of an AI service in the Keychain")
+    p.add_argument("--provider", choices=list(providers.PROVIDERS),
+                   help="whose key it is; refs then uses that service (default: the one in the settings)")
     p.add_argument("--openalex", action="store_true",
                    help="store an OpenAlex key instead (optional, free: more registry searches a day)")
     p.set_defaults(run=cmd_setup_key)

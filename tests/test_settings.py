@@ -4,7 +4,7 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from refs import config, index, keys, settings
+from refs import config, index, keys, providers, settings
 from refs.web.app import create_app
 
 pytestmark = pytest.mark.generic_defaults
@@ -156,10 +156,10 @@ def test_api_saves_and_uses_new_settings_at_once(lib):
 
 def test_api_key_is_stored_never_shown(lib, monkeypatch):
     stored = []
-    monkeypatch.setattr(keys, "set_api_key", stored.append)
+    monkeypatch.setattr(keys, "set_api_key", lambda key, provider: stored.append(key))
     # Checked with Anthropic in real use; here, any well-formed key passes.
-    monkeypatch.setattr(keys, "problem_with",
-                        lambda key: None if key.startswith("sk-ant-") else "not a key")
+    monkeypatch.setattr(providers, "problem_with",
+                        lambda choice, key: None if key.startswith("sk-ant-") else "not a key")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     client = TestClient(create_app())
     assert client.post("/api/settings/key", json={"key": "hello"}, headers=H).status_code == 400

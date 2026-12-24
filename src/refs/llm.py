@@ -17,17 +17,11 @@ import base64
 import threading
 from typing import TYPE_CHECKING, Literal, Optional
 
-if TYPE_CHECKING:
-    import anthropic
+from . import providers
+from .providers import ServiceError  # noqa: F401 (what complete() raises)
 
-MODEL = "claude-haiku-5-5"
-# How hard the model thinks. "medium" is this model's default; stated explicitly
-# so a future change of default cannot silently alter results or cost.
-EFFORT = "medium"
-# List price in dollars per million tokens (prompts up to 100K tokens).
-PRICE_INPUT, PRICE_OUTPUT = 0.10, 0.50
-PRICE_CACHE_READ = PRICE_INPUT * 0.10
-PRICE_CACHE_WRITE = PRICE_INPUT * 1.25
+if TYPE_CHECKING:
+    from .config import Config
 
 FIELDS = [
     "microeconomic theory", "behavioral economics", "public economics",
@@ -99,7 +93,12 @@ def __getattr__(name: str):
 
 
 class ReadingError(Exception):
-    """The model did not produce a usable reading (refusal or cut-off output)."""
+    """The model did not produce a usable reading (refusal or cut-off output).
+    `usage`: what the attempt used, which is charged all the same."""
+
+    def __init__(self, message: str, usage: dict | None = None) -> None:
+        super().__init__(message)
+        self.usage = usage or {}
 
 
 SYSTEM = f"""\
@@ -164,96 +163,101 @@ empty lists.\
 """
 
 
-_client_lock = threading.Lock()
-_clients: dict[str, "anthropic.Anthropic"] = {}
+atexit.register(providers.close_clients)
 
 
-def _close_clients() -> None:
-    with _client_lock:
-        for api in _clients.values():
-            try:
-                api.close()
-            except Exception:
-                pass
-        _clients.clear()
-
-
-atexit.register(_close_clients)
-
-
-def client(api_key: str | None = None) -> "anthropic.Anthropic":
-    """A pooled API client using the key from the Keychain (or the environment)."""
+def client(cfg: "Config"):
+    """A client for the service chosen in the settings, using its key from the
+    Keychain (or the environment)."""
     from . import keys
 
-    key = api_key or keys.get_api_key()
+    provider = providers.of(cfg).provider
+    key = keys.get_api_key(provider.id)
     if not key:
-        raise SystemExit("No Anthropic API key found. Run `refs setup-key` first.")
-    with _client_lock:
-        cached = _clients.get(key)
-        if cached is not None:
-            return cached
-        import anthropic
-        # max_retries: the SDK waits and retries on rate limits and server errors.
-        api = anthropic.Anthropic(api_key=key, max_retries=5)
-        _clients[key] = api
-        return api
+        raise SystemExit(f"No {provider.company} API key found. Run `refs setup-key` first.")
+    return providers.client(provider, key)
 
 
-def read(api: "anthropic.Anthropic", *, text: str | None, image_png: bytes | None,
-         pages: int, known_topics: list[str]) -> tuple[object, dict]:
-    """Ask the model to read one document. Returns the reading and token usage.
+def complete(api, choice: providers.Choice, *, system: list[str], text: str, output: type,
+             effort: str, max_tokens: int, image_png: bytes | None = None) -> tuple[object | None, dict, str]:
+    """Ask the chosen model one question whose answer has the shape of `output`
+    (a pydantic model). Returns the answer (None: no usable one), the token
+    usage with its cost in dollars, and why the model stopped.
 
-    Exactly one of `text` (the normal case) and `image_png` (a scan) is given.
-    """
-    _, Reading = _reading_models()
-    vocabulary = ", ".join(known_topics[:300]) or "(none yet)"
-    system_blocks = [
-        {"type": "text", "text": SYSTEM},
-        {
-            "type": "text",
-            "text": f"Existing topics in the library: {vocabulary}.",
-            "cache_control": {"type": "ephemeral"},
-        },
-    ]
-    request = f"The PDF has {pages} pages in total.\n\nRead the document and report on it."
-    if text is not None:
-        content = [{
-            "type": "text",
-            "text": f"<opening_pages>\n{text}\n</opening_pages>\n\n{request}",
-        }]
+    `system` is the instructions, in blocks from the most to the least stable.
+    Raises ServiceError when the service cannot be reached or refuses."""
+    if isinstance(api, providers.Compatible):
+        parsed, usage, stop = api.complete(model=choice.model, system=system, text=text, image_png=image_png,
+                                           output=output, effort=effort, max_tokens=max_tokens)
     else:
-        content = [
-            {"type": "image", "source": {
-                "type": "base64", "media_type": "image/png",
-                "data": base64.standard_b64encode(image_png).decode("ascii"),
-            }},
-            {"type": "text", "text": f"This is the first page of a scanned PDF. {request}"},
-        ]
+        parsed, usage, stop = _ask_claude(api, choice.model, system, text, image_png, output, effort, max_tokens)
+    usage.setdefault("cost", choice.price.of(usage))
+    return parsed, usage, stop
 
-    # messages.parse() sends the Reading schema to the API, which then guarantees
-    # the reply is valid JSON of that shape, and returns it as a Reading object.
-    response = api.messages.parse(
-        model=MODEL,
-        max_tokens=16000,          # a ceiling, not a target; room for thinking + answer
-        system=system_blocks,
-        messages=[{"role": "user", "content": content}],
-        output_format=Reading,
-        output_config={"effort": EFFORT},
-    )
+
+def _ask_claude(api, model: str, system: list[str], text: str, image_png: bytes | None, output: type,
+                effort: str, max_tokens: int) -> tuple[object | None, dict, str]:
+    import anthropic
+    from pydantic import ValidationError
+
+    blocks: list[dict] = [{"type": "text", "text": block} for block in system]
+    blocks[-1]["cache_control"] = {"type": "ephemeral"}
+    content: list[dict] = [{"type": "text", "text": text}]
+    if image_png is not None:
+        content.insert(0, {"type": "image", "source": {
+            "type": "base64", "media_type": "image/png",
+            "data": base64.standard_b64encode(image_png).decode("ascii"),
+        }})
+    # messages.parse() sends the schema to the API, which then guarantees the
+    # reply is valid JSON of that shape, and returns it as an `output` object.
+    try:
+        response = api.messages.parse(
+            model=model, max_tokens=max_tokens, system=blocks,
+            messages=[{"role": "user", "content": content}],
+            output_format=output, output_config={"effort": effort},
+        )
+    except anthropic.APIError as error:
+        raise ServiceError(f"{type(error).__name__}: {error}", getattr(error, "status_code", None)) from error
+    except ValidationError:                    # cut off, or refused half-way: its usage is lost with it
+        return None, {}, "an answer of the wrong shape"
     usage = {
         "input_tokens": response.usage.input_tokens,
         "output_tokens": response.usage.output_tokens,
         "cache_read_input_tokens": getattr(response.usage, "cache_read_input_tokens", 0) or 0,
         "cache_creation_input_tokens": getattr(response.usage, "cache_creation_input_tokens", 0) or 0,
     }
-    if response.stop_reason in {"refusal", "max_tokens"} or response.parsed_output is None:
-        raise ReadingError(f"model stopped with {response.stop_reason!r}")
-    return response.parsed_output, usage
+    parsed = None if response.stop_reason in {"refusal", "max_tokens"} else response.parsed_output
+    return parsed, usage, response.stop_reason
+
+
+def read(api, choice: providers.Choice, *, text: str | None, image_png: bytes | None,
+         pages: int, known_topics: list[str], effort: str) -> tuple[object, dict]:
+    """Ask the model to read one document. Returns the reading and token usage.
+
+    Exactly one of `text` (the normal case) and `image_png` (a scan) is given.
+    """
+    _, Reading = _reading_models()
+    vocabulary = ", ".join(known_topics[:300]) or "(none yet)"
+    request = f"The PDF has {pages} pages in total.\n\nRead the document and report on it."
+    if text is not None:
+        question = f"<opening_pages>\n{text}\n</opening_pages>\n\n{request}"
+    else:
+        question = f"This is the first page of a scanned PDF. {request}"
+    reading, usage, stop = complete(
+        api, choice, system=[SYSTEM, f"Existing topics in the library: {vocabulary}."],
+        text=question, image_png=None if text is not None else image_png,
+        output=Reading, effort=effort,
+        max_tokens=16000,                      # a ceiling, not a target; room for thinking + answer
+    )
+    if reading is None:
+        raise ReadingError(f"model stopped with {stop!r}", usage)
+    return reading, usage
 
 
 def cost(usage: dict) -> float:
-    """Dollar cost of one call at list price."""
-    return (usage.get("input_tokens", 0) * PRICE_INPUT
-            + usage.get("output_tokens", 0) * PRICE_OUTPUT
-            + usage.get("cache_read_input_tokens", 0) * PRICE_CACHE_READ
-            + usage.get("cache_creation_input_tokens", 0) * PRICE_CACHE_WRITE) / 1_000_000
+    """What one call cost, in dollars. Records from before refs kept the cost
+    were all made with Claude Haiku."""
+    if "cost" in usage:
+        return usage["cost"]
+    haiku = providers.PROVIDERS["anthropic"]
+    return haiku.prices[haiku.model].of(usage)

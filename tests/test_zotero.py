@@ -117,7 +117,7 @@ def mac(tmp_path, monkeypatch):
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setattr("refs.updates.load", lambda *a, **k: {"items": []})
-    monkeypatch.setattr(ingest, "claude", lambda: object())     # a key; nothing below is read with it
+    monkeypatch.setattr(ingest, "reader", lambda cfg: object())     # a key; nothing below is read with it
     mac.root, mac.tmp, mac.z = root, tmp_path, Zotero(tmp_path / "home" / "Zotero")
     return mac
 
@@ -303,7 +303,7 @@ def test_init_in_the_terminal_brings_it_in(mac, monkeypatch, capsys):
     (mac.root / "Papers" / "x.pdf").write_bytes(pdf_bytes("x")[0])
     answers = iter(["1", "Papers", "", "", "", "", "", "", "n"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
-    monkeypatch.setattr("refs.settings.api_key_status", lambda: "set")
+    monkeypatch.setattr("refs.settings.api_key_status", lambda cfg: "set")
     assert cli.main(["init"]) == 0
     assert "1 reference from Zotero." in capsys.readouterr().out
     assert papers(config.load())["Costly Credit"]["files"]

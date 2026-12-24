@@ -22,6 +22,7 @@ from . import __version__, config
 
 OK, WARN, BAD = "✓", "!", "✗"
 OPENALEX_KEY = "the OpenAlex key in the Keychain"
+API_KEY = " API key in the Keychain"
 
 
 @dataclass
@@ -36,9 +37,9 @@ _home = config.short_home
 
 
 def checks(online: bool = True) -> list[Check]:
-    """Everything doctor looks at, in order. `online` also asks Anthropic
+    """Everything doctor looks at, in order. `online` also asks the AI service
     whether the key works (free) and the local server whether it answers."""
-    from . import access, budget, embed, index, keys, notes, records, resolve, service
+    from . import access, budget, embed, index, keys, notes, providers, records, resolve, service
     from . import ask as asking
 
     out: list[Check] = [Check(OK, "refs", f"{__version__}, Python {sys.version.split()[0]}, "
@@ -110,18 +111,19 @@ def checks(online: bool = True) -> list[Check]:
             out.append(Check(BAD, "data", f"{newer} records were written by a newer refs",
                              "update: `uv tool upgrade refs`"))
 
-        # The API key.
-        env_key = os.environ.get("ANTHROPIC_API_KEY")
-        api_key = env_key or keys.get_api_key()
-        if not api_key:
-            out.append(Check(WARN, "API key", "none: only PDFs that print a DOI, arXiv or NBER number are identified",
+        # The AI service's key.
+        choice = providers.of(cfg)
+        service_name = choice.provider.company
+        state = keys.api_key_status(choice.provider.id)
+        if state == "missing":
+            out.append(Check(WARN, "API key", f"none for {service_name}: only PDFs that print a DOI, arXiv or NBER number are identified",
                              "settings page, or `refs setup-key`"))
         else:
-            where = "ANTHROPIC_API_KEY" if env_key else "the Keychain"
-            problem = keys.problem_with(api_key) if online else None
+            where = choice.provider.key_env if state == "environment" else "the Keychain"
+            problem = providers.problem_with(choice, keys.get_api_key(choice.provider.id)) if online else None
             out.append(Check(WARN if problem else OK, "API key",
-                             f"in {where}" + (f", but {problem}" if problem else ", accepted by Anthropic" if online else ""),
-                             "replace it on the settings page" if problem else ""))
+                             f"in {where}" + (f", but {problem}" if problem else f", accepted by {service_name}" if online else "") + f" ({choice.model})",
+                             "check the key and the model on the settings page" if problem else ""))
 
         # OpenAlex, the second registry: its key is optional.
         openalex = keys.openalex_status()
@@ -216,7 +218,7 @@ def _status(port: int) -> dict | None:
 
 def leftovers(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[tuple[str, Path | None]]:
     """What uninstall removes: (description, path) pairs; path None = not a file."""
-    from . import embed, keys, service
+    from . import embed, keys, providers, service
     support = cfg.index_db.parent
     items: list[tuple[str, Path | None]] = [("the login service", service.PLIST)]
     for name in [cfg.index_db.name, cfg.index_db.name + "-wal", cfg.index_db.name + "-shm",
@@ -228,8 +230,8 @@ def leftovers(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[t
     if not keep_settings:
         path = config.config_path()
         items += [("your settings", path), ("the settings backup", path.with_name(path.name + ".bak"))]
-    if not keep_key and keys.get_api_key() and not os.environ.get("ANTHROPIC_API_KEY"):
-        items.append(("the API key in the Keychain", None))
+    if not keep_key:
+        items += [(f"the {providers.PROVIDERS[p].company}{API_KEY}", None) for p in keys.stored_api_keys()]
     if not keep_key and keys.openalex_status() == "set":
         items.append((OPENALEX_KEY, None))
     return [(what, p) for what, p in items if p is None or p.exists()]
@@ -237,14 +239,15 @@ def leftovers(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[t
 
 def uninstall(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[str]:
     """Remove what refs created on this Mac. Returns what was removed."""
-    from . import embed, keys, service
+    from . import embed, keys, providers, service
     done = []
     for what, path in leftovers(cfg, keep_settings, keep_key):
         if what == OPENALEX_KEY:
             keys.set_openalex_key(None)
         elif path is None:
-            import keyring
-            keyring.delete_password(keys.SERVICE, keys.ACCOUNT)
+            for p in keys.stored_api_keys():
+                if what == f"the {providers.PROVIDERS[p].company}{API_KEY}":
+                    keys.delete_api_key(p)
         elif path == service.PLIST:
             service.uninstall()
         elif path == embed.CACHE_DIR.parent and path.name == "refs":

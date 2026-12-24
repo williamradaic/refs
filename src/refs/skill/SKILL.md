@@ -60,7 +60,7 @@ Zotero or a .bib file and no registry has confirmed it; `needs-review` means
 something did not add up, so double-check before citing.
 
 `refs find --json` never calls a model. When a description finds nothing
-convincing, `refs ask <description> --json` has Claude Haiku rank a shortlist
+convincing, `refs ask <description> --json` has a small AI model rank a shortlist
 of about 40 local candidates (about $0.0005 a question, on the user's API key;
 answers are cached and capped each month). Its results carry a `why` field; an
 empty list means nothing in the library fits. Use it sparingly, after `find`.
@@ -116,7 +116,7 @@ refs add <URL | DOI | arXiv id | NBER number | path/to/file.pdf>
 ```
 
 This downloads the PDF when it is openly available into the quick-add folder,
-reads it with Claude Haiku (about $0.001 a paper, on the user's API key; without
+reads it with the AI model (about $0.001 a paper, on the user's API key; without
 a key, only a printed DOI, arXiv or NBER number is used) and looks it up in the
 registries; a paywalled paper is saved without a PDF and
 attaches itself when the PDF later lands in the quick-add folder. Run it when

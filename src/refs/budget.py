@@ -21,12 +21,11 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timezone
 
+from . import providers
 from .config import Config
 
 # More unread PDFs than this in one pass wait for approval.
 BULK = 25
-# A guess at one reading, for estimates (llm.py: about $0.001 with Haiku).
-PER_PDF = 0.001
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS spending (
@@ -72,5 +71,10 @@ def left_this_month(cfg: Config, conn: sqlite3.Connection) -> float:
     return max(0.0, cfg.read_monthly_cap - spent_this_month(conn))
 
 
-def estimate(pdfs: int) -> float:
-    return round(pdfs * PER_PDF, 2)
+def per_pdf(cfg: Config) -> float:
+    """A guess at one reading with the chosen model (about $0.001 with Claude Haiku)."""
+    return providers.of(cfg).per_pdf
+
+
+def estimate(cfg: Config, pdfs: int) -> float:
+    return round(pdfs * per_pdf(cfg), 2)

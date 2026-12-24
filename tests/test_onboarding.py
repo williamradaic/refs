@@ -84,7 +84,7 @@ def test_library_candidates_and_starting_without_dropbox(tmp_path, monkeypatch):
 def test_init_in_the_terminal(library, monkeypatch, capsys):
     answers = iter(["1", "Research Classes", "", "", "", "", "none", "n"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
-    monkeypatch.setattr("refs.settings.api_key_status", lambda: "set")
+    monkeypatch.setattr("refs.settings.api_key_status", lambda cfg: "set")
     assert cli.main(["init"]) == 0
     cfg = config.load()
     assert cfg.roots == ["Research", "Classes", "papers-dump"]
@@ -100,7 +100,7 @@ def test_init_in_the_terminal(library, monkeypatch, capsys):
 def test_init_suggests_a_folder_for_notes(library, monkeypatch):
     answers = iter(["1", "Research", "", "", "", "", "", "n"])          # Enter: the suggestion
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
-    monkeypatch.setattr("refs.settings.api_key_status", lambda: "set")
+    monkeypatch.setattr("refs.settings.api_key_status", lambda cfg: "set")
     assert cli.main(["init"]) == 0
     assert config.load().notes_folder == library / "paper-notes"
     assert (library / "paper-notes").is_dir()

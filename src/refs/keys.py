@@ -1,7 +1,9 @@
 """Where API keys live: the macOS Keychain, never a file.
 
 `refs setup-key` stores it once; everything else reads it through get_api_key().
-An ANTHROPIC_API_KEY environment variable, when set, takes precedence.
+Each AI service (providers.py) has its own key, and refs uses only the key of the
+service chosen in the settings. An environment variable (ANTHROPIC_API_KEY,
+OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY), when set, takes precedence.
 
 The OpenAlex key is optional: OpenAlex (one of the two registries papers are
 checked against) answers without one, but only about 100 searches a day; a free
@@ -13,15 +15,16 @@ from __future__ import annotations
 import os
 import threading
 
+from . import providers
+
 SERVICE = "refs"
-ACCOUNT = "anthropic-api-key"
 OPENALEX_ACCOUNT = "openalex-api-key"
 OPENALEX_PAGE = "https://openalex.org/settings/api-key"      # where a free key is made
 
 # Cache the macOS Keychain lookup so repeated calls avoid Security framework IPC.
-# Always check ANTHROPIC_API_KEY first so env overrides take effect immediately.
+# Always check the environment first so env overrides take effect immediately.
 _UNSET = object()
-_cached_key: object = _UNSET
+_cached_keys: dict[str, str | None] = {}       # by service
 _cached_openalex: object = _UNSET
 _key_lock = threading.Lock()
 
@@ -35,25 +38,51 @@ def _from_keychain(account: str) -> str | None:
         return None
 
 
-def get_api_key() -> str | None:
-    if env_key := os.environ.get("ANTHROPIC_API_KEY"):
+def _account(provider: str) -> str:
+    return f"{provider}-api-key"               # as in "anthropic-api-key"
+
+
+def get_api_key(provider: str = providers.DEFAULT) -> str | None:
+    """The key for one AI service, or None."""
+    if env_key := os.environ.get(providers.PROVIDERS[provider].key_env):
         return env_key
-    global _cached_key
     with _key_lock:
-        if _cached_key is not _UNSET:
-            return _cached_key  # type: ignore[return-value]
-    val = _from_keychain(ACCOUNT)
+        if provider in _cached_keys:
+            return _cached_keys[provider]
+    val = _from_keychain(_account(provider))
     with _key_lock:
-        _cached_key = val
+        _cached_keys[provider] = val
     return val
 
 
-def set_api_key(key: str) -> None:
+def set_api_key(key: str, provider: str = providers.DEFAULT) -> None:
     import keyring
-    keyring.set_password(SERVICE, ACCOUNT, key)
-    global _cached_key
+    keyring.set_password(SERVICE, _account(provider), key)
     with _key_lock:
-        _cached_key = key
+        _cached_keys[provider] = key
+
+
+def api_key_status(provider: str = providers.DEFAULT) -> str:
+    """"set" (in the Keychain), "environment" (ANTHROPIC_API_KEY and so on) or "missing"."""
+    if os.environ.get(providers.PROVIDERS[provider].key_env):
+        return "environment"
+    return "set" if get_api_key(provider) else "missing"
+
+
+def stored_api_keys() -> list[str]:
+    """The AI services with a key in the Keychain."""
+    return [p for p in providers.PROVIDERS if api_key_status(p) == "set"]
+
+
+def delete_api_key(provider: str) -> None:
+    import keyring
+    import keyring.errors
+    try:
+        keyring.delete_password(SERVICE, _account(provider))
+    except keyring.errors.PasswordDeleteError:
+        pass                                     # there was none
+    with _key_lock:
+        _cached_keys[provider] = None
 
 
 def get_openalex_key() -> str | None:
@@ -95,29 +124,10 @@ def openalex_status() -> str:
 
 
 def invalidate_cache() -> None:
-    global _cached_key, _cached_openalex
+    global _cached_openalex
     with _key_lock:
-        _cached_key = _cached_openalex = _UNSET
-
-
-def problem_with(key: str) -> str | None:
-    """Why this key cannot be used, or None if Anthropic accepts it. Asks for
-    the model's description: free, and it only succeeds with a valid key."""
-    import anthropic
-
-    from . import llm
-
-    key = key.strip()
-    if not key.startswith("sk-ant-") or any(c.isspace() for c in key):
-        return "that does not look like an Anthropic API key (it starts with sk-ant-)"
-    try:
-        with anthropic.Anthropic(api_key=key) as api:
-            api.models.retrieve(llm.MODEL)
-    except anthropic.AuthenticationError:
-        return "Anthropic rejected that key"
-    except anthropic.APIConnectionError:
-        return "could not reach Anthropic to check the key; try again"
-    return None
+        _cached_keys.clear()
+        _cached_openalex = _UNSET
 
 
 def problem_with_openalex(key: str) -> str | None:

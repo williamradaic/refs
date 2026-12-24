@@ -63,7 +63,7 @@ If you stop using `refs` tomorrow, every PDF has a clean filename, every note is
 ### 4. The reliability rule: *the model never authors a bibliographic fact*
 LLMs are great at reading messy PDF title pages and summarizing papers, and terrible at hallucinating DOIs or page numbers. `refs` enforces a strict division of labor:
 1. **Local extraction** reads the text of the first three pages (or an image of page 1 for scans) and any printed identifiers (DOI, arXiv, NBER, SSRN, JSTOR).
-2. **Claude Haiku** transcribes what is printed, classifies the document kind, and writes a short summary and field/method tags. It is deliberately blind to the filename so the filename remains an independent check.
+2. **A small AI model** (Claude Haiku unless you choose [another](#choosing-the-ai-service)) transcribes what is printed, classifies the document kind, and writes a short summary and field/method tags. It is deliberately blind to the filename so the filename remains an independent check.
 3. **Crossref & OpenAlex** supply the authoritative bibliographic record, accepted only if the title is at least 90% similar and at least half the printed authors match, selecting the right version by year. Without an API key, step 2 is skipped: a paper is identified only by a printed DOI, arXiv or NBER number whose registry record matches the title and an author at the top of the PDF, and it gets no summary or tags.
 4. **Explicit provenance**: Every paper carries a visible status mark (`■ verified`, `▣ confirmed`, `◧ extracted`, `! needs review`) so you always know how much to trust a citation before putting it in a draft.
 
@@ -87,14 +87,14 @@ Open any `#project` or `#course` from the sidebar to enter its dedicated workspa
 - **1-click PDF bookmarklet** (`/bookmarklet` → drag **+ refs** to your bookmarks bar): Works on both open PDFs (native browser PDFs, publisher viewers like Wiley/Econometrica, Chicago/JPE, T&F, AEA, OUP, ScienceDirect, SSRN, arXiv, NBER, signed CDNs, and library-proxy sessions) and article pages. It reads the PDF straight from your browser's own authenticated session/cache and uploads it directly into your library folder — no downloading to `~/Downloads`, no hitting Enter, resilient to COOP/CSP/popup blockers. On a paywalled article page with a **library proxy** configured in settings (e.g., `https://libproxy.berkeley.edu/login?qurl=`), it reopens the page through your proxy. A sticky *into* field remembers your target collection during a literature review.
 - **Quick add & drag-and-drop**: Press `a` (or run `refs add`) and paste a URL, DOI, arXiv ID, or NBER number; add `#collection` (Tab-completed, current term's courses first) to file immediately, or press `Shift+Enter` to also queue it. Drag PDFs onto the page (or drop them into your library folder from Finder/iPad/Dropbox) and the watcher picks them up automatically. Paywalled papers are saved as clean `no pdf` stubs that attach automatically once the PDF arrives.
 - **Online appendices**: An online appendix or journal supplement (*"Supplement to …"*, *"Online Appendix"*, *"Internet Appendix"*) is filed with its paper, marked `+appendix` in the list, and never counted as a copy, a version, or a paper of its own. `refs` recognises one from its first page and finds the paper it belongs to (saving that paper without a PDF if you do not have it yet). Add one yourself under *Appendices* in the overview tab (drop, choose, or paste a PDF link) or with `refs add <pdf> --appendix-of <paper>`; open it with `A`; and turn an existing entry into one with *appendix of…*. Your highlights in it are searchable through the paper.
-- **Resilient 3-stage batch importer** (*batch import* in the sidebar): Paste or drop a `.bib` file, a list of DOIs/URLs/arXiv/NBER IDs, or a plain-text syllabus reading list (with optional Claude parsing for messy syllabi):
+- **Resilient 3-stage batch importer** (*batch import* in the sidebar): Paste or drop a `.bib` file, a list of DOIs/URLs/arXiv/NBER IDs, or a plain-text syllabus reading list (with optional AI parsing for messy syllabi):
   1. **Parse** entries and section/week headings (into sub-collections).
   2. **Preview & reconcile** against your existing library and Crossref/OpenAlex first — papers you already own are matched and simply tagged into the target collection (zero duplicates).
   3. **Commit** immediately: entries a registry confirms are `verified`, the others stay as your file has them, marked `imported`. Your `.bib` file's citation keys are kept (as a second key when the paper is already in `refs`), so existing `\cite` commands keep working. Reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct PDFs) download in the background, while paywalled papers enter as clean `no pdf` stubs ready for batch proxy capture.
 - **Downloads & Course Inboxes** (*Review → downloads / inbox*): Scans `~/Downloads`, unindexed course folders, and course-site sync folders locally (for free) to separate real papers from receipts, tickets, and slides. Pull selected papers straight into the library with course/topic pre-filled (moving from `~/Downloads` or copying out of managed sync folders), and safely **trash** `~/Downloads` copies whose exact bytes are already in `refs`.
 
 ### 3-tier hybrid search
-Search starts instant and free, escalating to Claude only when needed:
+Search starts instant and free, escalating to the AI only when needed:
 
 ![Searching "inattention to taxes": local semantic search finds salience, optimal-taxation, and behavioral-welfare papers with no shared keywords](docs/screenshots/search.png)
 
@@ -102,7 +102,7 @@ Search starts instant and free, escalating to Claude only when needed:
 |---|---|---|
 | **Words (FTS5)** | Prefix-matches every word across title, authors, initials (`blp`), citekeys, project `.bib` keys, filenames, personal & auto tags, summaries, your notes, and **extracted PDF highlights**. Economics abbreviations (`IO`, `PF`, `RDD`, …) expand to their spelled-out fields. | Free |
 | **Meaning (local)** | On-device embedding model (`fastembed`) matches descriptions against titles, tags, summaries, notes, and highlights — so *"frozen desserts"* finds an ice-cream demand paper. | Free |
-| **Claude Haiku rerank** | Ranks ~40 local candidates and explains *why* each fits. Triggered only when you press Enter on a natural-language description and local results look unsure, or explicitly via `?` / `refs ask`. | ~$0.0005 (capped at \$1/mo) |
+| **AI rerank** | Ranks ~40 local candidates and explains *why* each fits. Triggered only when you press Enter on a natural-language description and local results look unsure, or explicitly via `?` / `refs ask`. | ~$0.0005 (capped at \$1/mo) |
 
 Combine free text with structured filters: `#collection` (or `collection:`), `course:`, `project:`, `term:`, `area:`, `in:`, `topic:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`.
 
@@ -126,7 +126,7 @@ Combine free text with structured filters: `#collection` (or `collection:`), `co
 
 ### Working-paper upgrades & library maintenance (`Review`)
 - **Working paper → published checker** (*Review → published* / `refs updates --check`): Re-queries Crossref and OpenAlex for your NBER, arXiv, SSRN, and draft papers (bypassing old cached misses) and surfaces verified journal publications. Accepting upgrades venue, year, volume, issue, pages, and DOI while keeping your citekey, collections, reading log, notes, PDF, and original working-paper provenance intact.
-- **Needs review, PDF re-read, merge & tags**: Fix metadata or fetch by DOI, re-read a single paper or a multi-selected batch with Claude and fresh registry lookups while preserving all user state, merge duplicate works (combining files, collections, and notes under the target citekey), add personal tags, and hide noisy auto-tags (restorable anytime).
+- **Needs review, PDF re-read, merge & tags**: Fix metadata or fetch by DOI, re-read a single paper or a multi-selected batch with the AI and fresh registry lookups while preserving all user state, merge duplicate works (combining files, collections, and notes under the target citekey), add personal tags, and hide noisy auto-tags (restorable anytime).
 - **Copies & renames**: *Copies* spots identical files, marked-up vs. clean copies, and working papers next to published versions, recommending which copy to keep (weighing your marks first, then version, location, and name) with one-click cleanup for safe sets. *Renames* proposes tidy canonical filenames (`surname-year-short-title.pdf`) with an undo journal (`u` / `refs rename --undo`).
 
 ### BibTeX, LaTeX & project `.bib` interoperability
@@ -149,10 +149,10 @@ Every paper in the list shows a status mark indicating how far to trust its bibl
 |---|---|---|
 | `■` | verified | A Crossref or OpenAlex record agrees with what is printed in the PDF |
 | `▣` | confirmed | You accepted, edited, or upgraded the record |
-| `◧` | extracted | No registry record; Claude's transcription of the opening pages (drafts, JMPs) |
+| `◧` | extracted | No registry record; the AI's transcription of the opening pages (drafts, JMPs) |
 | `!` | needs review | Something did not match cleanly; inspect under *Review → needs review* |
 | `·` | classified | Non-library item (slides, problem set, syllabus, etc.) |
-| `·` | confidential | In a `never sent to Claude` folder; read from printed identifiers only |
+| `·` | confidential | In a `never sent to the AI` folder; read from printed identifiers only |
 | `◆` | imported | From Zotero or a `.bib` file, and not checked against a registry |
 | `□` | no file | Metadata stub saved without a PDF yet |
 
@@ -160,7 +160,7 @@ Every paper in the list shows a status mark indicating how far to trust its bibl
 
 ## Install & First Run
 
-You need [uv](https://docs.astral.sh/uv/) (`brew install uv`). An [Anthropic API key](https://console.anthropic.com/settings/keys) is optional but recommended: with one, Claude reads every PDF and writes a summary and tags; without one, `refs` identifies the PDFs that print a DOI, arXiv or NBER number and lists the rest by file name. Obsidian is optional too.
+You need [uv](https://docs.astral.sh/uv/) (`brew install uv`). An API key for [Anthropic](https://console.anthropic.com/settings/keys), [OpenAI](https://platform.openai.com/api-keys), [Google](https://aistudio.google.com/apikey) or [OpenRouter](https://openrouter.ai/settings/keys) is optional but recommended: with one, the AI reads every PDF and writes a summary and tags; without one, `refs` identifies the PDFs that print a DOI, arXiv or NBER number and lists the rest by file name. Obsidian is optional too.
 
 ```sh
 uv tool install git+https://github.com/williamradaic/refs
@@ -180,9 +180,9 @@ On first run, the page walks you through six steps, seven if Zotero is on this M
 2. **Folders with papers**: A folder tree with PDF counts; tick the folders `refs` should watch. Term folders (`Fall 2026`, `2025-spring`) are detected automatically. If macOS does not let `refs` read a folder, the page says which one and how to allow it.
 3. **Quick-add / library folder**: Where newly added papers are stored and tidily named (created if new).
 4. **Zotero, once**: If you have a Zotero library, `refs` offers to bring in its references, collections, tags, notes, citation keys, PDFs, and the highlights and comments made in Zotero's own reader. PDFs that are only in Zotero can be copied into the quick-add folder, with your highlights drawn into the copies as ordinary annotations. PDFs already in your folders are not altered; `refs` lists their highlights with the paper. This is offered during setup only, and Zotero itself is never changed. Later, export a `.bib` file from Zotero and use *batch import*.
-5. **Private folders**: Exclude personal paperwork completely (`visa`, `taxes`, …) or mark confidential folders (`referee`, …) to index locally without ever sending text to Claude.
+5. **Private folders**: Exclude personal paperwork completely (`visa`, `taxes`, …) or mark confidential folders (`referee`, …) to index locally without ever sending text to an AI service.
 6. **Notes**: The folder for your notes: one in your Obsidian vault if you have one, otherwise a new folder in the library, or any other. Or leave notes off.
-7. **Identifying your papers**: Optionally store an Anthropic API key (in the macOS Keychain), and choose whether to identify all existing PDFs now (with a cost estimate), only new papers added from now on, or none.
+7. **Identifying your papers**: Optionally choose an AI service and store its API key (in the macOS Keychain), and choose whether to identify all existing PDFs now (with a cost estimate), only new papers added from now on, or none.
 
 PDFs that are not identified yet are listed by file name at the end of **all papers**, with a button to identify them.
 
@@ -208,6 +208,21 @@ Everything can be changed later under **settings** (`,`). Run `refs doctor` anyt
 
 ---
 
+## Choosing the AI service
+
+Under *settings → AI* you pick whose model reads your papers and ranks unsure searches, each on your own key:
+
+| Service | Model unless you name another | About, per PDF |
+| --- | --- | --- |
+| Claude (Anthropic) | `claude-haiku-5-5` | $0.001 |
+| OpenAI | `gpt-6-luna` | $0.001 |
+| Gemini (Google) | `gemini-3.5-flash-lite` | $0.004 |
+| OpenRouter | `google/gemma-4-26b-a4b-it` (open weights) | $0.0007 |
+
+- **Another model**: type its name. It must accept a JSON schema, and images if you have scanned PDFs. When `refs` does not know a model's price, it counts it at the service's highest, so the monthly limits stop too early rather than too late; OpenRouter reports what each call really cost.
+- **Privacy**: on Google's free tier, Google may use what it is sent to improve its products (not with billing on). `refs` asks OpenRouter to use only hosts that do not collect data.
+- **Effort**: how hard the model thinks, set apart for reading (`medium`) and searching (`low`). `refs compare` reads a sample of your verified papers at each level, scores them against the registries' records, and shows cost and time. It asks before spending and changes nothing in the library. `refs compare --model anthropic openai --effort low` compares services instead.
+
 ## Settings, Folder Rules, Costs & Privacy
 
 ### Settings
@@ -223,12 +238,12 @@ If you keep papers in existing course or project folders, `refs` also derives im
 | `material_dirs` | Folder names treated as course material (slides, handouts) rather than papers. |
 
 ### Costs & guardrails
-- **Reading new PDFs**: Sends only the text of the first three pages (an image of page 1 for scans) to Claude Haiku — roughly **$0.001 per paper**, billed to your own API key.
+- **Reading new PDFs**: Sends only the text of the first three pages (an image of page 1 for scans) to the AI service you chose, and to no other — roughly **$0.001 per paper** with Claude Haiku, billed to your own API key.
 - **AI search reranking**: Sends titles, authors, tags, and summaries of ~40 local candidates — roughly **$0.0005 per query**, cached locally.
 - **Spend caps & batch approval**: Automatic reading pauses at a monthly cap (**\$10/month** by default); AI search caps at **\$1/month**. Batches of more than 25 new PDFs wait for your confirmation (with an upfront cost estimate) before spending anything.
 
 ### Privacy & safety
-- **Never sent to AI**: Filenames, your notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to Claude*).
+- **Never sent to AI**: Filenames, your notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to the AI*).
 - **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
 - **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1` and uses a per-Mac token for the bookmarklet.
 - **Non-destructive file handling**: `refs` only renames files automatically in your quick-add/library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero.
@@ -240,7 +255,8 @@ If you keep papers in existing course or project folders, `refs` also derives im
 ```sh
 # Setup & health
 refs init                                  # interactive first-run setup
-refs setup-key                             # store Anthropic API key in Keychain
+refs setup-key                             # store an API key in Keychain (--provider openai, google, openrouter)
+refs compare                               # try effort levels on 20 of your papers, scored
 refs setup-key --openalex                  # optional free OpenAlex key: more searches a day
 refs doctor                                # check setup, folders, index, key, service
 refs service status                        # background service (install, restart, uninstall)
@@ -252,7 +268,7 @@ refs scan                                  # reconcile index with watched folder
 refs status                                # library summary and totals
 refs find blp                              # keyword + local semantic search
 refs find '#220a' kind:paper read:unread   # filter by collection, kind, reading state, ...
-refs ask IO paper on ice cream             # Claude Haiku rerank (~$0.0005)
+refs ask IO paper on ice cream             # AI rerank (~$0.0005)
 refs open blp                              # open best match in default PDF viewer
 refs path blp                              # print absolute path of best match
 
