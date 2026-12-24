@@ -7,6 +7,10 @@ not permitted" (EPERM). A program started at login, as `refs serve` is, is often
 refused without any question on the screen. So a refusal is never read as an
 empty folder: the walks (storage.py, onboarding.py) collect what they could not
 open here, and the page says so and how to allow it.
+
+macOS may also ask on the screen first. Until the question is answered, opening
+the folder does not fail: it waits, for as long as that takes. `answers` finds
+that out without making a page wait with it.
 """
 
 from __future__ import annotations
@@ -15,6 +19,8 @@ import errno
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 # Full Disk Access in System Settings. On a macOS that does not know the last
@@ -44,6 +50,35 @@ def check(folder: Path, name: str) -> dict | None:
         return None
     except OSError as error:
         return refusal(name, error)
+
+
+# Folders being opened to see whether they answer: path -> (when it began, done).
+_opening: dict[str, tuple[float, threading.Event]] = {}
+_opening_lock = threading.Lock()
+
+
+def answers(folder: Path, seconds: float = 0.5) -> bool:
+    """Does opening this folder give an answer (its contents or a refusal)
+    within `seconds`? False while macOS holds it back, as it does while its
+    permission question is on the screen. However often this is asked, one
+    thread per folder waits; a folder already waiting that long gets False at once."""
+    path = str(folder)
+
+    def look() -> None:
+        try:
+            check(folder, path)
+        finally:
+            with _opening_lock:
+                del _opening[path]
+            done.set()
+
+    with _opening_lock:
+        if path in _opening:
+            began, done = _opening[path]
+        else:
+            began, done = _opening[path] = (time.monotonic(), threading.Event())
+            threading.Thread(target=look, daemon=True).start()
+    return done.wait(max(0.0, began + seconds - time.monotonic()))
 
 
 def program() -> str:

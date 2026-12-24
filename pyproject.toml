@@ -12,12 +12,14 @@ requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.8.0",
     "fastapi>=0.162.5",
-    "fastembed>=0.9.1",
     "httpx>=0.28.1",
     "keyring>=25.7.0",
     "numpy>=2.5.4",
-    "pymupdf>=2.1",
+    # PyMuPDF 2 also installs its layout package and onnxruntime, which refs does
+    # not use and which come late to a new Python (none for 3.15 in December 2026).
+    "pymupdf>=1.28.2,<2",
     "rapidfuzz>=3.14.6",
+    "tokenizers>=0.23.3,<1",       # 1.0 has another interface (bert.py)
     "tomlkit>=0.15.2",
     "uvicorn>=0.54.0",
     "watchdog>=7.1.0",

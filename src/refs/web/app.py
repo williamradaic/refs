@@ -499,9 +499,12 @@ def create_app(watch: bool = False) -> FastAPI:
                 inbox_warming.release()
         threading.Thread(target=run, daemon=True).start()
 
-    def downloads_waiting(conn) -> int | None:
-        if downloads.folder(cfg) is None:
+    def downloads_waiting(conn) -> int | str | None:
+        where = downloads.folder(cfg)
+        if where is None:
             return None
+        if not access.answers(where):             # macOS is asking: the other counts do not wait for it
+            return "waiting"
         count, unseen = downloads.waiting(cfg, conn)
         if unseen:
             warm_downloads()
@@ -555,7 +558,8 @@ def create_app(watch: bool = False) -> FastAPI:
                     "renames": len(rename.plan(cfg, conn, everything, all_works)[0]),
                     "copies": len(organize.copies(cfg, conn, items=everything)),
                     # PDFs in Downloads that look like papers and are not in refs
-                    # (None = no Downloads folder: the entry is hidden).
+                    # (None = no Downloads folder: the entry is hidden;
+                    # "waiting" = macOS has not let refs open it yet, nor refused).
                     "downloads": downloads_waiting(conn),
                     # Papers in inbox and shared folders the library lacks (None:
                     # neither kind of folder is set, so the entry is hidden).
@@ -1424,6 +1428,7 @@ def create_app(watch: bool = False) -> FastAPI:
         with db() as conn:
             found = downloads.listing(cfg, conn)
         return found | {"setting": str(cfg.downloads_folder or ""), "dump": cfg.dump,
+                        "program": access.program(),                 # what macOS must allow
                         "where": settings._home(found["folder"]) if found["folder"] else ""}
 
     @app.post("/api/downloads/take")

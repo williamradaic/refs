@@ -6,6 +6,9 @@
 git clone https://github.com/williamradaic/refs && cd refs
 uv sync                                  # .venv with the dev tools
 uv run pytest                            # the tests (no network, no real library)
+uv run --isolated --no-project --with-editable . --with pytest pytest
+                                         # the same with the newest dependencies: what `uv tool install`
+                                         # gives people, as it does not read uv.lock
 uv tool install --editable . --force     # the `refs` command, running this checkout
 ```
 
@@ -62,6 +65,7 @@ select the view). Never capture your real library for them.
 | `access.py` | folders macOS or file permissions keep refs out of: telling that from an empty folder, and what to do about it |
 | `storage.py`, `scan.py` | walk the watched folders, hash, reconcile with the index |
 | `index.py`, `embed.py` | the SQLite index (a rebuildable cache) and semantic search |
+| `bert.py` | the search model: downloading it, and running it with numpy (no inference package, whose Python and macOS versions would limit refs') |
 | `extract.py`, `llm.py`, `resolve.py`, `pipeline.py` | reading a PDF: text and identifiers, Claude Haiku's transcription, registry lookup, status |
 | `works.py`, `records.py` | works (one per paper) and read records, the JSON files kept in the library |
 | `appendices.py` | online appendices: recognising one, finding its paper, attaching and detaching by hand |
@@ -139,7 +143,7 @@ is already a work by itself is left there, and the page offers to attach it.
 |---|---|
 | Settings | `~/.config/refs/config.toml` (`.bak` = the version before the last save) |
 | Index (rebuildable cache), search vectors, Haiku answers, reading ledger | `~/Library/Application Support/refs/index.db` |
-| Search model (about 70 MB, downloaded once), registry cache | `~/Library/Caches/refs/` |
+| Search model (about 130 MB, downloaded once), registry cache | `~/Library/Caches/refs/` |
 | Works, read records, rename journal, `review.json`, `collections.json`, `library.bib`, annotation backups (synced) | `<library>/<state_dir>/`, `.refs/` by default |
 | Reading notes | `<notes_folder>/<citekey>.md` (`obsidian_vault` and `obsidian_folder` in older settings files are still read) |
 | Anthropic key, OpenAlex key (optional) | macOS Keychain, item `refs` |
@@ -212,7 +216,9 @@ the bookmarklet does the reading in the page: the `citation_*` meta tags, and
 `fetch` of `citation_pdf_url` with your cookies (same site only; a PDF that
 redirects to another site, as OUP's does, is refused by the browser). It
 opens `/capture` and hands the result over with `postMessage` once that window
-says it is ready. `/api/capture` starts `refs add` at once only with the key
+says it is ready. Only when the window does not answer (a blocked popup, or a
+site that cuts the link) does the page send the PDF to refs itself, and then
+Chrome first asks to allow local network access. `/api/capture` starts `refs add` at once only with the key
 built into the bookmarklet (`capture.token`, one per Mac, next to the index):
 any website can open the window, none can read your bookmarks. Without the key,
 or without a message (a site whose Cross-Origin-Opener-Policy cuts the link),

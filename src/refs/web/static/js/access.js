@@ -9,6 +9,14 @@ export function blockedHtml(blocked, program, { library = "", retry = true } = {
   const names = blocked.slice(0, 5).map((b) => `<b>${esc(b.path || library)}</b>`).join(", ")
     + (blocked.length > 5 ? ` and ${blocked.length - 5} more` : "");
   const again = retry ? `<button class="act" data-access="retry">look again</button>` : "";
+  if (blocked.every((b) => b.by === "waiting")) {
+    return `<div class="blocked waiting"><p>Waiting for macOS to open ${names}.</p>
+      <p class="where">macOS is probably asking on this Mac's screen whether refs may read this folder. The question
+        names the program that runs refs:</p>
+      <p class="path">${esc(program)}</p>
+      <p class="where">Allow it to see the PDFs in there. If you don't, the rest of refs works the same.
+        This page goes on by itself once you have answered.</p></div>`;
+  }
   if (!blocked.some((b) => b.by === "macos")) {
     return `<div class="blocked"><p class="bad">refs cannot read ${names} (${esc(blocked[0].why)}).</p>
       <p class="where">What is in there is not counted or listed. Check the permissions in Finder (Get Info).</p>
