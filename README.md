@@ -2,7 +2,7 @@
 
 A local-first, research-first reference manager for macOS that sits on top of the folders you already sync — Dropbox, iCloud Drive, Google Drive, OneDrive, or any local directory.
 
-`refs` gives you one clean library folder for your PDFs, flexible project and course collections (including shared coauthor folders), registry-verified metadata, hybrid keyword + local semantic + LLM search, searchable PDF highlights synced to Obsidian, LaTeX/BibTeX workflows, and native support for coding agents (Claude Code, Codex).
+`refs` gives you one clean library folder for your PDFs, flexible project and course collections (including shared coauthor folders), registry-verified metadata, hybrid keyword + local semantic + LLM search, Markdown notes in any folder (Obsidian included), searchable PDF highlights, LaTeX/BibTeX workflows, and native support for coding agents (Claude Code, Codex).
 
 - **Your files stay yours**: plain PDFs on disk, human-readable JSON records synced alongside them, a rebuildable local index, and a live `library.bib` export. Zero lock-in.
 - **Research-first workspaces**: every project and course gets its own workspace with reading progress, status filters, BibTeX append, batch import, and shared coauthor folder sync.
@@ -50,10 +50,10 @@ Folders still play two explicit roles where they actually help:
 |---|---|---|
 | **Your PDFs** | Your library folder (Dropbox, iCloud, etc.) | Plain files you can open in Preview, annotate on an iPad, or browse in Finder. |
 | **Synced records** | `<library>/.refs/` | Small, versioned JSON files per work (`works/`), read records, `collections.json`, undo journal, annotation backups, and a continuously updated `library.bib`. Syncs across Macs; older versions never overwrite newer schemas. |
-| **Reading notes** | Your Obsidian vault (`<citekey>.md`) | Standard Markdown with YAML front matter. |
+| **Reading notes** | Any folder you choose, such as one in an Obsidian vault (`<citekey>.md`) | Standard Markdown with YAML front matter. |
 | **Local index** | `~/Library/Application Support/refs/index.db` | Fast SQLite FTS5 index, semantic vectors, cached highlights, and reading ledger — purely a rebuildable cache. |
 
-If you stop using `refs` tomorrow, every PDF has a clean filename, every note is plain Markdown in Obsidian, and `library.bib` carries your full library with JabRef/Zotero-compatible `file` and `keywords` (collections) fields.
+If you stop using `refs` tomorrow, every PDF has a clean filename, every note is a plain Markdown file, and `library.bib` carries your full library with JabRef/Zotero-compatible `file` and `keywords` (collections) fields.
 
 ### 3. Content-addressed files vs. intellectual works
 `refs` distinguishes a **file** (identified by its SHA-256 content hash and disk inode) from a **work** (one intellectual paper with a permanent, immutable citekey).
@@ -100,7 +100,7 @@ Search starts instant and free, escalating to Claude only when needed:
 
 | Tier | What it searches | Cost |
 |---|---|---|
-| **Words (FTS5)** | Prefix-matches every word across title, authors, initials (`blp`), citekeys, project `.bib` keys, filenames, personal & auto tags, summaries, Obsidian notes, and **extracted PDF highlights**. Economics abbreviations (`IO`, `PF`, `RDD`, …) expand to their spelled-out fields. | Free |
+| **Words (FTS5)** | Prefix-matches every word across title, authors, initials (`blp`), citekeys, project `.bib` keys, filenames, personal & auto tags, summaries, your notes, and **extracted PDF highlights**. Economics abbreviations (`IO`, `PF`, `RDD`, …) expand to their spelled-out fields. | Free |
 | **Meaning (local)** | On-device embedding model (`fastembed`) matches descriptions against titles, tags, summaries, notes, and highlights — so *"frozen desserts"* finds an ice-cream demand paper. | Free |
 | **Claude Haiku rerank** | Ranks ~40 local candidates and explains *why* each fits. Triggered only when you press Enter on a natural-language description and local results look unsure, or explicitly via `?` / `refs ask`. | ~$0.0005 (capped at \$1/mo) |
 
@@ -112,12 +112,13 @@ Combine free text with structured filters: `#collection` (or `collection:`), `co
 - **Reading queue with intent**: Press `q` to toggle the queue, or `Q` to queue with a 1-line reason (*"why did I queue this?"*). Tie queued papers to a collection (`--for`), pin top priorities to **★ up next**, and let papers leave the queue automatically once read.
 - **Standalone searchable PDF highlights**: `refs` extracts the actual text you highlighted and the margin comments you wrote (cached per PDF content hash), indexes them into both keyword and semantic search, and displays them with page numbers and highlight colors in the detail pane (`refs highlights <query>`).
 
-### Deep Obsidian integration
-- **Stable citekey notes (`n`)**: One Markdown file per work (`<vault>/<folder>/<citekey>.md`), so `[[citekey]]` links cleanly from anywhere in your vault. Notes include an `Author (Year)` alias for Obsidian autocomplete.
-- **Safe concurrent editing**: Edit notes directly in `refs`; saves check a byte hash of the file first and write atomically via a temporary file so concurrent edits in Obsidian are never overwritten.
+### Markdown notes, with or without Obsidian
+- **Any folder**: Notes are Markdown files in the folder you choose under Settings, for whatever editor you use (*open file* opens a note in the Mac's editor for `.md` files). In a folder inside an Obsidian vault, notes open in Obsidian instead, and links are found across the whole vault.
+- **Stable citekey notes (`n`)**: One Markdown file per work (`<notes folder>/<citekey>.md`), so `[[citekey]]` or `[text](citekey.md)` keeps pointing to the paper. Notes include an `Author (Year)` alias for Obsidian autocomplete.
+- **Safe concurrent editing**: Edit notes directly in `refs`; saves check a byte hash of the file first and write atomically via a temporary file so concurrent edits in Obsidian or another editor are never overwritten.
 - **Idempotent highlight pull**: Click **pull into note** (or run `refs highlights <query> --to-note`) to insert or refresh a delimited `<!-- refs:highlights:start --> … <!-- refs:highlights:end -->` Markdown block without touching your own writing.
-- **Managed front-matter sync**: Keeps `refs`-managed YAML properties (`title`, `authors`, `year`, `venue`, `doi`, `citekey`, `collections`, `read_status`, `aliases`) up to date while preserving every custom property and comment you add in Obsidian.
-- **Vault backlinks**: The detail pane lists every other note in your Obsidian vault that links to `[[citekey]]`, with one-click `obsidian://` links.
+- **Managed front-matter sync**: Keeps `refs`-managed YAML properties (`title`, `authors`, `year`, `venue`, `doi`, `citekey`, `collections`, `read_status`, `aliases`) up to date while preserving every custom property and comment you add.
+- **Backlinks**: The detail pane lists every other note that links to the paper, from the whole Obsidian vault or from the notes folder and the folders in it. Click one to open it.
 
 ### Shared coauthor folders & annotation sync
 - **Shared project collections** (`--shared`, shown with `⇄`): Adding a paper copies its PDF into the shared Dropbox folder for coauthors; PDFs a coauthor adds surface in **Inbox** ready to copy into your library; removing a paper from the collection asks before trashing the shared copy. Recorded library + shared copies stay out of the Copies review.
@@ -180,7 +181,7 @@ On first run, the page walks you through six steps, seven if Zotero is on this M
 3. **Quick-add / library folder**: Where newly added papers are stored and tidily named (created if new).
 4. **Zotero, once**: If you have a Zotero library, `refs` offers to bring in its references, collections, tags, notes, citation keys, PDFs, and the highlights and comments made in Zotero's own reader. PDFs that are only in Zotero can be copied into the quick-add folder, with your highlights drawn into the copies as ordinary annotations. PDFs already in your folders are not altered; `refs` lists their highlights with the paper. This is offered during setup only, and Zotero itself is never changed. Later, export a `.bib` file from Zotero and use *batch import*.
 5. **Private folders**: Exclude personal paperwork completely (`visa`, `taxes`, …) or mark confidential folders (`referee`, …) to index locally without ever sending text to Claude.
-6. **Notes**: Select an Obsidian vault for reading notes, or leave notes off.
+6. **Notes**: The folder for your notes: one in your Obsidian vault if you have one, otherwise a new folder in the library, or any other. Or leave notes off.
 7. **Identifying your papers**: Optionally store an Anthropic API key (in the macOS Keychain), and choose whether to identify all existing PDFs now (with a cost estimate), only new papers added from now on, or none.
 
 PDFs that are not identified yet are listed by file name at the end of **all papers**, with a button to identify them.
@@ -195,7 +196,7 @@ Everything can be changed later under **settings** (`,`). Run `refs doctor` anyt
 |---|---|---|---|
 | `j` / `k` | Move down / up (`g` / `G` top / bottom) | `r` | Cycle reading status (`unread → reading → skimmed → read`) |
 | `/` | Focus search (`Esc` clears) | `q` / `Q` | Toggle queue / queue with a 1-line reason |
-| `⏎` / `o` | Open PDF in browser tab (`p` Preview, `f` Finder, `A` its appendix) | `n` | Edit reading note (Obsidian) |
+| `⏎` / `o` | Open PDF in browser tab (`p` Preview, `f` Finder, `A` its appendix) | `n` | Edit reading note |
 | `a` | Add a paper (`Shift+Enter` also queues) | `y` / `b` / `c` | Copy citekey (project key first) / BibTeX / finished citation |
 | `#` | Add paper or selection to a collection | `x` / `⌘A` | Multi-select rows (selection persists across searches) |
 | `F` / `C` / `u` | File to folder / Copy to folder / Undo | `.` | Context menu for paper or selection |
@@ -227,7 +228,7 @@ If you keep papers in existing course or project folders, `refs` also derives im
 - **Spend caps & batch approval**: Automatic reading pauses at a monthly cap (**\$10/month** by default); AI search caps at **\$1/month**. Batches of more than 25 new PDFs wait for your confirmation (with an upfront cost estimate) before spending anything.
 
 ### Privacy & safety
-- **Never sent to AI**: Filenames, your Obsidian notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to Claude*).
+- **Never sent to AI**: Filenames, your notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to Claude*).
 - **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
 - **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1` and uses a per-Mac token for the bookmarklet.
 - **Non-destructive file handling**: `refs` only renames files automatically in your quick-add/library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero.
@@ -259,7 +260,7 @@ refs path blp                              # print absolute path of best match
 refs add w32515 --to bets --queue          # add NBER/arXiv/DOI/URL/PDF into collection & queue
 refs queue                                 # list reading queue (use `refs queue blp --next --note "..."`)
 refs wanted                                # papers saved as stubs without a PDF yet
-refs highlights blp --to-note              # extract PDF highlights (and pull into Obsidian note)
+refs highlights blp --to-note              # extract PDF highlights (and pull into its note)
 refs updates --check                       # check working papers for published journal versions
 
 # Projects, courses & shared folders
@@ -285,7 +286,7 @@ Add `--json` to `find`, `ask`, `status`, `contexts`, `collection`, `dupes`, `sca
 
 ## Troubleshooting & Removal
 
-- Run `refs doctor` to diagnose settings, folders, index, Keychain key, budget, Obsidian vault, local search model, and background service. Its output never names a paper or prints your API key, so it is safe to share when reporting an issue.
+- Run `refs doctor` to diagnose settings, folders, index, Keychain key, budget, notes folder, local search model, and background service. Its output never names a paper or prints your API key, so it is safe to share when reporting an issue.
 - If `refs` says macOS is not letting it read a folder, open System Settings → Privacy & Security → Full Disk Access, add the program named in the message (also printed by `refs doctor`), then run `refs service restart`. Full Disk Access lets that program read all your files, so take it off the list if you stop using `refs`.
 - Background service logs live at `~/Library/Logs/refs.log`.
 - To remove `refs` from your Mac:
@@ -293,7 +294,7 @@ Add `--json` to `find`, `ask`, `status`, `contexts`, `collection`, `dupes`, `sca
   refs uninstall               # removes service, index, caches, log, settings, Keychain key
   uv tool uninstall refs       # removes the CLI binary
   ```
-  Pass `--keep-settings` or `--keep-key` to preserve those. Your PDFs, Obsidian notes, and `.refs/` records inside your library folder are always left untouched so a reinstall picks up where you left off.
+  Pass `--keep-settings` or `--keep-key` to preserve those. Your PDFs, notes, and `.refs/` records inside your library folder are always left untouched so a reinstall picks up where you left off.
 
 ---
 

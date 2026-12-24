@@ -7,8 +7,8 @@ place instead of rewriting it), and the previous version is kept next to it as
 config.toml.bak.
 
 Every change is checked before anything is written: each value on its own
-(a watched folder must exist inside the library folder, a vault must be an
-Obsidian vault), then the whole file, by loading it exactly as refs will.
+(a watched folder must exist inside the library folder, the notes folder
+must be somewhere that exists), then the whole file, by loading it exactly as refs will.
 
 The lists that keep files away from the app (exclude_paths, ignore_dirs,
 no_llm, no_rename) only ever add to the built-in defaults, so the page shows
@@ -27,7 +27,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import config
+from . import config, notes
 
 HEADER = """\
 # refs settings. Only the keys set here override the defaults in
@@ -46,7 +46,7 @@ class Field:
     group: str
     label: str
     help: str
-    kind: str        # library | folders | folder | local | names | globs | rules | vault | text | number | choice | authors
+    kind: str        # library | folders | folder | local | names | globs | rules | notes | text | number | choice | authors
     choices: list[str] = field(default_factory=list)
     placeholder: str = ""
 
@@ -96,10 +96,10 @@ FIELDS = [
     Field("material_dirs", "Courses and projects", "Course-material folders", kind="names",
           placeholder="e.g. canvas-sync",
           help="Folder names whose PDFs are slides and handouts, not papers."),
-    Field("obsidian_vault", "Notes", "Obsidian vault", kind="vault",
-          help="Reading notes are Markdown files in this vault. None = notes are off."),
-    Field("obsidian_folder", "Notes", "Folder in the vault", kind="text", placeholder="refs",
-          help="One note per paper, named by its citekey."),
+    Field("notes_folder", "Notes", "Notes folder", kind="notes", placeholder="e.g. ~/Documents/paper-notes",
+          help="Reading notes are Markdown files in this folder on this Mac, one per paper, named by "
+               "its citekey. Any folder works, created if new; in one inside an Obsidian vault, notes "
+               "also open in Obsidian. Changing it does not move the notes you have. Empty = notes are off."),
     Field("annotation_authors", "Reading status", "Annotation names that are you", kind="authors",
           help="Your highlights and notes in a PDF mark it as being read; marks by anyone else "
                "(an instructor's) do not count. Preview writes your Mac account name, iPad apps "
@@ -150,7 +150,7 @@ def _value(cfg: config.Config, key: str):
         return [v for v in value if str(v).lower() not in builtin]
     if key == "dropbox_root":
         return _home(value)
-    if key in {"obsidian_vault", "downloads_folder"}:
+    if key in {"notes_folder", "downloads_folder"}:
         return _home(value) if value else ""
     if isinstance(value, frozenset):
         return sorted(value)
@@ -167,7 +167,7 @@ def current(cfg: config.Config | None = None, path: Path | None = None) -> dict:
         "not_set_up": config.not_set_up(cfg),
         "api_key": api_key_status(),
         "openalex": openalex(),
-        "vaults": obsidian_vaults(),
+        "notes_folders": [f"{v}/{NOTES_IN_VAULT}" for v in obsidian_vaults()],
         "fields": [{**asdict(f), "value": _value(cfg, f.key),
                     "builtin": list(config.DEFAULTS[f.key]) if f.key in config.PROTECTIVE else []}
                    for f in FIELDS],
@@ -191,6 +191,16 @@ def openalex() -> dict:
     left = resolve.blocked_for(resolve.OPENALEX)
     return {"key": keys.openalex_status(), "page": keys.OPENALEX_PAGE,
             "limited_until": round(time.time() + left) if left else None}
+
+
+# The folder for notes suggested inside an Obsidian vault, so they stay apart.
+NOTES_IN_VAULT = "refs"
+
+
+def notes_folder_in(chosen: Path) -> Path:
+    """The notes folder for a folder picked in the dialog: for a vault itself,
+    a folder in it."""
+    return chosen / NOTES_IN_VAULT if (chosen / ".obsidian").is_dir() else chosen
 
 
 def obsidian_vaults() -> list[str]:
@@ -258,14 +268,19 @@ def normalize(key: str, value, root: Path):
     if kind == "authors":
         return _strings(key, value)              # "" is allowed: marks with no author
 
-    if kind == "vault":
+    if kind == "notes":                          # (save() creates it if new)
         text = str(value).strip()
         if not text:
             return ""                            # notes off
-        folder = Path(text).expanduser()
-        if not (folder / ".obsidian").is_dir():
-            raise SettingError(key, f"{text} is not an Obsidian vault (it has no .obsidian folder)")
-        return _home(folder.resolve())
+        if not text.startswith(("/", "~")):
+            raise SettingError(key, f"give the notes folder in full, like ~/Documents/{text}")
+        folder = Path(text).expanduser().resolve()
+        # A new folder goes in one that exists: a longer missing path is a typo.
+        if not folder.is_dir() and not folder.parent.is_dir() and notes.vault_of(folder) is None:
+            raise SettingError(key, f"there is no folder {_home(folder.parent)} to make the notes folder in")
+        if folder.exists() and not folder.is_dir():
+            raise SettingError(key, f"{text} is not a folder")
+        return _home(folder)
 
     if kind == "local":                          # a folder on this Mac, outside the library
         text = str(value).strip()
@@ -293,8 +308,6 @@ def normalize(key: str, value, root: Path):
         return value
 
     text = str(value).strip()                    # kind == "text"
-    if key == "obsidian_folder":
-        text = text.strip("/") or "refs"
     if key == "library_proxy" and text and not text.lower().startswith("https://"):
         raise SettingError(key, "a proxy address starts with https://")
     if key == "contact_email" and text and "@" not in text:
@@ -358,6 +371,9 @@ def save(changes: dict, path: Path | None = None) -> config.Config:
         raise SettingError(None, f"{_home(path)} cannot be read ({error}); fix it by hand first") from None
     for key, value in clean.items():
         document[key] = _toml(value)
+    if "notes_folder" in clean:                  # what older versions had instead
+        for key in ("obsidian_vault", "obsidian_folder"):
+            document.pop(key, None)
     new_text = tomlkit.dumps(document)
 
     # The whole file, loaded in memory exactly as refs will load it (layout names, rules).
@@ -365,6 +381,13 @@ def save(changes: dict, path: Path | None = None) -> config.Config:
         after = config.from_toml_text(new_text)
     except SystemExit as error:
         raise SettingError(None, str(error).removeprefix("config.toml: ")) from None
+
+    # Made before saving, so that a place refs may not write to is refused.
+    if clean.get("notes_folder"):
+        try:
+            after.notes_folder.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise SettingError("notes_folder", f"the notes folder cannot be made ({error.strerror})") from None
 
     # Keep the previous version, then swap the new file in (never half-written).
     path.parent.mkdir(parents=True, exist_ok=True)

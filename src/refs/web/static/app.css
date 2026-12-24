@@ -585,7 +585,7 @@ header { position: relative; }
 .chip.atag .act { opacity: 0.35; }
 .chip.atag:hover .act { opacity: 1; }
 
-/* --- PDF highlights & Obsidian backlinks ----------------------------------------------- */
+/* --- PDF highlights & backlinks between notes ------------------------------------------ */
 .backlinks { margin-top: 6px; font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
 .hlbox { margin-top: 2px; }
 .hlbox > summary { cursor: pointer; font-size: 12px; user-select: none; }

@@ -143,9 +143,9 @@ class Watcher:
         # by every pass, so watching them would loop) and excluded paths.
         skip = [os.path.join(root, rel) for rel in [cfg.state_dir, *cfg.exclude_paths, *cfg.inboxes]]
         skip_prefixes = tuple((s, s + os.sep) for s in skip)
-        # Reading notes (in the Obsidian vault, outside Dropbox): an edited note
+        # Reading notes (usually outside the watched folders): an edited note
         # changes what search finds, so it too starts a pass.
-        # None when no vault is set (notes off): then no note path is relevant.
+        # None when notes are off: then no note path is relevant.
         notes_dir = notes.folder(cfg)
         notes_str = str(notes_dir) if notes_dir else None
         notes_prefix = (notes_str + os.sep) if notes_str else None
@@ -202,10 +202,12 @@ class Watcher:
             skip_prefixes = self._skip_prefixes
             ignore_dirs = self.cfg.ignore_dirs
         if notes_prefix and path.startswith(notes_prefix):
-            if is_directory:
-                return False
             name = os.path.basename(path)
-            return name.endswith(".md") and not name.startswith(".")
+            if not is_directory and name.endswith(".md"):
+                return not name.startswith(".")
+            # Anything else counts only if the notes share a folder with PDFs.
+            if not self.cfg.is_watched(os.path.relpath(path, self.cfg.dropbox_root)):
+                return False
         if not is_directory:
             name = os.path.basename(path)
             if not name.lower().endswith(".pdf") or name.startswith("._"):

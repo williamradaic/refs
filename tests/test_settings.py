@@ -84,7 +84,9 @@ def test_bad_values_are_refused_and_nothing_is_written(lib):
     for change, message in [
         ({"contexts": ["Classes/{semester}"]}, "unknown placeholder"),
         ({"layout": "law"}, "must be one of"),
-        ({"obsidian_vault": str(lib.root)}, "not an Obsidian vault"),
+        ({"notes_folder": str(lib.root / "no" / "such")}, "there is no folder"),
+        ({"notes_folder": "paper-notes"}, "in full"),
+        ({"notes_folder": str(lib.path)}, "not a folder"),
         ({"ask_monthly_cap": -1}, "0 or more"),
         ({"no_rename": ["a/b"]}, "without slashes"),
         ({"index_db": "/tmp/x"}, "cannot be changed here"),
@@ -94,13 +96,26 @@ def test_bad_values_are_refused_and_nothing_is_written(lib):
     assert lib.path.read_text() == ORIGINAL
 
 
-def test_vault_and_dump(lib, tmp_path):
-    vault = tmp_path / "Notes"
-    (vault / ".obsidian").mkdir(parents=True)
-    cfg = settings.save({"obsidian_vault": str(vault), "dump": "to-read"})
-    assert cfg.obsidian_vault == vault.resolve()
-    assert (lib.root / "to-read").is_dir()               # created for you
-    assert settings.save({"obsidian_vault": ""}).obsidian_vault is None
+def test_notes_folder_and_dump(lib, tmp_path):
+    folder = tmp_path / "Paper notes"
+    cfg = settings.save({"notes_folder": str(folder), "dump": "to-read"})
+    assert cfg.notes_folder == folder.resolve()
+    assert folder.is_dir() and (lib.root / "to-read").is_dir()               # created for you
+    assert settings.save({"notes_folder": ""}).notes_folder is None
+    # Inside a vault, the folders on the way are made too.
+    (tmp_path / "Vault" / ".obsidian").mkdir(parents=True)
+    assert settings.save({"notes_folder": str(tmp_path / "Vault" / "phd" / "refs")}).notes_folder.is_dir()
+    # The vault itself, picked in the dialog, means a folder in it.
+    assert settings.notes_folder_in(tmp_path / "Vault") == tmp_path / "Vault" / "refs"
+    assert settings.notes_folder_in(folder) == folder
+
+
+def test_older_vault_settings_are_kept_until_the_folder_is_changed(lib, tmp_path):
+    lib.path.write_text(ORIGINAL + f'obsidian_vault = "{tmp_path}/v"\nobsidian_folder = "phd"\n')
+    assert settings.save({"dump": "inbox"}).notes_folder == tmp_path / "v" / "phd"
+    assert "obsidian_vault" in lib.path.read_text()
+    assert settings.save({"notes_folder": str(tmp_path / "n")}).notes_folder == (tmp_path / "n").resolve()
+    assert "obsidian" not in lib.path.read_text()
 
 
 def test_rules_are_checked_against_the_whole_file(lib):
@@ -129,7 +144,7 @@ def test_annotation_authors_found_in_pdfs(lib, tmp_path):
 def test_api_saves_and_uses_new_settings_at_once(lib):
     client = TestClient(create_app())
     shown = client.get("/api/settings").json()
-    assert {f["key"] for f in shown["fields"]} >= {"roots", "dump", "obsidian_vault"}
+    assert {f["key"] for f in shown["fields"]} >= {"roots", "dump", "notes_folder"}
     # Changing anything needs the page's own header.
     assert client.post("/api/settings", json={"changes": {"dump": "inbox"}}).status_code == 403
     answer = client.post("/api/settings", json={"changes": {"dump": "inbox"}}, headers=H)

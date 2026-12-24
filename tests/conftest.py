@@ -62,8 +62,8 @@ def test_library_settings(monkeypatch, tmp_path, request):
         return
     for key, value in TEST_LIBRARY.items():
         monkeypatch.setitem(config.DEFAULTS, key, value)
-    # A throwaway Obsidian vault, never the real one.
-    monkeypatch.setitem(config.DEFAULTS, "obsidian_vault", str(tmp_path / "test-vault"))
+    # A throwaway folder for notes, never the real one.
+    monkeypatch.setitem(config.DEFAULTS, "notes_folder", str(tmp_path / "test-vault" / "refs"))
 
 
 @pytest.fixture(autouse=True)

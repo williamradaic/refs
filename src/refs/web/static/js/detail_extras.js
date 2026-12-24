@@ -1,5 +1,5 @@
 // Detail pane enhancements: 4-state reading strip + reading log, queue intent + up-next,
-// personal & model tags, PDF highlights panel, Obsidian backlinks, merge & remove.
+// personal & model tags, PDF highlights panel, backlinks from other notes, merge & remove.
 
 import { $, esc, get, post, say } from "./api.js";
 
@@ -77,7 +77,8 @@ export function tagsSectionHtml(work, item) {
 export function backlinksHtml(backlinks) {
   if (!backlinks?.length) return "";
   return `<div class="backlinks"><span class="badge">referenced in:</span> ` +
-    backlinks.map((b) => `<a class="tag" href="${esc(b.uri)}" title="${esc(b.file)}">[[${esc(b.title)}]]</a>`).join(" · ") +
+    backlinks.map((b) => (b.uri ? `<a class="tag" href="${esc(b.uri)}" title="${esc(b.file)}">[[${esc(b.title)}]]</a>`
+      : `<button class="act" data-note-open="${esc(b.open)}" title="open ${esc(b.file)}">${esc(b.title)}</button>`)).join(" · ") +
     `</div>`;
 }
 

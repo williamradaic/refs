@@ -3,7 +3,7 @@
 `reading.py` counts how many pages you marked; this module extracts the actual
 text you highlighted and the sticky/margin comments you wrote, caches them in
 `index.db` (keyed by PDF content hash, so each version is read once), feeds
-them into full-text and semantic search, and formats them for Obsidian notes.
+them into full-text and semantic search, and formats them for notes.
 """
 
 from __future__ import annotations
