@@ -117,6 +117,7 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
                 text=info.text if info.has_text else None,
                 image_png=image_png,
                 pages=info.pages, known_topics=known_topics or [],
+                fields=cfg.fields, methods=cfg.methods,
             )
         except Exception as error:             # API failure, refusal, cut-off output
             # The service's own errors are already sentences; others need their name.

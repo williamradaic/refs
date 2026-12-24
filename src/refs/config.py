@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
-from . import contexts, providers
+from . import contexts, providers, subjects
 
 
 def _macos_full_name() -> str:
@@ -97,6 +97,10 @@ DEFAULTS: dict = {
     # into a vector. Changing it re-embeds the library at the next scan (about
     # a minute). "BAAI/bge-base-en-v1.5" is the larger, somewhat better option.
     "embedding_model": "BAAI/bge-small-en-v1.5",
+    # The broad fields and the methods the model tags papers with (subjects.py has
+    # lists for other subjects). Papers already read keep the tags they have.
+    "fields": subjects.BY_NAME[subjects.DEFAULT].fields,
+    "methods": subjects.BY_NAME[subjects.DEFAULT].methods,
     # Whose model reads papers and ranks searches (providers.py): "anthropic",
     # "openai", "google" or "openrouter", on your own key for it.
     "ai_provider": providers.DEFAULT,
@@ -166,6 +170,8 @@ class Config:
     material_dirs: list[str] = field(default_factory=list)
     notes_folder: Path | None = None     # None = notes are off
     embedding_model: str = "BAAI/bge-small-en-v1.5"
+    fields: list[str] = field(default_factory=lambda: list(DEFAULTS["fields"]))
+    methods: list[str] = field(default_factory=lambda: list(DEFAULTS["methods"]))
     ai_provider: str = providers.DEFAULT
     ai_model: str = ""          # "" = the service's default (providers.py)
     read_effort: str = "low"
@@ -300,6 +306,8 @@ def _build(user: dict | None = None) -> Config:
         notes_folder=_notes_folder(settings, user or {}),
         auto_process=_choice(settings["auto_process"], "auto_process", {"all", "dump", "none"}),
         embedding_model=str(settings["embedding_model"]),
+        fields=_tags(settings, "fields"),
+        methods=_tags(settings, "methods"),
         ai_provider=_choice(settings["ai_provider"], "ai_provider", set(providers.PROVIDERS)),
         ai_model=str(settings["ai_model"]).strip(),
         read_effort=_choice(settings["read_effort"], "read_effort", set(providers.EFFORTS)),
@@ -394,6 +402,17 @@ def _rules(texts: list[str]) -> list[str]:
         except contexts.RuleError as error:
             raise SystemExit(f"config.toml: contexts: {error}.") from None
     return [str(text) for text in texts]
+
+
+def _tags(settings: dict, key: str) -> list[str]:
+    """The `fields` or `methods` list. A paper always has a field to go under."""
+    value = settings[key]
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise SystemExit(f"config.toml: {key} must be a list of names.")
+    names = subjects.clean(value)
+    if key == "fields" and not names:
+        raise SystemExit("config.toml: fields needs at least one name.")
+    return names
 
 
 def _choice(value: str, key: str, allowed: set[str]) -> str:

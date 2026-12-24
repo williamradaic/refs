@@ -3,7 +3,7 @@
 import { $, aiNote, clock, esc, get, post, say } from "./api.js";
 
 const settings = { data: null, draft: {}, error: null, authors: null };
-const LIST_KINDS = new Set(["folders", "names", "globs", "rules", "authors"]);
+const LIST_KINDS = new Set(["folders", "names", "globs", "rules", "authors", "tags"]);
 
 const sValue = (f) => (f.key in settings.draft ? settings.draft[f.key] : f.value);
 const sDirty = () => Object.keys(settings.draft).length > 0;
@@ -75,6 +75,7 @@ function sField(f) {
       <div class="adder"><input data-s-add="${esc(f.key)}" placeholder="${esc(f.placeholder || "add…")}"
         spellcheck="false" autocomplete="off">
       ${f.kind === "folders" ? choose("folders") : ""}
+      ${f.key === "fields" ? sSubjects() : ""}
       ${f.kind === "authors" ? `<button class="act" data-s-authors="1">find names in my PDFs</button>` : ""}</div>`;
     if (f.kind === "authors" && settings.authors) edit += sAuthors(value);
   } else {
@@ -87,6 +88,13 @@ function sField(f) {
     <div class="name">${esc(f.label)}${changed}</div>
     <div class="edit-it">${edit}</div>
     <p class="help">${esc(f.help)}</p>${bad}</div>`;
+}
+
+// Ready-made lists for a subject: they replace both lists on the page, unsaved.
+function sSubjects() {
+  return `<select data-s-subject="1" aria-label="Use a subject's fields and methods">
+    <option value="">use the lists for…</option>
+    ${settings.data.subjects.map((s) => `<option>${esc(s.name)}</option>`).join("")}</select>`;
 }
 
 function sAuthors(value) {
@@ -179,11 +187,13 @@ async function saveSettings(ctx) {
     $("list").querySelector(".has-bad")?.scrollIntoView({ block: "center" });
     return;
   }
+  const retagged = "fields" in settings.draft || "methods" in settings.draft;
   settings.data = answer;
   settings.draft = {};
   settings.error = null;
   drawSettings();
-  say("saved. Rescanning with the new settings …");
+  say(retagged ? "saved. New papers get the new tags; papers already read keep theirs" : "saved. Rescanning with the new settings …",
+    retagged ? 6000 : undefined);
   setTimeout(ctx.loadSidebar, 1500);
 }
 
@@ -193,6 +203,13 @@ function sAddTyped(input) {
   if (!text) return;
   const field = settings.data.fields.find((f) => f.key === key);
   input.value = "";
+  if (field.kind === "tags") {
+    const have = new Set(sValue(field).map((v) => v.toLowerCase()));
+    const names = text.split(",").map((v) => v.trim().replace(/\s+/g, " "))
+      .filter((v) => v && !have.has(v.toLowerCase()) && have.add(v.toLowerCase()));
+    sSet(key, [...sValue(field), ...names]);
+    return;
+  }
   sSet(key, [...sValue(field).filter((v) => v !== text), text]);
 }
 
@@ -232,6 +249,11 @@ export function wireSettingsEvents(ctx) {
       const field = settings.data.fields.find((f) => f.key === el.dataset.sKey);
       if (field.key === "ai_provider") delete settings.draft.ai_model;
       sSet(field.key, field.kind === "number" ? Number(el.value) : el.value, field.key.startsWith("ai_"));
+    } else if (el.dataset.sSubject) {
+      const subject = settings.data.subjects.find((s) => s.name === el.value);
+      if (!subject) return;
+      sSet("fields", [...subject.fields], false);
+      sSet("methods", [...subject.methods]);
     } else if (el.dataset.sAuthor !== undefined) {
       const field = settings.data.fields.find((f) => f.kind === "authors");
       const name = el.dataset.sAuthor;

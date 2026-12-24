@@ -10,7 +10,7 @@ A local-first, research-first reference manager for macOS that sits on top of th
 
 ![The refs library: sidebar with collections and review queues, the paper list with reading-status and record marks, and the detail pane with reading log and Obsidian note](docs/screenshots/library.png)
 
-`refs` runs on macOS. It was built by an economist for economists — its field/method vocabulary (`src/refs/llm.py`) and working-paper workflows reflect economics — though any academic PDF library works.
+`refs` runs on macOS. It was built by an economist for economists — its working-paper workflows and search abbreviations reflect economics — though any academic PDF library works, and the fields and methods it tags papers with [are yours to choose](#fields-and-methods).
 
 ---
 
@@ -237,6 +237,9 @@ If you keep papers in existing course or project folders, `refs` also derives im
 | `contexts` | Custom rules, e.g. `Classes/{term}/{course}`, `Research/{name}` (`{term}` matches `2026-fall`, `Fall 2026`; `{course}` normalizes `1-Econ 240A` → `240a`; `{name}` / `{area}` match any folder). Subfolders like `readings/03-demand` become topics. |
 | `layout = "phd"` | Built-in preset for `phd/coursework/<term>/<course>`, `phd/research/<project>`, `phd/referee/<journal>/<manuscript>`, etc. |
 | `material_dirs` | Folder names treated as course material (slides, handouts) rather than papers. |
+
+#### Fields and methods
+The AI tags each paper with one or two broad fields and up to two methods, chosen from two lists. They start as economics; pick another subject during setup, or edit them under *settings → Fields and methods* (`fields` and `methods` in the file). *Use the lists for…* fills in a ready-made pair to start from. New papers follow a change. Papers already read keep their tags until you select them and choose *re-read PDFs*, which costs the same as reading them did.
 
 ### Costs & guardrails
 - **Reading new PDFs**: Sends only the text of the first three pages (an image of page 1 for scans) to the AI service you chose, and to no other — roughly **$0.001 per paper** with Claude Haiku, billed to your own API key.
