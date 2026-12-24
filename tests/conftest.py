@@ -6,7 +6,7 @@ import re
 import numpy as np
 import pytest
 
-from refs import config, embed, keys
+from refs import config, embed, keys, notices
 
 # Words the fake embedding model treats as meaning the same thing, so tests can
 # check that semantic search finds a paper with no word in common with the query.
@@ -61,6 +61,7 @@ def test_library_settings(monkeypatch, tmp_path, request):
     # that has not been asked about that folder yet makes the test wait for you.
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setattr(keys, "get_openalex_key", lambda: None)      # nor the real Keychain's key
+    monkeypatch.setattr(notices.Checker, "start", lambda self: None)  # nor Crossref, from a watcher
     if request.node.get_closest_marker("generic_defaults"):
         return
     for key, value in TEST_LIBRARY.items():

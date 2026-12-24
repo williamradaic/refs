@@ -73,6 +73,7 @@ select the view). Never capture your real library for them.
 | `ingest.py`, `watch.py` | read new PDFs; follow the folders (FSEvents) |
 | `providers.py` | the AI services: default models, prices, the shared chat completions client, checking keys |
 | `compare.py` | `refs compare`: effort levels and models scored against registry records |
+| `notices.py` | retractions and corrections: the weekly check with Crossref (50 DOIs a request, in the watching process), `notices.json`, what you marked as seen |
 | `budget.py` | the reading ledger, the monthly limit, approval of large batches |
 | `reading.py`, `notes.py` | read status from your markup; your Markdown notes |
 | `bib.py`, `bibkeys.py` | BibTeX; keys learned from project `.bib` files |
@@ -150,7 +151,7 @@ is already a work by itself is left there, and the page offers to attach it.
 | Settings | `~/.config/refs/config.toml` (`.bak` = the version before the last save) |
 | Index (rebuildable cache), search vectors, AI answers, reading ledger | `~/Library/Application Support/refs/index.db` |
 | Search model (about 130 MB, downloaded once), registry cache | `~/Library/Caches/refs/` |
-| Works, read records, rename journal, `review.json`, `collections.json`, `library.bib`, annotation backups (synced) | `<library>/<state_dir>/`, `.refs/` by default |
+| Works, read records, rename journal, `review.json`, `collections.json`, `notices.json`, `library.bib`, annotation backups (synced) | `<library>/<state_dir>/`, `.refs/` by default |
 | Reading notes | `<notes_folder>/<citekey>.md` (`obsidian_vault` and `obsidian_folder` in older settings files are still read) |
 | AI service keys (one each), OpenAlex key (optional) | macOS Keychain, item `refs` |
 | Login service, log | `~/Library/LaunchAgents/com.williamradaic.refs.plist`, `~/Library/Logs/refs.log` |

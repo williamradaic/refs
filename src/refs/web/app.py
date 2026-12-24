@@ -30,7 +30,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .. import (access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads,
-                highlights, inbox, index, ingest, keys, library, notes, onboarding, organize, providers, reading, records, rename, resolve,
+                highlights, inbox, index, ingest, keys, library, notes, notices, onboarding, organize, providers, reading, records, rename, resolve,
                 settings, shared, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
@@ -332,6 +332,7 @@ def create_app(watch: bool = False) -> FastAPI:
             "description": item["description"],
             "locations": item["locations"],
             "has_appendix": bool(item.get("appendices")),
+            "notices": item.get("notices") or [],
             "has_note": bool(citekey and notes.stem(citekey) in note_keys),
             "marks": item.get("marks") or 0,
             "marked_pages": item.get("marked_pages") or 0,
@@ -381,6 +382,7 @@ def create_app(watch: bool = False) -> FastAPI:
             "kind": meta.get("kind"), "status": "no-file", "tags": tags, "user_tags": user_tags,
             "description": work.get("description"), "locations": [],
             "has_appendix": bool(work.get("appendices")),
+            "notices": notices.of(work, notices.load(cfg)),
             "has_note": bool(citekey and notes.stem(citekey) in note_keys),
             "marks": 0, "marked_pages": 0,
             "bib_keys": work.get("bib_keys") or {},
@@ -438,6 +440,10 @@ def create_app(watch: bool = False) -> FastAPI:
         if view in reading.RANK:                   # unread, reading, read
             keep = lambda i: bool(i["work_id"]) and i["work_id"] in all_works and (  # noqa: E731
                 reading.effective(all_works[i["work_id"]])[0] == view)
+        elif view == "notices":                    # retracted or doubted, not marked as seen
+            known = notices.load(cfg)
+            keep = lambda i: i["work_id"] in all_works and bool(  # noqa: E731
+                notices.unseen(all_works[i["work_id"]], known))
         elif view == "queue":
             keep = lambda i: bool(user(i).get("queued"))  # noqa: E731
         else:
@@ -521,6 +527,7 @@ def create_app(watch: bool = False) -> FastAPI:
             contexts: dict[str, set] = {}
             fields: dict[str, int] = {}
             slug_of: dict[str, str | None] = {}                   # context key -> its folder's name
+            known_notices = notices.load(cfg)
             read_counts = {status: 0 for status in reading.RANK}
             review_count = 0
             for item in library_items:
@@ -565,6 +572,7 @@ def create_app(watch: bool = False) -> FastAPI:
                     # Papers in inbox and shared folders the library lacks (None:
                     # neither kind of folder is set, so the entry is hidden).
                     "inbox": inbox_waiting(conn, all_works),
+                    "notices": sum(bool(notices.unseen(w, known_notices)) for w in all_works.values()),
                     "updates": len(updates.load(cfg, all_works=all_works)["items"]),
                     "unprocessed": conn.execute(
                         "SELECT COUNT(*) FROM files WHERE status IS NULL "
@@ -593,9 +601,13 @@ def create_app(watch: bool = False) -> FastAPI:
             work_copies = annotations.copies(cfg, conn, work_id)
             work_highlights = highlights.for_work(cfg, conn, work_id)
             work_appendices = appendices.of_work(conn, work_id)
+        known_notices = notices.load(cfg)
         return {"appendices": work_appendices,
                 # A paper that looks like the appendix of another one here.
                 "appendix_of": appendices.suggestion(cfg, found, works.load_all_readonly(cfg)),
+                # Retractions and corrections, and whether none waits in Triage.
+                "notices": notices.of(found, known_notices),
+                "notices_seen": not notices.unseen(found, known_notices),
                 "work": found, "bibtex": bib.entry(found),
                 "citations": {style: cite.reference(found, style) for style in cite.STYLES}, "note": notes.read(cfg, found),
                 # Each copy's marks and whether to flag it (annotations.py).
@@ -756,6 +768,8 @@ def create_app(watch: bool = False) -> FastAPI:
         """Works or collections changed: library.bib follows in a few seconds."""
         if watcher is not None and watcher.exporter is not None:
             watcher.exporter.poke()
+        if watcher is not None and watcher.checker is not None:
+            watcher.checker.poke()             # a new or corrected DOI
 
     # --- collections (collection.py) ------------------------------------------------------
 
@@ -1067,6 +1081,17 @@ def create_app(watch: bool = False) -> FastAPI:
             raise HTTPException(404)
         found["user"]["confirmed"] = True
         return save_work(found)
+
+    @app.post("/api/work/{work_id}/notices/seen")
+    def notices_seen(work_id: str, x_refs: str | None = Header(default=None)) -> dict:
+        """You know this paper was retracted: it leaves Triage, and stays flagged."""
+        guard(x_refs)
+        found = works.load_one(cfg, work_id)
+        if found is None:
+            raise HTTPException(404)
+        notices.mark_seen(found, notices.load(cfg))
+        records.write_json(works.works_dir(cfg) / f"{work_id}.json", found)
+        return {"ok": True}
 
     @app.post("/api/work/{work_id}/doi")
     def set_doi(work_id: str, doi: str = Body(embed=True),

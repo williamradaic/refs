@@ -193,6 +193,8 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 def cmd_find(args: argparse.Namespace) -> int:
+    from . import notices
+
     cfg = config.load()
     words, forced = query.strip_force(args.query)
     terms, filters = _split_query(words)
@@ -232,6 +234,8 @@ def cmd_find(args: argparse.Namespace) -> int:
         return 1
     for item in results:
         label = item["kind"] + (f", {item['status']}" if item["status"] else ", not processed")
+        if item["notices"]:
+            label += f", {notices.WORDS[item['notices'][0]['kind']].upper()}"
         if item.get("read_status") and item["read_status"] != "unread":
             label += f", {item['read_status']}"
         if item.get("queued"):
@@ -259,6 +263,14 @@ def cmd_ask(args: argparse.Namespace) -> int:
     return cmd_find(args)
 
 
+def _warn_retracted(cfg: config.Config, chosen: list[dict]) -> None:
+    """Say on stderr which of the works being cited are retracted."""
+    from . import notices
+
+    for line in notices.warnings(chosen, notices.load(cfg)):
+        print(line, file=sys.stderr)
+
+
 def cmd_cite(args: argparse.Namespace) -> int:
     """Print finished references for the works a query selects."""
     from . import cite, works
@@ -276,6 +288,7 @@ def cmd_cite(args: argparse.Namespace) -> int:
         print("No library works match.", file=sys.stderr)
         return 1
     print(cite.references(chosen, args.style)["text"])
+    _warn_retracted(cfg, chosen)
     return 0
 
 
@@ -304,6 +317,7 @@ def cmd_bib(args: argparse.Namespace) -> int:
     if not chosen:
         print("No library works match.", file=sys.stderr)
         return 1
+    _warn_retracted(cfg, chosen)
     if args.append is None:
         print("\n\n".join(bib.entry(w) for w in chosen))
         return 0
@@ -1188,6 +1202,50 @@ def cmd_updates(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_notices(args: argparse.Namespace) -> int:
+    """List the library's retracted and corrected papers, or ask Crossref again."""
+    from . import notices, works
+
+    cfg = config.load()
+    trouble = 0
+    if args.check:
+        def step(done: int, total: int) -> None:
+            if sys.stderr.isatty():
+                print(f"\r  asked Crossref about {done} of {total} papers", end="", file=sys.stderr)
+        result = notices.check(cfg, everything=True, progress=step)
+        if sys.stderr.isatty() and result["checked"]:
+            print(file=sys.stderr)
+        with closing(index.connect(cfg)) as conn:
+            notices.update_index(cfg, conn)
+            conn.commit()
+        if result["trouble"]:
+            trouble = 1
+            print(f"{_plural(result['left'], 'paper')} could not be checked: {result['trouble']}.", file=sys.stderr)
+    papers = notices.load(cfg)
+    all_works = [w for w in works.load_all_readonly(cfg).values() if "meta" in w]
+    asked = [papers[d]["checked"] for w in all_works if (d := notices.doi_of(w)) in papers]
+    found = [(w, n) for w in all_works if (n := notices.of(w, papers))]
+    found.sort(key=lambda pair: (notices.RANK[pair[1][0]["kind"]], pair[0]["citekey"]))
+    if args.json:
+        print(json.dumps({"checked": len(asked), "not_checked": len(all_works) - len(asked), "items": [
+            {"work_id": w["id"], "citekey": w["citekey"], "title": w["meta"].get("title"),
+             "doi": w["meta"].get("doi"), "seen": not notices.unseen(w, papers), "notices": n}
+            for w, n in found]}, indent=2, ensure_ascii=False))
+        return trouble
+    for work, items in found:
+        print(f"@{work['citekey']}  {work['meta'].get('title')}")
+        for n in items:
+            print(f"  {notices.describe(n)}" + (f"  https://doi.org/{n['doi']}" if n["doi"] else ""))
+    if not asked:
+        print("No paper has been checked yet." + ("" if args.check else " Run `refs notices --check`."))
+        return trouble
+    rest = len(all_works) - len(asked)
+    print(f"{len(found)} of {_plural(len(asked), 'checked paper')} retracted or corrected (last check "
+          f"{max(asked)[:10]})." + (f" {_plural(rest, 'paper')} not checked: no DOI, or not one of Crossref's."
+                                    if rest else ""))
+    return trouble
+
+
 def cmd_rename(args: argparse.Namespace) -> int:
     """Propose (default) or apply canonical file names for the files a query selects."""
     from . import rename, works
@@ -1730,6 +1788,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--check", action="store_true", help="re-query Crossref and OpenAlex now")
     p.add_argument("--json", action="store_true")
     p.set_defaults(run=cmd_updates)
+
+    p = sub.add_parser("notices", help="papers that were retracted or corrected")
+    p.add_argument("--check", action="store_true", help="ask Crossref about every paper now (it is done weekly)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(run=cmd_notices)
 
     p = sub.add_parser("rename", help="propose canonical file names (add --apply to rename)")
     p.add_argument("query", nargs="*")

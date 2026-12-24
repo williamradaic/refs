@@ -104,7 +104,7 @@ Search starts instant and free, escalating to the AI only when needed:
 | **Meaning (local)** | On-device embedding model matches descriptions against titles, tags, summaries, notes, and highlights — so *"frozen desserts"* finds an ice-cream demand paper. | Free |
 | **AI rerank** | Ranks ~40 local candidates and explains *why* each fits. Triggered only when you press Enter on a natural-language description and local results look unsure, or explicitly via `?` / `refs ask`. | ~$0.0005 (capped at \$1/mo) |
 
-Combine free text with structured filters: `#collection` (or `collection:`), `course:`, `project:`, `term:`, `area:`, `in:`, `topic:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`.
+Combine free text with structured filters: `#collection` (or `collection:`), `course:`, `project:`, `term:`, `area:`, `in:`, `topic:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`, `has:retraction`, `has:correction`.
 
 ### Reading status, reading log, queue & searchable PDF highlights
 - **4-state reading cycle** (`r`): `unread` (`○`) → `reading` (`◐`) → `skimmed` (`◔`) → `read` (`●`). Manual choices always win; otherwise `refs` detects reading progress automatically from your own PDF highlights, underlines, notes, and ink (marks on ≥30% of pages and ≥5 pages → *read*; ≥2 pages → *reading*; books >150 pages cap at *reading*). Configure your annotation author names under Settings (*"find names in my PDFs"*) so an instructor's or coauthor's markup never counts as yours.
@@ -126,6 +126,7 @@ Combine free text with structured filters: `#collection` (or `collection:`), `co
 
 ### Working-paper upgrades & library maintenance (`Review`)
 - **Working paper → published checker** (*Review → published* / `refs updates --check`): Re-queries Crossref and OpenAlex for your NBER, arXiv, SSRN, and draft papers (bypassing old cached misses) and surfaces verified journal publications. Accepting upgrades venue, year, volume, issue, pages, and DOI while keeping your citekey, collections, reading log, notes, PDF, and original working-paper provenance intact.
+- **Retractions & corrections** (*Triage → retracted* / `refs notices`): Once a week `refs` asks Crossref, which includes the Retraction Watch database, whether any paper in your library has been retracted, corrected, or put under an expression of concern, however long ago you added it. Such papers are flagged in the list and on their record with a link to the notice (`has:retraction` and `has:correction` find them), copying a flagged paper's citation or BibTeX says so, and a new retraction sends a notification. Retractions and expressions of concern wait in Triage until you *mark as seen*; the flag stays. Papers without a DOI, and arXiv preprints, cannot be checked.
 - **Needs review, PDF re-read, merge & tags**: Fix metadata or fetch by DOI, re-read a single paper or a multi-selected batch with the AI and fresh registry lookups while preserving all user state, merge duplicate works (combining files, collections, and notes under the target citekey), add personal tags, and hide noisy auto-tags (restorable anytime).
 - **Copies & renames**: *Copies* spots identical files, marked-up vs. clean copies, and working papers next to published versions, recommending which copy to keep (weighing your marks first, then version, location, and name) with one-click cleanup for safe sets. *Renames* proposes tidy canonical filenames (`surname-year-short-title.pdf`) with an undo journal (`u` / `refs rename --undo`).
 
@@ -244,7 +245,7 @@ If you keep papers in existing course or project folders, `refs` also derives im
 
 ### Privacy & safety
 - **Never sent to AI**: Filenames, your notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to the AI*).
-- **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
+- **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. The weekly retraction check sends the DOIs in your library to Crossref. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
 - **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1` and uses a per-Mac token for the bookmarklet.
 - **Non-destructive file handling**: `refs` only renames files automatically in your quick-add/library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero.
 
@@ -278,6 +279,7 @@ refs queue                                 # list reading queue (use `refs queue
 refs wanted                                # papers saved as stubs without a PDF yet
 refs highlights blp --to-note              # extract PDF highlights (and pull into its note)
 refs updates --check                       # check working papers for published journal versions
+refs notices                               # retracted and corrected papers (--check asks Crossref now)
 
 # Projects, courses & shared folders
 refs project new bets --folder phd/research/bets/readings --shared --bib ~/phd/research/bets/refs.bib
