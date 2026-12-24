@@ -43,7 +43,8 @@ def choice(provider, model=None):
 
 def read(api, chosen, **kw):
     return llm.read(api, chosen, **{"text": "BY STEVEN BERRY", "image_png": None, "pages": 50,
-                                    "known_topics": ["demand"], "effort": "low", **kw})
+                                    "known_topics": ["demand"], "effort": "low",
+                                    "fields": ["finance"], "methods": ["theory"], **kw})
 
 
 @pytest.fixture(autouse=True)

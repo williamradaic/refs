@@ -27,7 +27,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import config, notes, providers
+from . import config, notes, providers, subjects
 
 HEADER = """\
 # refs settings. Only the keys set here override the defaults in
@@ -46,7 +46,7 @@ class Field:
     group: str
     label: str
     help: str
-    kind: str        # library | folders | folder | local | names | globs | rules | notes | text | number | choice | authors
+    kind: str        # library | folders | folder | local | names | globs | rules | notes | text | number | choice | authors | tags
     choices: list[str] = field(default_factory=list)
     labels: dict[str, str] = field(default_factory=dict)   # what the page calls a choice, if not itself
     placeholder: str = ""
@@ -109,6 +109,12 @@ FIELDS = [
           placeholder="e.g. ~/research/*/main.bib",
           help='refs learns the keys your projects use for its papers (read only). "~/..." is a '
                "path on this Mac, anything else is inside the library folder; ** = any depth."),
+    Field("fields", "Fields and methods", "Fields", kind="tags", placeholder="add a field…",
+          help="The AI tags each paper with one or two of these, and the sidebar lists the most "
+               "used. New papers follow a change; papers already read keep their tags, unless you "
+               "select them and choose re-read PDFs, which costs the same as reading them did."),
+    Field("methods", "Fields and methods", "Methods", kind="tags", placeholder="add a method…",
+          help="Up to two of these for each paper. Empty = no method tags."),
     Field("ai_provider", "AI", "Service", kind="choice", choices=list(providers.PROVIDERS),
           labels={p.id: p.label for p in providers.PROVIDERS.values()},
           help="Whose model reads your papers and helps with unsure searches, on your own API key "
@@ -181,6 +187,7 @@ def current(cfg: config.Config | None = None, path: Path | None = None) -> dict:
         "ai": providers.of(cfg).about(),
         "ai_services": ai_services(cfg),
         "openalex": openalex(),
+        "subjects": subjects.listing(),
         "notes_folders": [f"{v}/{NOTES_IN_VAULT}" for v in obsidian_vaults()],
         "fields": [{**asdict(f), "value": _value(cfg, f.key),
                     "builtin": list(config.DEFAULTS[f.key]) if f.key in config.PROTECTIVE else []}
@@ -289,6 +296,12 @@ def normalize(key: str, value, root: Path):
         if kind == "names" and any("/" in name for name in names):
             raise SettingError(key, "folder names only, without slashes")
         return _without_builtin(key, names)
+
+    if kind == "tags":                           # "a, b" typed or pasted is two names
+        names = subjects.clean([name for v in _strings(key, value) for name in v.split(",")])
+        if key == "fields" and not names:
+            raise SettingError(key, "keep at least one field")
+        return names
 
     if kind == "authors":
         return _strings(key, value)              # "" is allowed: marks with no author

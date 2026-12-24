@@ -15,6 +15,8 @@ let obLibrary = null;             // how many papers and unidentified PDFs setup
 // The AI service chosen here (saved with everything else at the end).
 const obAi = () => ob.info.ai_services.find((s) => s.provider === (ob.ai ?? ob.info.ai));
 const obHasKey = () => obAi().key !== "missing";
+// The subject whose fields and methods papers are tagged with (null: lists of your own).
+const obSubject = () => ob.subject ?? ob.info.subject;
 // What to read, unless you chose: everything when it is free or cheap.
 const obReadDefault = () => (!obHasKey() || obToRead() * obAi().per_pdf <= 5 ? "all" : "dump");
 
@@ -166,6 +168,10 @@ function drawOnboarding() {
         then paste it here (stored in the macOS Keychain).</p>
         <div class="adder"><input id="ob-key" type="password" placeholder="${obAi().key_prefix ? `${esc(obAi().key_prefix)}…` : "paste the key"}" autocomplete="off" spellcheck="false">
         <button class="act" data-ob-key="1">check and save</button></div>`}
+      <div class="label">Subject</div>
+      <p><select id="ob-subject">${obSubject() ? "" : `<option value="" selected>your own lists</option>`}${info.subjects.map((s) =>
+        `<option${s.name === obSubject() ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
+        <span class="where">the fields and methods the AI tags papers with; edit them under settings</span></p>
       <div class="label">What to identify</div>
       <div class="ob-choices">
         ${option("all", `everything: ${obZoteroPdfs() ? "up to " : ""}${n.toLocaleString()} PDFs now`, withKey ? `${dollars(cost)}, ${minutes} min or so, then each new PDF` : "free, then each new PDF")}
@@ -350,6 +356,8 @@ async function obFinish() {
     notes_folder: obNotes(), auto_process: ob.read,
     contexts: obRules(), ai_provider: obAi().provider,
   };
+  const subject = ob.info.subjects.find((s) => s.name === ob.subject);
+  if (subject && subject.name !== ob.info.subject) Object.assign(changes, { fields: subject.fields, methods: subject.methods });
   const response = await fetch("/api/settings", { method: "POST",
     headers: { "Content-Type": "application/json", "X-Refs": "1" },
     body: JSON.stringify({ changes, approve_reads: ob.read === "all",
@@ -443,6 +451,7 @@ export async function maybeOnboard(ctx) {
       if (!ob.readChosen) ob.read = obReadDefault();
       return drawOnboarding();
     }
+    if (el.id === "ob-subject") { ob.subject = el.value || null; return; }
     if (el.dataset.obRoot !== undefined) {
       const path = el.dataset.obRoot;
       if (el.checked) {

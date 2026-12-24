@@ -40,7 +40,7 @@ a course or project; `219a` includes its parts such as `219a/public-economics`),
 `area:`, `in:` (context contains), `topic:`,
 `kind:` (`paper`, `book`, `chapter`, `slides`, `syllabus`, `notes`,
 `problem-set`, ...), `year:`, `author:`, `tag:`, `status:`, `read:` (`read`,
-`reading`, `unread`), `queued:yes`, `has:appendix`.
+`reading`, `unread`), `queued:yes`, `has:appendix`, `has:retraction`, `has:correction`.
 
 Each JSON result has `title`, `authors` (surnames), `year`, `venue`, `doi`,
 `citekey`, `status`, `kind`, `tags`, `description` (a short summary written
@@ -49,14 +49,16 @@ highlights in the PDF), `queued` (when they put it on their reading queue, or
 null), `collections` (the courses and projects it belongs to) and `locations`
 (`path` relative to the library folder, plus `context` and `topic`) and `appendices` (the
 paper's online appendices: `path`, `label`, `pages`; they are not the paper and have
-no citekey: cite the paper). Library works have a `citekey`; course material such as slides
+no citekey: cite the paper) and `notices` (retractions, expressions of concern and
+corrections Crossref lists, worst first; empty for most papers. Tell the user before
+citing a paper whose first notice has `kind` `retracted` or `concern`). Library works have a `citekey`; course material such as slides
 has none.
 
 `status` says how far to trust the metadata: `verified` (a registry record
 matches the PDF) and `confirmed` (the user checked it) are reliable;
 `extracted` is the model's transcription of the first page (fine for drafts
 and job market papers, but say so when it matters); `imported` came from
-Zotero or a .bib file and no registry has confirmed it; `needs-review` means
+Zotero or a .bib or RIS file and no registry has confirmed it; `needs-review` means
 something did not add up, so double-check before citing.
 
 `refs find --json` never calls a model. When a description finds nothing
@@ -73,6 +75,7 @@ refs open <query>       # open it in the default PDF viewer (only when asked to 
 refs collection list --json   # collections: name, kind, term, folder, shared, bib_file, works
 refs contexts --json    # the folders refs reads courses and projects from
 refs appendix <query> --json  # a paper's online appendices and their absolute paths
+refs notices --json     # the library's retracted and corrected papers
 refs wanted             # papers saved without a PDF yet
 refs status             # the library's folders and totals
 refs doctor --offline   # whether refs is set up and working
@@ -90,6 +93,8 @@ refs bib <query> --append path/to/references.bib
 
 For a finished reference in plain text (a Word document, an email), use
 `refs cite <query> --style apa|chicago|aer`, with the same `--limit` and filters.
+For EndNote, Mendeley or Zotero, `refs ris <query> --out FILE.ris` saves an RIS
+file (it never overwrites one; without `--out` it prints).
 
 Keys look like `berry1995automobile` (surname, year, first title word).
 Entries are written for biblatex with biber and UTF-8.
