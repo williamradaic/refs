@@ -130,6 +130,7 @@ Combine free text with structured filters: `#collection` (or `collection:`), `co
 
 ### BibTeX, LaTeX & project `.bib` interoperability
 - **Clean biblatex/biber output**: UTF-8 entries with automatic acronym and mixed-case bracing (`{US}`, `{GDP}`, `{OLS}`, `{COVID-19}`, `{R\&D}`) so sentence-casing styles never mangle titles. Conference papers, theses and reports get their own entry types, and organisations as authors are braced so BibTeX does not split their names.
+- **Finished citations**: press `c` to copy a reference in APA, Chicago or AER style, italics included, and paste it into Word, Google Docs or an email. It works on a selection or a whole collection too (as an alphabetical list), and as `refs cite blp --style aer`. The *record* tab shows the reference before you copy it: titles are put into the style's capitals by rule, so give an unusual name a look.
 - **Project `.bib` awareness**: Point `refs` at your project `.bib` files (read-only, per collection or in settings) and it learns the citation keys those projects already use — so `refs find o2006optimal` finds `odonoghue2006optimal`, and pressing `y` inside a project copies that project's key.
 - **Duplicate-free append**: `refs bib '#bets' --append` (or *append to .bib* in the workspace) appends entries to a `.bib` file while skipping any paper already present under *any* key (matched by key, DOI, or title).
 - **Live `library.bib`**: Continuously maintained in `.refs/library.bib` with relative `file` paths and `keywords` for JabRef and Zotero portability.
@@ -195,7 +196,7 @@ Everything can be changed later under **settings** (`,`). Run `refs doctor` anyt
 | `j` / `k` | Move down / up (`g` / `G` top / bottom) | `r` | Cycle reading status (`unread → reading → skimmed → read`) |
 | `/` | Focus search (`Esc` clears) | `q` / `Q` | Toggle queue / queue with a 1-line reason |
 | `⏎` / `o` | Open PDF in browser tab (`p` Preview, `f` Finder, `A` its appendix) | `n` | Edit reading note (Obsidian) |
-| `a` | Add a paper (`Shift+Enter` also queues) | `y` / `b` | Copy citekey (project key first) / copy BibTeX |
+| `a` | Add a paper (`Shift+Enter` also queues) | `y` / `b` / `c` | Copy citekey (project key first) / BibTeX / finished citation |
 | `#` | Add paper or selection to a collection | `x` / `⌘A` | Multi-select rows (selection persists across searches) |
 | `F` / `C` / `u` | File to folder / Copy to folder / Undo | `.` | Context menu for paper or selection |
 | `,` / `w` / `R` | Settings / watcher status / rescan | `?` | Full shortcut reference (`t` toggles light/dark) |
@@ -270,6 +271,7 @@ refs marks blp --pull '#bets'              # pull annotations from a shared copy
 
 # BibTeX & maintenance
 refs bib blp                               # print BibTeX (or `refs bib '#bets'`)
+refs cite blp --style aer                  # a finished reference (apa, chicago or aer)
 refs bib '#bets' --append                  # append to the collection's .bib (deduplicated)
 refs bib --library                         # regenerate .refs/library.bib now
 refs rename in:dump                        # propose tidy names (--apply to rename; --undo N to revert)

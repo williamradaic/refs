@@ -258,6 +258,26 @@ def cmd_ask(args: argparse.Namespace) -> int:
     return cmd_find(args)
 
 
+def cmd_cite(args: argparse.Namespace) -> int:
+    """Print finished references for the works a query selects."""
+    from . import cite, works
+
+    cfg = config.load()
+    terms, filters = _split_query(args.query)
+    all_works = works.load_all_readonly(cfg)
+    with closing(index.connect(cfg)) as conn:
+        found = [w for r in index.search(conn, terms, filters, limit=None, semantic=True)
+                 if "meta" in (w := all_works.get(r["work_id"]) or {})]
+    chosen = list({w["id"]: w for w in found}.values())
+    if terms:
+        chosen = chosen[:args.limit]
+    if not chosen:
+        print("No library works match.", file=sys.stderr)
+        return 1
+    print(cite.references(chosen, args.style)["text"])
+    return 0
+
+
 def cmd_bib(args: argparse.Namespace) -> int:
     """Print BibTeX entries for the works a query selects."""
     from . import bib, librarybib, works
@@ -1541,6 +1561,12 @@ def main(argv: list[str] | None = None) -> int:
                    help="add the entries to this .bib file instead of printing them "
                         "(papers already in it, under any key, are skipped)")
     p.set_defaults(run=cmd_bib)
+
+    p = sub.add_parser("cite", help="finished references (APA, Chicago, AER), e.g. `refs cite blp --style aer`")
+    p.add_argument("query", nargs="+", help="words and key:value filters, as in `find`")
+    p.add_argument("--style", choices=["apa", "chicago", "aer"], default="apa")
+    p.add_argument("--limit", type=int, default=1, help="how many matches when searching by words")
+    p.set_defaults(run=cmd_cite)
 
     p = sub.add_parser("contexts", help="courses and projects recognised from folders")
     p.add_argument("--json", action="store_true")
