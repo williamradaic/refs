@@ -144,6 +144,32 @@ def test_what_cannot_be_helped_is_said_once(answer, says):
     assert len(got) == 1 and "sk-ab" not in str(raised.value)
 
 
+DEPLETED = "Your prepayment credits are depleted. Please go to AI Studio to manage your project and billing."
+KEY_LIMIT = {"limit_source": "openrouter_key_limit"}
+
+
+@pytest.mark.parametrize("provider, answer, says", [
+    ("openai", error(429, "The balance is depleted.", code="credit_balance_exhausted"), "OpenAI account is out of credit"),
+    ("openai", error(429, "x", type="insufficient_quota", code=None), "OpenAI account is out of credit"),
+    ("openai", error(429, "x", type="insufficient_quota", code="project_spend_limit_exceeded"), "limit set at OpenAI"),
+    ("google", error(402, DEPLETED, code=402), "Google account is out of credit"),
+    ("google", httpx.Response(429, json=[{"error": {"code": 429, "message": DEPLETED}}]), "Google account is out of credit"),
+    ("openrouter", error(402, "Insufficient credits", code=402), "OpenRouter account is out of credit"),
+    ("openrouter", error(403, "Key limit exceeded", code=403, metadata=KEY_LIMIT), "limit set at OpenRouter"),
+])
+def test_no_money_left_is_said_at_once(provider, answer, says):
+    api, got = service(provider, answer)
+    with pytest.raises(llm.ServiceError, match=says):
+        read(api, choice(provider))
+    assert len(got) == 1
+
+
+def test_too_much_at_once_for_the_balance_is_tried_again():
+    busy = error(402, "in flight", code=402, metadata={"limit_source": "openrouter_in_flight_budget"})
+    api, got = service("openrouter", busy, reply())
+    assert read(api, choice("openrouter"))[0].year == 1995 and len(got) == 2
+
+
 def test_googles_error_in_a_list():
     bad = httpx.Response(400, json=[{"error": {"code": 400, "message": "Please pass a valid API key"}}])
     api, _ = service("google", bad)
@@ -307,3 +333,11 @@ def test_compare_wants_every_author_and_no_extra(lib, monkeypatch):
     [score] = compare.run(config.load(), [("a.pdf", {"title": READING["title"], "authors": three, "year": 1995})],
                           [(api, choice("openai"), "low")])
     assert score.title == 1 and score.authors == 0 and score.year == 1
+
+
+def test_compare_names_a_different_year(lib, monkeypatch):
+    api, _ = service("openai", reply())
+    monkeypatch.setattr(extract, "read_pdf", lambda *a, **k: extract.PdfInfo(pages=9, has_text=True, text="x"))
+    [score] = compare.run(config.load(), [("a.pdf", {"title": READING["title"], "authors": [{"family": "Berry"}],
+                                                     "year": 1993})], [(api, choice("openai"), "low")])
+    assert score.year == 0 and score.misses == ["a.pdf: year 1995, the registry has 1993"]
