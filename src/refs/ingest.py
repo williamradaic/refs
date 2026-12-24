@@ -18,6 +18,7 @@ import os
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Callable, Iterator
 
@@ -40,6 +41,7 @@ class Ingested:
     renamed_from: str | None = None
     skipped: str | None = None   # why it was left for later, if it was
     processed_now: bool = False  # True if the pipeline ran (as opposed to a cached read)
+    looked_up: bool = False      # no API key: only its printed identifiers were tried, in vain
     issues: list[str] = field(default_factory=list)
 
 
@@ -134,6 +136,50 @@ def unread_files(cfg: Config, conn: sqlite3.Connection, *, dump_only: bool = Fal
     return sorted((rel, h) for h, rel in chosen.items())
 
 
+def claude():
+    """The API client, or None when no Anthropic key is stored: then PDFs are
+    identified by what they print (pipeline.identify), for free."""
+    from . import llm
+    try:
+        return llm.client()
+    except SystemExit:
+        return None
+
+
+def looked_up(conn: sqlite3.Connection) -> dict[str, str]:
+    """PDFs whose printed identifiers led nowhere (hash -> why). Without a key,
+    another try would end the same way, so automatic passes leave them out."""
+    return dict(conn.execute("SELECT hash, why FROM lookups").fetchall())
+
+
+def _identify(cfg: Config, conn: sqlite3.Connection, item: Ingested,
+              hint_ids: dict[str, str] | None) -> bool:
+    """Identify one file without the model. False when no registry can be
+    reached, so there is no point in trying the next file."""
+    import httpx
+
+    from . import pipeline
+
+    row = conn.execute("SELECT kind FROM files WHERE hash=?", (item.file_hash,)).fetchone()
+    try:
+        item.read, why = pipeline.identify(cfg, item.file_hash, item.rel,
+                                           kind=row["kind"] if row else None, hint_ids=hint_ids)
+    except Exception as error:                      # noqa: BLE001 (a registry's trouble; tried again later)
+        item.skipped = f"the registries could not be asked ({type(error).__name__}); refs will try again"
+        return not isinstance(error, httpx.TransportError)
+    if item.read is None:
+        item.looked_up = True
+        item.skipped = f"{why}; with an Anthropic API key, Claude can read it"
+        conn.execute("INSERT OR REPLACE INTO lookups VALUES (?, ?, ?)",
+                     (item.file_hash, datetime.now(timezone.utc).isoformat(timespec="seconds"), why))
+    else:
+        item.processed_now = True
+        item.issues = list(item.read["issues"])
+        conn.execute("DELETE FROM lookups WHERE hash=?", (item.file_hash,))
+    conn.commit()
+    return True
+
+
 def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], *,
            source_url: str | None = None, check_complete: bool = True,
            hint_ids: dict[str, str] | None = None,
@@ -144,6 +190,8 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
 
     The caller holds `exclusive(cfg)` and has scanned, so every path is indexed.
     Files that already have a read record are not read again (no cost).
+    Without an API key a file is identified by the DOI, arXiv or NBER number it
+    prints, if it prints one; otherwise it is left for later.
     `check_complete=False` skips the "still being written?" test, for a file
     that was handed over explicitly (`refs add file.pdf`). `hint_ids`:
     identifiers known from elsewhere (the DOI on the page a PDF came from),
@@ -156,6 +204,7 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
     """
     results = [Ingested(rel=rel, file_hash=h) for rel, h in files]
     api, no_key = None, False
+    reachable = True                            # without a key: do the registries answer?
     spent = 0.0                                 # dollars this run, for budget_left
     topics: list[str] | None = None
     llm_mod = pipeline_mod = None
@@ -180,7 +229,10 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
             except SystemExit:                  # no API key stored
                 no_key = True
         if api is None and not confidential:
-            item.skipped = "no Anthropic API key (run `refs setup-key`)"
+            if reachable:
+                reachable = _identify(cfg, conn, item, hint_ids)
+            else:
+                item.skipped = "the registries cannot be reached; refs will try again"
             _tell(on_result, item)
             continue
         if budget_left is not None and not confidential and spent + budget.PER_PDF > budget_left:
@@ -313,7 +365,17 @@ def reread(cfg: Config, conn: sqlite3.Connection,
             except SystemExit:
                 no_key = True
         if api is None and not confidential:
-            failed.append((rel, "no Anthropic API key (run `refs setup-key`)"))
+            # What Claude read is worth more than what an identifier gives: keep it.
+            before = records.load_read(cfg, file_hash)
+            if before is not None and not pipeline.by_identifier(before):
+                failed.append((rel, "no Anthropic API key (run `refs setup-key`)"))
+                continue
+            item = Ingested(rel=rel, file_hash=file_hash)
+            _identify(cfg, conn, item, None)
+            if item.read is None:
+                failed.append((rel, item.skipped))
+            else:
+                done.append((rel, item.read["status"], item.issues))
             continue
         try:
             read = pipeline.process_file(cfg, api, file_hash, rel, topics, previous=None, refresh=True)

@@ -37,7 +37,7 @@ _home = config.short_home
 def checks(online: bool = True) -> list[Check]:
     """Everything doctor looks at, in order. `online` also asks Anthropic
     whether the key works (free) and the local server whether it answers."""
-    from . import budget, embed, index, keys, notes, records, service
+    from . import access, budget, embed, index, keys, notes, records, service
     from . import ask as asking
 
     out: list[Check] = [Check(OK, "refs", f"{__version__}, Python {sys.version.split()[0]}, "
@@ -61,6 +61,17 @@ def checks(online: bool = True) -> list[Check]:
                          f"{_home(cfg.dropbox_root)}, watching {', '.join(cfg.roots)}"
                          + (f"; missing: {', '.join(missing)}" if missing else ""),
                          "fix the watched folders on the settings page" if missing else ""))
+        # Can they be read? macOS answers per program: this command (run from your
+        # terminal) and the background service can get different answers.
+        blocked = [b for r in cfg.roots if (b := access.check(cfg.absolute(r), r))]
+        if blocked:
+            out.append(Check(BAD, "folder access", f"this terminal cannot read {', '.join(b['path'] for b in blocked)} "
+                                                   f"({blocked[0]['why']})",
+                             "allow your terminal app under System Settings > Privacy & Security > Files and Folders"))
+        theirs = ((_status(service.PORT) or {}).get("blocked") or []) if online else []
+        if theirs:
+            out.append(Check(BAD, "folder access", f"the running refs cannot read {', '.join(b['path'] for b in theirs[:5])} "
+                                                   f"({theirs[0]['why']})", access.advice(theirs)))
 
     # The index and what it holds.
     conn = None
@@ -102,7 +113,7 @@ def checks(online: bool = True) -> list[Check]:
         env_key = os.environ.get("ANTHROPIC_API_KEY")
         api_key = env_key or keys.get_api_key()
         if not api_key:
-            out.append(Check(BAD, "API key", "none: new PDFs are indexed but not read",
+            out.append(Check(WARN, "API key", "none: only PDFs that print a DOI, arXiv or NBER number are identified",
                              "settings page, or `refs setup-key`"))
         else:
             where = "ANTHROPIC_API_KEY" if env_key else "the Keychain"
@@ -171,15 +182,21 @@ def checks(online: bool = True) -> list[Check]:
 
 def _answers(port: int) -> bool:
     """Does refs (not something else) answer on this port?"""
+    return _status(port) is not None
+
+
+def _status(port: int) -> dict | None:
+    """What the running refs says about its folders (/api/changes); None if it is not running."""
     import json
     import urllib.request
     try:
         req = urllib.request.Request(f"http://127.0.0.1:{port}/api/changes",
                                      headers={"Host": "localhost"})
         with urllib.request.urlopen(req, timeout=2) as response:
-            return response.status == 200 and "generation" in json.loads(response.read())
+            answer = json.loads(response.read())
+            return answer if response.status == 200 and "generation" in answer else None
     except Exception:                                   # noqa: BLE001 (not answering)
-        return False
+        return None
 
 
 # --- uninstall ---------------------------------------------------------------------

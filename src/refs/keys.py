@@ -27,7 +27,11 @@ def get_api_key() -> str | None:
         if _cached_key is not _UNSET:
             return _cached_key  # type: ignore[return-value]
     import keyring
-    val = keyring.get_password(SERVICE, ACCOUNT)
+    import keyring.errors
+    try:
+        val = keyring.get_password(SERVICE, ACCOUNT)
+    except keyring.errors.NoKeyringError:        # no keychain on this machine at all
+        return None
     with _key_lock:
         _cached_key = val
     return val

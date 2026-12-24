@@ -29,8 +29,8 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .. import (annotations, appendices, batch, bib, capture, collection, config, downloads, highlights, inbox, index,
-                ingest, keys, library, notes, onboarding, organize, reading, records, rename, resolve,
+from .. import (access, annotations, appendices, batch, bib, budget, capture, collection, config, downloads,
+                highlights, inbox, index, ingest, keys, library, notes, onboarding, organize, reading, records, rename, resolve,
                 settings, shared, updates, venues, works)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
@@ -451,7 +451,28 @@ def create_app(watch: bool = False) -> FastAPI:
         items = [shape(item, all_works, note_keys,
                        extra={"why": item.get("why"), "match": item.get("match")})
                  for item in found[:800]]
-        return {"items": items, "asked": outcome.asked, "message": outcome.message}
+        answer = {"items": items, "asked": outcome.asked, "message": outcome.message}
+        if view == "all" and scope != "all" and not filters:
+            with db() as conn:
+                answer["unidentified"] = unidentified(conn, terms, all_works, note_keys)
+        return answer
+
+    def unidentified(conn, terms: list[str], all_works: dict, note_keys: set[str]) -> dict | None:
+        """The PDFs refs has not identified (yet), for the end of the main list,
+        and what can be done about them. Matched by words only: nothing about
+        them is known but their names, which are never sent to Claude."""
+        left = [row[0] for row in conn.execute(
+            "SELECT hash FROM files WHERE status IS NULL AND hash IN (SELECT hash FROM paths)")]
+        if not left:
+            return None
+        tried = ingest.looked_up(conn)
+        found = index.search(conn, terms, {"status": "unprocessed"}, limit=None)
+        return {"items": [shape(item, all_works, note_keys) for item in found[:300]],
+                "matching": len(found), "total": len(left),
+                # Not looked up by their printed identifiers yet (only that is done without a key).
+                "untried": sum(h not in tried for h in left),
+                "key": settings.api_key_status() != "missing",
+                "dollars": budget.estimate(len(left)), "watching": watcher is not None}
 
     def inbox_waiting(conn, all_works: dict | None = None) -> int | None:
         if not cfg.inboxes and not shared.folders(cfg):
@@ -1486,20 +1507,45 @@ def create_app(watch: bool = False) -> FastAPI:
             watcher.approve()
         return {"ok": watcher is not None}
 
+    @app.post("/api/identify/all")
+    def identify_all(x_refs: str | None = Header(default=None)) -> dict:
+        """Identify every PDF that is not identified yet, in the background. The
+        page showed how many, and what reading them costs."""
+        guard(x_refs)
+        if watcher is not None:
+            watcher.identify_all()
+        return {"ok": watcher is not None}
+
+    @app.post("/api/access")
+    def folder_access(what: str = Body(embed=True), x_refs: str | None = Header(default=None)) -> dict:
+        """Help with folders macOS will not let refs read (access.py): open the
+        System Settings page, show the program to allow, or look again."""
+        guard(x_refs)
+        if what == "settings":
+            access.open_settings()
+        elif what == "program":
+            access.show_program()
+        elif what == "retry" and watcher is not None:
+            watcher.poke()
+        return {"program": access.program()}
+
     @app.post("/api/settings/folder")
     def choose_folder(prompt: str = Body(embed=True), kind: str = Body(default="folders", embed=True),
+                      library: str | None = Body(default=None, embed=True),
                       x_refs: str | None = Header(default=None)) -> dict:
-        """Open the macOS folder dialog (it appears on this Mac, in front)."""
+        """Open the macOS folder dialog (it appears on this Mac, in front).
+        `library`: the library folder chosen on the first-run page, not saved yet."""
         guard(x_refs)
+        root = Path(library).expanduser().resolve() if library else cfg.dropbox_root
         start = cfg.obsidian_vault.parent if kind == "vault" and cfg.obsidian_vault \
-            else Path.home() if kind in {"vault", "library"} else cfg.dropbox_root
+            else Path.home() if kind in {"vault", "library"} else root
         chosen = settings.choose_folder(prompt, start)
         if chosen is None:
             return {"path": None}
         # Folders inside the library are shown and stored relative to it.
         if kind in {"folders", "folder"}:
             try:
-                return {"path": str(chosen.resolve().relative_to(cfg.dropbox_root))}
+                return {"path": str(chosen.resolve().relative_to(root))}
             except ValueError:
                 return {"path": None, "error": f"{chosen} is not inside the library folder"}
         return {"path": str(chosen)}
@@ -1520,6 +1566,7 @@ def create_app(watch: bool = False) -> FastAPI:
             "needed": config.not_set_up(cfg) is not None,
             "libraries": libraries,
             "library": str(cfg.dropbox_root),
+            "program": access.program(),              # what macOS must allow (access.py)
             "dump": cfg.dump,
             "vaults": settings.obsidian_vaults(),
             "api_key": settings.api_key_status(),
@@ -1551,6 +1598,8 @@ def create_app(watch: bool = False) -> FastAPI:
         if problem := keys.problem_with(key):         # checked with Anthropic first
             return JSONResponse({"error": problem}, status_code=400)
         keys.set_api_key(key)
+        if watcher is not None:
+            watcher.poke()                            # what waited for a key can be read now
         return {"api_key": settings.api_key_status()}
 
     @app.post("/api/scan")

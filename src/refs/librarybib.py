@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import bib, collection, index, works
+from . import bib, collection, config, index, works
 
 if TYPE_CHECKING:
     import sqlite3
@@ -203,6 +203,10 @@ class Exporter:
 
     def run_once(self, force: bool = False) -> bool:
         """Write library.bib if the works or collections changed (or `force`)."""
+        # Before setup nothing is written: the library folder is only a guess
+        # until you choose one, and this would create .refs in it.
+        if config.not_set_up(self.cfg):
+            return False
         seen = fingerprint(self.cfg)
         if not force and seen == self._seen:
             return False

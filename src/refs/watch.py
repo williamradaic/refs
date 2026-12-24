@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Callable
 
-from . import budget, index, ingest, librarybib, notes
+from . import access, budget, index, ingest, librarybib, notes
 from . import scan as scanner
 from .config import Config
 
@@ -123,6 +123,13 @@ class Watcher:
         self.held: dict | None = None
         self._approved = False
         self.limit_reached = False
+        # "claude", or "identifiers" when there is no API key (pipeline.identify).
+        self.reader = "claude"
+        # Folders and files the last scan could not read (access.py), and the
+        # ones you were already told about.
+        self.blocked: list[dict] = []
+        self._told_blocked: set[str] = set()
+        self._everything = False                # the page asked: identify all that is left
         # Keeps library.bib current; started with the watcher (one per Mac).
         self.exporter: librarybib.Exporter | None = None
 
@@ -166,6 +173,12 @@ class Watcher:
         """You said yes to the batch the page showed: read it in the next pass."""
         self._approved = True
         self.poke()
+
+    def identify_all(self) -> None:
+        """The page's "identify them": every PDF not identified yet, wherever it
+        is and whatever auto_process says, in the next pass."""
+        self._everything = True
+        self.approve()
 
     def reconfigure(self, cfg: Config) -> None:
         """Settings changed (the settings page): watch what they now say, and
@@ -293,13 +306,25 @@ class Watcher:
             try:
                 report = scanner.scan(cfg, conn, progress=self._scanning)
                 self._remember_scan(report)
-                pending = ([] if cfg.auto_process == "none" else
-                           ingest.unread_files(cfg, conn, dump_only=cfg.auto_process == "dump"))
+                self.blocked = report.blocked
+                scope = "all" if self._everything else cfg.auto_process
+                self._everything = False
+                pending = ([] if scope == "none" else
+                           ingest.unread_files(cfg, conn, dump_only=scope == "dump"))
+                # Without a key, files are identified by what they print: free,
+                # so nothing waits for an OK, and each is tried once.
+                free = bool(pending) and ingest.claude() is None
+                if free:
+                    tried = ingest.looked_up(conn)
+                    pending = [p for p in pending if p[1] not in tried]
+                    self._approved = False      # an OK was for this, not for paid reading later
+                if pending:
+                    self.reader = "identifiers" if free else "claude"
                 # Papers in the quick-add folder (you added them) are read; a large
                 # batch anywhere else waits for your OK on the page (budget.py).
                 added = [p for p in pending if ingest.in_dump(cfg, p[0])]
                 others = [p for p in pending if not ingest.in_dump(cfg, p[0])]
-                if len(others) > budget.BULK and not self._approved:
+                if len(others) > budget.BULK and not self._approved and not free:
                     self.held = {"pdfs": len(others), "dollars": budget.estimate(len(others))}
                     others = []
                 else:
@@ -399,7 +424,7 @@ class Watcher:
             self._entries.clear()
         for line in report.finished:
             _log(f"read (from your markup), off the queue: {line}")
-        if report.changes or report.finished or any(item.read is not None for item in results):
+        if report.changes or report.finished or any(item.read is not None or item.looked_up for item in results):
             self.generation += 1
             self.last_message = self._message(results) or (f"library updated: {summary}" if summary else "")
             if report.finished:              # detected as read while queued: say so
@@ -415,9 +440,19 @@ class Watcher:
                 self._tell(title, ingest.headline(item))
             elif failed:
                 self._tell("refs: could not read a PDF", f"{item.rel}: {item.issues[0]}")
-        if any(item.skipped and "API key" in item.skipped for item in results) and not self._warned_no_key:
+        if any(item.looked_up for item in results) and not self._warned_no_key:
             self._warned_no_key = True
-            self._tell("refs: no API key", "New PDFs are indexed but not read. Run `refs setup-key`.")
+            self._tell("refs: some PDFs are not identified",
+                       "They print no DOI, arXiv or NBER number refs could use. With an Anthropic key, Claude can read them.")
+        new = {b["path"] for b in self.blocked} - self._told_blocked
+        self._told_blocked = {b["path"] for b in self.blocked}
+        if new:
+            for b in self.blocked:
+                _log(f"cannot read {b['path']}: {b['why']}")
+            self.generation += 1                # the page shows it at once
+            self._tell("refs cannot read a folder",
+                       f"{sorted(new)[0]}" + (f" and {len(new) - 1} more" if len(new) > 1 else "")
+                       + ". Open refs to see how to allow it.")
 
     @staticmethod
     def _message(results: list[ingest.Ingested]) -> str:
@@ -425,6 +460,8 @@ class Watcher:
         read = [item for item in results if item.processed_now]
         if not read:
             return ""
+        if len(read) > 1 and all(item.read.get("identified_by") == "identifier" for item in read):
+            return f"identified {len(read)} PDFs by the identifiers they print"
         if len(read) == 1:
             return f"added {ingest.headline(read[0])}"
         return f"read {len(read)} new PDFs"
@@ -441,6 +478,7 @@ class Watcher:
                 "pending": self._wake.is_set(), "now": time.time(),
                 "roots": roots, "auto_process": auto_process,
                 "recent": recent,          # newest first
+                "reader": self.reader, "blocked": self.blocked, "program": access.program(),
                 "held": self.held, "limit_reached": self.limit_reached,
                 "library_bib": None if self.exporter is None else
                 {"written": self.exporter.last_written, "error": self.exporter.error}}

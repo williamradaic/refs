@@ -59,6 +59,7 @@ select the view). Never capture your real library for them.
 | `inbox.py` | papers in inbox folders (listed, not indexed) and shared folders that the library lacks; taking them in |
 | `annotations.py` | each copy's marks by author and date, flags, and the pull merge into the library copy |
 | `keep.py` | which copy of a paper to keep (marks, version, place, name) and doing it: the Copies review |
+| `access.py` | folders macOS or file permissions keep refs out of: telling that from an empty folder, and what to do about it |
 | `storage.py`, `scan.py` | walk the watched folders, hash, reconcile with the index |
 | `index.py`, `embed.py` | the SQLite index (a rebuildable cache) and semantic search |
 | `extract.py`, `llm.py`, `resolve.py`, `pipeline.py` | reading a PDF: text and identifiers, Claude Haiku's transcription, registry lookup, status |
@@ -103,6 +104,13 @@ The rule: the model never authors a bibliographic fact.
    is then chosen by year (published article vs working paper vs reprint).
 4. `pipeline.py` assigns a status (README, "The record status") and saves one
    record per file hash.
+
+Without an API key, `pipeline.by_identifier` replaces steps 2 and 3: it looks up
+each printed DOI, arXiv or NBER number and keeps a record only if its title opens
+the document with one of its authors nearby (so a cited DOI, a comment or a
+syllabus is not mistaken for the paper). The record says `identified_by:
+"identifier"`, and `refs process` reads it again once there is a key. A PDF that
+matches nothing gets no record; the `lookups` table remembers that it was tried.
 
 Known gap: many pre-2000 articles (old *AER* issues on JSTOR, for instance)
 have no usable registry record and end as extracted or needs-review.

@@ -112,8 +112,9 @@ refs add <URL | DOI | arXiv id | NBER number | path/to/file.pdf>
 ```
 
 This downloads the PDF when it is openly available into the quick-add folder,
-reads it with Claude Haiku (about $0.001 a paper, on the user's API key) and
-looks it up in the registries; a paywalled paper is saved without a PDF and
+reads it with Claude Haiku (about $0.001 a paper, on the user's API key; without
+a key, only a printed DOI, arXiv or NBER number is used) and looks it up in the
+registries; a paywalled paper is saved without a PDF and
 attaches itself when the PDF later lands in the quick-add folder. Run it when
 asked to save or add a paper. A PDF saved into the quick-add folder by any
 other means is picked up by the running refs service on its own, so there is

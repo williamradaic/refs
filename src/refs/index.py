@@ -101,6 +101,12 @@ CREATE TABLE IF NOT EXISTS asks (
 );
 CREATE INDEX IF NOT EXISTS asks_created ON asks(created);
 
+CREATE TABLE IF NOT EXISTS lookups (
+    hash    TEXT PRIMARY KEY,       -- a PDF looked up by its printed identifiers only
+    created TEXT NOT NULL,          --   (no API key) and not identified, so it is not
+    why     TEXT NOT NULL           --   opened again on every pass (ingest.py)
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
     hash UNINDEXED, title, authors, aliases, filename, context, venue, tags, description, notes,
     tokenize = 'unicode61 remove_diacritics 2'
@@ -209,7 +215,7 @@ ADDED_PATH_COLUMNS = [("birthtime", "REAL")]
 
 # What connect() creates, so it can tell, by reading only, that there is nothing to do.
 _TABLES = {"meta", "files", "paths", "events", "search", "vectors",
-           "highlights", "highlights_done", "asks", "spending"}
+           "highlights", "highlights_done", "asks", "spending", "lookups"}
 _INDEXES = {"paths_hash", "paths_context", "files_work_id", "files_status",
             "asks_created", "spending_kind_created"}
 

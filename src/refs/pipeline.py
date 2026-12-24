@@ -11,10 +11,17 @@ Statuses:
   needs-review  something does not add up; a person should look
   classified    not a library item (slides, problem set, ...): kind only
   confidential  in a no-LLM folder: only printed identifiers were used
+
+Without an API key, `identify` stands in for the model: a PDF that prints a DOI,
+an arXiv or an NBER number is looked up by it, and the registry's record is used
+if its title is printed at the top of the PDF. Such a read record carries
+`identified_by: "identifier"`; it has no description or tags, and the model
+reads the file afresh when asked to.
 """
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 
 from . import appendices, extract, llm, naming, records, resolve
@@ -53,7 +60,8 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
     they lead to has a different title.
     """
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    reusing_reading = bool(previous and previous.get("reading"))
+    # (What `identify` filled in is the registry's, not a reading of the pages.)
+    reusing_reading = bool(previous and previous.get("reading") and not by_identifier(previous))
     prev_pdf = previous.get("pdf") if (reusing_reading and not refresh) else None
     if prev_pdf and isinstance(prev_pdf, dict) and "pages" in prev_pdf:
         # Relookup / retry: reuse the saved PDF scan instead of re-opening with PyMuPDF.
@@ -68,17 +76,10 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
     # Identifiers: those printed on the pages, plus any in the file name ("w32515.pdf").
     ids = {**(hint_ids or {}), **naming.parse_filename(rel.rsplit("/", 1)[-1]).ids, **info.ids}
 
-    result: dict = {
-        "hash": file_hash, "path": rel, "processed_at": now,
-        "pdf": {"pages": info.pages, "has_text": info.has_text, "ids": ids,
-                "fingerprint": info.fingerprint},
-        "reading": None, "registry": None, "status": "needs-review",
-        "issues": [], "pending": [], "usage": {}, "model": None, "reused_reading": False,
-    }
+    result = _blank(file_hash, rel, now, info, ids)
 
     def save() -> dict:
-        records.write_json(reads_dir(cfg) / f"{file_hash}.json", result)
-        return result
+        return _save(cfg, result)
 
     if info.error:
         result["issues"].append(f"could not open PDF: {info.error}")
@@ -114,6 +115,31 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
             result["issues"].append(f"reading failed: {type(error).__name__}: {error}")
             return save()
         result["usage"], result["model"] = usage, llm.MODEL
+    return _look_up(cfg, result, reading, ids, refresh)
+
+
+def _blank(file_hash: str, rel: str, now: str, info: extract.PdfInfo, ids: dict[str, str]) -> dict:
+    """A read record with nothing learned yet."""
+    return {
+        "hash": file_hash, "path": rel, "processed_at": now,
+        "pdf": {"pages": info.pages, "has_text": info.has_text, "ids": ids,
+                "fingerprint": info.fingerprint},
+        "reading": None, "registry": None, "status": "needs-review",
+        "issues": [], "pending": [], "usage": {}, "model": None, "reused_reading": False,
+    }
+
+
+def _save(cfg: Config, result: dict) -> dict:
+    records.write_json(reads_dir(cfg) / f"{result['hash']}.json", result)
+    return result
+
+
+def _look_up(cfg: Config, result: dict, reading, ids: dict[str, str], refresh: bool) -> dict:
+    """The registry half of the pipeline: find the record for a reading, decide
+    how far to trust it, and save."""
+    def save() -> dict:
+        return _save(cfg, result)
+
     result["reading"] = reading.model_dump()
 
     # An appendix is looked up as the paper it belongs to (appendices.py): that
@@ -195,3 +221,133 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
         if reading.confidence == "low":
             result["issues"].append("the model was not confident in its reading")
     return save()
+
+
+# --- Without the model: printed identifiers only ------------------------------------------
+
+# Kinds a file's name or folder suggests (index.guess_kind) that are not papers.
+# They often print the DOI of a paper they discuss.
+_NOT_PAPERS = {"slides", "syllabus", "problem-set", "notes", "course-material"}
+# The same, from the words at the top of the first page.
+_NOT_PAPER_RE = re.compile(r"\b(syllabus|reading list|referee report|office hours|problem set|lecture \d+)\b", re.I)
+# More different DOIs than this on the opening pages: a list of papers, not one.
+_MAX_DOIS = 3
+# The record's title must start within this many letters of the top of the PDF
+# (past a JSTOR or publisher cover), and an author's name stand near it.
+_TITLE_WITHIN = 1500
+_AUTHOR_NEAR = 600
+_APPENDIX_BEFORE = re.compile(r"(?:appendix|appendices|supplement|supplementa(?:l|ry)(?:materials?|information))[a-z0-9]?"
+                              r"(?:to|for|of|accompanying)?(?:the(?:paper|article))?$")
+_APPENDIX_AFTER = re.compile(r"(?:online|web|internet|supplementa(?:l|ry)|technical)(?:appendix|materials?|information)")
+_REPLY_BEFORE = re.compile(r"(?:comment|reply|erratum|corrigendum|correction|rejoinder|discussion)(?:on|to|of|for)?$")
+_REPLY_AFTER = re.compile(r"(?:a)?(?:comment|reply|erratum|corrigendum|correction|rejoinder)")
+
+
+def by_identifier(read: dict | None) -> bool:
+    """Was this file identified without the model, by a printed identifier?"""
+    return (read or {}).get("identified_by") == "identifier"
+
+
+def _letters(text: str) -> str:
+    """Letters and digits only: extracted text loses spaces ("BYSTEVENBERRY")."""
+    return resolve._plain(text).replace(" ", "")
+
+
+def _own_record(record: resolve.Record, text: str) -> str | None:
+    """Is this record about the document itself, or a paper it cites? "paper" or
+    "appendix" when the record's title opens the document and one of its authors
+    is named beside it; None otherwise."""
+    from rapidfuzz import fuzz
+
+    page = _letters(text)
+    titles = [_letters(record.title)]
+    main = _letters(re.split(r"[:?]", record.title, maxsplit=1)[0])
+    if len(main) >= 20:                            # the subtitle may be set apart, or left out
+        titles.append(main)
+    for title in titles:
+        if len(title) < 5:
+            continue
+        head = page[:_TITLE_WITHIN + len(title)]
+        found = fuzz.partial_ratio_alignment(title, head, score_cutoff=92)
+        if found is None or len(head) < len(title):
+            continue
+        start, end = found.dest_start, found.dest_end
+        around = page[max(0, start - _AUTHOR_NEAR):start] + " " + page[end:end + _AUTHOR_NEAR]
+        names = [n for s in record.surnames if len(n := _letters(s)) >= 2]
+        words = set(resolve._plain(text[:4 * _TITLE_WITHIN]).split())
+        # A short name ("Li") must be a word of its own; a longer one may be run together.
+        named = any((n in around) if len(n) >= 5 else (n in words) for n in names)
+        if not (named or (not names and len(title) >= 30)):
+            continue
+        before, after = page[max(0, start - 60):start], page[end:end + 60]
+        if _APPENDIX_BEFORE.search(before) or _APPENDIX_AFTER.match(after):
+            return "appendix"
+        if not resolve._REPLY_RE.search(record.title) and (
+                _REPLY_BEFORE.search(before) or _REPLY_AFTER.match(after)):
+            continue                               # a comment on the paper, not the paper
+        return "paper"
+    return None
+
+
+def _reading_from(record: resolve.Record, what: str):
+    """The registry's facts in the shape of a reading, for the rest of the pipeline."""
+    kind = ("chapter" if record.type in {"book-chapter", "reference-entry"}
+            else "book" if record.type in {"book", "monograph", "edited-book", "reference-book"} else "paper")
+    appendix = what == "appendix"
+    return llm.Reading(
+        kind="appendix" if appendix else kind,
+        title=f"Online appendix for {record.title}" if appendix else record.title,
+        appendix_to=record.title if appendix else None,
+        authors=[llm.Author(given=a.get("given") or "", family=a.get("family") or "") for a in record.authors],
+        year=record.year, venue=record.venue, volume=None, issue=None, pages=None,
+        is_working_paper=not resolve.is_published(record),
+        description=None, fields=[], methods=[], topics=[], confidence="high", notes=None)
+
+
+def identify(cfg: Config, file_hash: str, rel: str, *, kind: str | None = None,
+             hint_ids: dict[str, str] | None = None) -> tuple[dict | None, str | None]:
+    """Identify a PDF without the model, by an identifier it prints (or that its
+    name or the page it came from gives). Free; only the identifier, and then the
+    registry's own title, is sent anywhere.
+
+    Returns (read record, None), or (None, why not): then nothing is saved, and
+    the file stays "not identified" for the model to read one day. Raises if a
+    registry cannot be reached. `kind`: what the file's name suggests it is.
+    """
+    if kind in _NOT_PAPERS:
+        return None, f"its name or folder suggests {kind.replace('-', ' ')}, not a paper"
+    info = extract.read_pdf(cfg.absolute(rel))
+    if info.error:
+        return None, f"could not open the PDF ({info.error})"
+    given = {**(hint_ids or {}), **naming.parse_filename(rel.rsplit("/", 1)[-1]).ids}
+    ids = {**given, **info.ids}
+    if (doi := ids.get("doi", "")).startswith("10.48550/arxiv."):    # arXiv's own DOIs are not in Crossref
+        ids.setdefault("arxiv", doi.removeprefix("10.48550/arxiv."))
+    usable = [k for k in ("doi", "nber", "arxiv", "jstor") if ids.get(k)]
+    if not usable:
+        return None, "no DOI, arXiv or NBER number is printed on its first pages"
+    if _NOT_PAPER_RE.search(info.text[:_TITLE_WITHIN]) \
+            or len({extract.clean_doi(d) for d in extract.DOI_RE.findall(info.text)}) > _MAX_DOIS:
+        return None, "it looks like a list or notes about papers, not a paper"
+
+    known = False
+    for key in usable:
+        record, _ = resolve.by_ids({key: ids[key]})
+        if record is None or not record.title:
+            continue
+        known = True
+        what = _own_record(record, info.text) if info.has_text else "paper"
+        if what is None:
+            continue
+        result = _blank(file_hash, rel, datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        info, {k: v for k, v in ids.items() if k == key or k not in usable})
+        result["identified_by"] = "identifier"
+        if not info.has_text:                      # a scan: only its name or its page says what it is
+            result["issues"].append("a scan with no text: refs could not check that the title matches")
+        read = _look_up(cfg, result, _reading_from(record, what), result["pdf"]["ids"], False)
+        if not info.has_text and read["status"] == "verified":
+            read["status"] = "needs-review"
+            _save(cfg, read)
+        return read, None
+    return None, ("the identifier it prints belongs to another paper" if known
+                  else "the registries do not know the identifier it prints")

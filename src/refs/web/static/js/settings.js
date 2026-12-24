@@ -101,7 +101,7 @@ function drawSettings() {
   if (focused) $("list").querySelector(`[data-s-add="${focused}"]`)?.focus();
 
   const key = { set: "stored in the macOS Keychain", environment: "from ANTHROPIC_API_KEY",
-                missing: "not set: refs cannot read new PDFs" }[data.api_key];
+                missing: "not set: refs identifies only PDFs that print a DOI, arXiv or NBER number" }[data.api_key];
   $("detail").innerHTML = `<div class="label">Settings</div>
     <p>Saved in <code>${esc(data.file)}</code>. Comments you write there are kept; the previous
     version is kept as <code>config.toml.bak</code>.</p>
