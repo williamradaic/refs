@@ -95,11 +95,18 @@ PROVIDERS = {p.id: p for p in [
         url="https://generativelanguage.googleapis.com/v1beta/openai"),
     Provider(
         "openrouter", "OpenRouter (open-weights models and others)", "OpenRouter", "OpenRouter",
-        "google/gemma-4-26b-a4b-it",
+        "qwen/qwen4-35b-a3b",
         "OPENROUTER_API_KEY", "https://openrouter.ai/settings/keys", "sk-or-",
         unlisted=Price(10.0, 50.0, 1.0),
-        prices={"google/gemma-4-26b-a4b-it": Price(0.075, 0.30, 0.075),
-                "qwen/qwen4-35b-a3b": Price(0.04, 0.30, 0.04),
+        # The default read 20 of 20 papers right in December 2026, at the lowest cost of
+        # five open models (`refs compare`); so did the two Mistrals and DeepSeek. Gemma
+        # took five times as long, and thought past its limit on one paper.
+        prices={"qwen/qwen4-35b-a3b": Price(0.04, 0.30, 0.04),
+                "mistralai/mistral-5-nano": Price(0.0525, 0.15, 0.0525),
+                "mistralai/mistral-5-flash": Price(0.105, 0.30, 0.105),
+                "deepseek/deepseek-v4.1-flash-1214": Price(0.15, 0.60, 0.15),
+                "google/gemma-4-26b-a4b-it": Price(0.075, 0.30, 0.075),
+                "google/gemini-3.5-flash-lite": Price(0.30, 2.50, 0.03),
                 "qwen/qwen3.8-27b": Price(0.06, 2.0, 0.06)},
         url="https://openrouter.ai/api/v1"),
 ]}
@@ -354,6 +361,9 @@ def _explain(provider: Provider, status: int, error: dict) -> str:
                 else f"a spending limit set at {provider.company} is reached")
     if status == 429:
         return f"{provider.company}'s rate limit is reached"
+    if status == 403 and provider.id == "openrouter" and "terms of service" in said.lower():
+        # Seen for Gemini, December 2026: the key and the model are fine, every request is refused.
+        return "OpenRouter does not let this account use this model (its provider's terms of service); try another"
     return f"{provider.company} answered {status}: {said or 'no reason given'}"
 
 
