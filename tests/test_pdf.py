@@ -68,6 +68,21 @@ def test_adding_marks_keeps_the_file_as_it_was(path):
     assert reading.marked_at(new) == "2026-11-18T09:00:00"
 
 
+@pytest.mark.parametrize("ending", [b"\n", b""])
+def test_the_added_index_is_of_the_files_own_kind(path, ending):
+    # Preview's PDF code calls a compressed index after a plain table invalid.
+    file = path(["one", "two"])
+    file.write_bytes(file.read_bytes().rstrip() + ending)
+    for n in range(2):                                   # the second time, after refs' own addition
+        before = len(file.read_bytes())
+        pdfs.add(file, pdfs.mark("Me", page=1, n=n))
+        added = file.read_bytes()[before:]
+        assert b"\nxref\n" in added and b"/XRef" not in added
+        assert added.startswith(b"\n" if ending == b"" and n == 0 else b"")
+    reader = PdfReader(file, strict=True)                # strict: an entry pointing at a wrong place is an error
+    assert len(pdfmarks.page_marks(reader, 1)) == 2 and len(reader.pages) == 2
+
+
 def test_a_copied_mark_keeps_its_look(path, tmp_path):
     source = path(["one"], [pdfs.mark("Jane", kind="Ink", paths=[[100, 100, 150, 120]], width=3, colour="#00aa00")])
     target = tmp_path / "target.pdf"

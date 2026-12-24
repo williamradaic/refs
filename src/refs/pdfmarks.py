@@ -11,12 +11,23 @@ also how Zotero stores them, so cropped and rotated pages need no care.
 from __future__ import annotations
 
 import io
+import itertools
 import os
+import re
 import textwrap
 import threading
 from pathlib import Path
 
 from . import pdf
+
+
+_STARTXREF = re.compile(rb"startxref\s+(\d+)")
+
+
+def _size(content: bytes) -> int:
+    """How many object numbers a PDF uses, by its own account."""
+    from pypdf import PdfReader
+    return int(PdfReader(io.BytesIO(content)).trailer["/Size"])
 
 
 class Locked(Exception):
@@ -32,7 +43,9 @@ class Writer:
         self._path = path
         self._original = path.read_bytes()
         try:
-            reader = PdfReader(io.BytesIO(self._original))
+            # (Some files end without a line break, which what is added needs.)
+            end = b"" if self._original.endswith((b"\n", b"\r")) else b"\n"
+            reader = PdfReader(io.BytesIO(self._original + end))
             locked = reader.is_encrypted
         except DependencyError:                          # a cipher pypdf has no code for by itself
             locked = True
@@ -59,7 +72,7 @@ class Writer:
         """Write the marks into the file. On any failure it is left as it was."""
         out = io.BytesIO()
         self._pdf.write(out)
-        content = out.getvalue()
+        content = self._same_index(out.getvalue())
         temporary = self._path.with_name(
             f".{self._path.name}.{os.getpid()}.{threading.get_ident()}.refs-tmp")
         try:
@@ -71,6 +84,33 @@ class Writer:
                 temporary.replace(self._path)
         finally:
             temporary.unlink(missing_ok=True)
+
+    def _same_index(self, content: bytes) -> bytes:
+        """pypdf lists what it adds in a compressed index, as newer PDFs have.
+        An older PDF has a plain table, and there Apple's PDF code (Preview)
+        calls that index invalid: so it gets a table for the new part too."""
+        from pypdf import PdfReader
+        from pypdf.generic import DictionaryObject, NameObject, NumberObject
+        starts = _STARTXREF.findall(self._original)
+        if not starts or not self._original[int(starts[-1]):].lstrip().startswith(b"xref"):
+            return content
+        index = int(_STARTXREF.findall(content)[-1])     # pypdf writes it last
+        reader = PdfReader(io.BytesIO(content))
+        added = sorted((ref.idnum, ref.generation) for ref in self._pdf.list_objects_in_increment())
+        out = [b"xref\n"]
+        for _, run in itertools.groupby(enumerate(added), key=lambda item: item[1][0] - item[0]):
+            entries = [entry for _, entry in run]
+            out.append(b"%d %d\n" % (entries[0][0], len(entries)))
+            out += [b"%010d %05d n \n" % (reader.xref[generation][number], generation)
+                    for number, generation in entries]
+        trailer = DictionaryObject({NameObject(key): reader.trailer.raw_get(key)
+                                    for key in ("/Root", "/Info", "/ID") if key in reader.trailer})
+        trailer[NameObject("/Size")] = NumberObject(max(added[-1][0] + 1, _size(self._original)))
+        trailer[NameObject("/Prev")] = NumberObject(int(starts[-1]))
+        text = io.BytesIO()
+        trailer.write_to_stream(text)
+        return (content[:index] + b"".join(out) + b"trailer\n" + text.getvalue()
+                + b"\nstartxref\n%d\n%%%%EOF\n" % index)
 
     def _append(self, tail: bytes) -> None:
         with self._path.open("r+b") as handle:
