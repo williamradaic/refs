@@ -25,6 +25,9 @@ MAX_CHARS = 10000
 # A DOI: "10.", a registrant number, a slash, then anything up to whitespace.
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>{}|\\^`]+)", re.IGNORECASE)
 ARXIV_RE = re.compile(r"arXiv:\s?(\d{4}\.\d{4,5})", re.IGNORECASE)
+# What arXiv prints in the margin of page 1 of its own PDFs: "arXiv:1608.00060v6
+# [stat.ML] 12 Dec 2017". A citation has no version, category and full date together.
+ARXIV_STAMP_RE = re.compile(r"arXiv:(\d{4}\.\d{4,5})v\d+\s+\[[\w.-]+\]\s+\d{1,2}\s+[A-Z][a-z]{2}\s+\d{4}")
 NBER_URL_RE = re.compile(r"nber\.org/papers/w(\d{3,5})", re.IGNORECASE)
 NBER_WP_RE = re.compile(r"Working Paper\s+(?:No\.?\s*)?(\d{3,5})\b", re.IGNORECASE)
 _NBER_ORG_RE = re.compile(r"NBER|National Bureau of Economic")
@@ -44,6 +47,7 @@ class PdfInfo:
     meta_title: str | None = None     # embedded metadata: often junk, never trusted alone
     meta_author: str | None = None
     ids: dict[str, str] = field(default_factory=dict)
+    arxiv_stamp: str | None = None    # the arXiv number stamped on page 1: this PDF's own, not a cited one
     fingerprint: str | None = None    # stable across annotation: hash of the text
     first_page_png: bytes | None = None  # rendered on demand for scans without a text layer
     error: str | None = None
@@ -123,6 +127,8 @@ def read_pdf(path: Path, *, render_scan: bool = False, scan_dpi: int = 110) -> P
         return info
 
     info.ids = find_ids(id_text)
+    if chunks and (m := ARXIV_STAMP_RE.search(chunks[0])):
+        info.arxiv_stamp = info.ids["arxiv"] = m.group(1)    # rather than one cited above it
     info.fingerprint = fingerprint(info.text)
     return info
 

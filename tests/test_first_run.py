@@ -88,6 +88,51 @@ def test_someone_elses_identifier_is_not_believed(mac, text):
     assert not (mac.root / ".refs").exists()                     # nothing saved: Claude can read it later
 
 
+DML = resolve.Record(
+    title="Double/Debiased Machine Learning for Treatment and Causal Parameters", year=2016, venue="arXiv",
+    type="preprint", doi="10.48550/arxiv.1608.00060", source="arxiv",
+    authors=[{"given": "Victor", "family": "Chernozhukov"}, {"given": "Denis", "family": "Chetverikov"},
+             {"given": "Mert", "family": "Demirer"}, {"given": "Esther", "family": "Duflo"}])
+PRINTED = "Double/Debiased Machine Learning for Treatment and Structural Parameters"
+STAMP = "arXiv:1608.00060v6 [stat.ML] 12 Dec 2017"
+RETITLED = f"{PRINTED}\nVictor Chernozhukov, Denis Chetverikov, Mert Demirer, Esther Duflo\n{FILLER}\n{STAMP}"
+
+
+@pytest.fixture
+def arxiv(mac, monkeypatch):
+    monkeypatch.setattr(resolve, "by_ids", lambda ids, refresh=False:
+                        (DML, "arxiv") if ids.get("arxiv") == "1608.00060" else (None, None))
+    return mac
+
+
+@pytest.mark.parametrize("text", [RETITLED, RETITLED.replace(PRINTED, "An Entirely New Name"),
+                                  RETITLED.replace(FILLER, f"{FILLER} See arXiv:1501.00001.")])
+def test_an_arxiv_paper_whose_title_changed_needs_review(arxiv, text):
+    read, why = identify(arxiv, text)
+    assert why is None and read["status"] == "needs-review" and read["registry"]["record"]["title"] == DML.title
+    assert any("not the one printed" in issue for issue in read["issues"])
+
+
+@pytest.mark.parametrize("title, status", [(PRINTED, "verified"), (DML.title, "needs-review")])
+def test_a_published_record_with_the_printed_title_settles_it(arxiv, monkeypatch, title, status):
+    article = resolve.Record(title=title, year=2018, venue="The Econometrics Journal", type="journal-article",
+                             authors=DML.authors, doi="10.1111/ectj.12097", source="crossref")
+    monkeypatch.setattr(resolve, "best_match", lambda *a, **k: (resolve.check(article, *a[:3]), []))
+    read, _ = identify(arxiv, RETITLED)
+    assert read["status"] == status and read["registry"]["record"]["doi"] == article.doi
+    assert read["working_paper"]["record"]["doi"] == DML.doi
+
+
+@pytest.mark.parametrize("text", [
+    RETITLED.replace(STAMP, "arXiv:1608.00060"),                                      # a number, not arXiv's stamp
+    RETITLED.replace(STAMP, "arXiv preprint arXiv:1608.00060v6 [stat.ML], 2017"),     # as a citation gives it
+    f"A NEW THEORY\nJane Doe\n{FILLER} We build on Chernozhukov et al.\n{STAMP}",    # someone else's paper
+])
+def test_a_cited_arxiv_number_is_still_refused(arxiv, text):
+    read, why = identify(arxiv, text)
+    assert read is None and "arXiv 1608.00060 is registered as" in why and DML.title in why
+
+
 def test_slides_by_name_are_left_alone(mac):
     assert identify(mac, PAPER, kind="slides")[0] is None and mac.asked == []
 
