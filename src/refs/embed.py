@@ -163,10 +163,17 @@ def unit_texts(
     if hl_text is None:
         hl_text = highlights.all_text_by_hash(conn)
 
+    # Your highlights in a paper's appendices count for the paper.
+    extras: dict[str, list[str]] = {}
+    for row in conn.execute("SELECT hash, work_id FROM files WHERE appendix IS NOT NULL "
+                            "AND hash IN (SELECT hash FROM paths) ORDER BY hash"):
+        if hl := hl_text.get(row["hash"]):
+            extras.setdefault(row["work_id"], []).append(hl)
+
     texts: dict[str, list[str]] = {}
     for row in conn.execute(
         "SELECT hash, work_id, citekey, g_title, g_authors, venue, g_year, tags, description "
-        "FROM files WHERE hash IN (SELECT hash FROM paths) OR hash LIKE 'work:%' ORDER BY hash"
+        "FROM files WHERE appendix IS NULL AND (hash IN (SELECT hash FROM paths) OR hash LIKE 'work:%') ORDER BY hash"
     ):
         unit = unit_of(row)
         if unit in texts:                 # another file of the same work: already done
@@ -188,6 +195,9 @@ def unit_texts(
         if hl := hl_text.get(row["hash"]):
             title = row["g_title"] or row["citekey"] or ""
             parts += [f"{title}. My highlights: {piece}" for piece in _pieces(hl)[:6]]
+        for hl in extras.get(unit, ()):
+            title = row["g_title"] or row["citekey"] or ""
+            parts += [f"{title}. My highlights in its appendix: {piece}" for piece in _pieces(hl)[:3]]
         texts[unit] = parts
     return texts
 

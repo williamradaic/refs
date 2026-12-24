@@ -180,10 +180,23 @@ def sync_for_hash(cfg: Config, conn: sqlite3.Connection, file_hash: str, rel_pat
 
 
 def for_work(cfg: Config, conn: sqlite3.Connection, work_id: str) -> list[dict]:
-    """Return your highlights and comments from the work's best marked PDF."""
+    """Return your highlights and comments from the work's best marked PDF,
+    then those in its appendices, each with "appendix" set to its label."""
+    from . import appendices
+    items = _for_paper(cfg, conn, work_id)
+    done: set[str] = set()
+    for extra in appendices.of_work(conn, work_id):
+        if extra["marks"] and extra["hash"] not in done:
+            done.add(extra["hash"])
+            items = items + [{**h, "appendix": extra["label"]}
+                             for h in sync_for_hash(cfg, conn, extra["hash"], extra["path"])]
+    return items
+
+
+def _for_paper(cfg: Config, conn: sqlite3.Connection, work_id: str) -> list[dict]:
     rows = conn.execute(
         "SELECT p.path, f.hash, f.marks FROM paths p JOIN files f ON f.hash = p.hash "
-        "WHERE f.work_id = ? ORDER BY f.marks DESC, p.path", (work_id,),
+        "WHERE f.work_id = ? AND f.appendix IS NULL ORDER BY f.marks DESC, p.path", (work_id,),
     ).fetchall()
     if not rows:
         return []
@@ -222,7 +235,11 @@ def format_markdown(items: list[dict]) -> str:
     if not items:
         return ""
     lines = ["## PDF Highlights", ""]
+    section = None
     for item in items:
+        if item.get("appendix") != section:
+            section = item.get("appendix")
+            lines += ["", f"### {section}", ""]
         page = item.get("page")
         quote = (item.get("quote") or "").strip()
         comment = (item.get("comment") or "").strip()

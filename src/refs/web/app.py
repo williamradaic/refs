@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .. import (annotations, batch, bib, capture, collection, config, downloads, highlights, inbox, index,
+from .. import (annotations, appendices, batch, bib, capture, collection, config, downloads, highlights, inbox, index,
                 ingest, keys, library, notes, onboarding, organize, reading, records, rename, resolve,
                 settings, shared, updates, venues, works)
 from .. import ask as asking
@@ -131,7 +131,7 @@ def create_app(watch: bool = False) -> FastAPI:
     jobs: dict[str, dict] = {}
 
     def start_add(thing: str | list[str], label: str, queue: bool = False, hints: dict | None = None,
-                  collections: list[str] | None = None) -> dict:
+                  collections: list[str] | None = None, appendix_of: str | None = None) -> dict:
         """`hints`: what the browser read off the paper's page (doi, pdf_url,
         source_url), passed on as `refs add` options; with them, refs does
         not fetch the page again. A list of `thing`s (PDFs taken in from
@@ -147,6 +147,8 @@ def create_app(watch: bool = False) -> FastAPI:
             options.append("--no-page")
         for name in collections or []:                # courses and projects to put it in
             options += ["--to", name]
+        if appendix_of:                               # a work id: file it as that paper's appendix
+            options = ["--appendix-of", appendix_of]
         things = [thing] if isinstance(thing, str) else list(thing)
 
         def run() -> None:
@@ -326,6 +328,7 @@ def create_app(watch: bool = False) -> FastAPI:
             "tags": item["tags"], "user_tags": user_tags,
             "description": item["description"],
             "locations": item["locations"],
+            "has_appendix": bool(item.get("appendices")),
             "has_note": bool(citekey and citekey in note_keys),
             "marks": item.get("marks") or 0,
             "marked_pages": item.get("marked_pages") or 0,
@@ -374,6 +377,7 @@ def create_app(watch: bool = False) -> FastAPI:
             "authors": [a["family"] for a in meta.get("authors") or [] if a.get("family")],
             "kind": meta.get("kind"), "status": "no-file", "tags": tags, "user_tags": user_tags,
             "description": work.get("description"), "locations": [],
+            "has_appendix": bool(work.get("appendices")),
             "has_note": bool(citekey and citekey in note_keys),
             "marks": 0, "marked_pages": 0,
             "bib_keys": work.get("bib_keys") or {},
@@ -560,7 +564,11 @@ def create_app(watch: bool = False) -> FastAPI:
         with db() as conn:
             work_copies = annotations.copies(cfg, conn, work_id)
             work_highlights = highlights.for_work(cfg, conn, work_id)
-        return {"work": found, "bibtex": bib.entry(found), "note": notes.read(cfg, found),
+            work_appendices = appendices.of_work(conn, work_id)
+        return {"appendices": work_appendices,
+                # A paper that looks like the appendix of another one here.
+                "appendix_of": appendices.suggestion(cfg, found, works.load_all_readonly(cfg)),
+                "work": found, "bibtex": bib.entry(found), "note": notes.read(cfg, found),
                 # Each copy's marks and whether to flag it (annotations.py).
                 "copies": work_copies,
                 "highlights": work_highlights,
@@ -1060,6 +1068,65 @@ def create_app(watch: bool = False) -> FastAPI:
         library_changed()
         return result
 
+    def hash_at(conn, path: str) -> str:
+        row = conn.execute("SELECT hash FROM paths WHERE path=?", (path,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "refs does not know that file")
+        return row["hash"]
+
+    @app.post("/api/work/{work_id}/appendix")
+    def attach_appendix(work_id: str, path: str | None = Body(default=None, embed=True),
+                        other_id: str | None = Body(default=None, embed=True),
+                        label: str | None = Body(default=None, embed=True),
+                        x_refs: str | None = Header(default=None)) -> dict:
+        """Say that a PDF refs has (`path`), or a whole paper that is really an
+        appendix (`other_id`), is an appendix of this one."""
+        guard(x_refs)
+        if (path is None) == (other_id is None):
+            raise HTTPException(400, "name a file or a paper")
+        with ingest.exclusive(cfg), db() as conn:
+            try:
+                if other_id is not None:
+                    result = appendices.link_work(cfg, conn, work_id, other_id, label=label)
+                else:
+                    result = appendices.link(cfg, conn, work_id, hash_at(conn, path), label=label)
+            except appendices.Refused as error:
+                raise HTTPException(400, str(error))
+            scanner.scan(cfg, conn)
+            found = appendices.of_work(conn, work_id)
+        library_changed()
+        return {"id": work_id, "citekey": result["work"]["citekey"], "absorbed": result["absorbed"],
+                "appendices": found}
+
+    @app.post("/api/work/{work_id}/appendix/remove")
+    def detach_appendix(work_id: str, path: str = Body(embed=True),
+                        x_refs: str | None = Header(default=None)) -> dict:
+        """Say that a PDF is not an appendix of this paper; it is filed as any other."""
+        guard(x_refs)
+        with ingest.exclusive(cfg), db() as conn:
+            try:
+                result = appendices.unlink(cfg, conn, work_id, hash_at(conn, path))
+            except appendices.Refused as error:
+                raise HTTPException(400, str(error))
+            scanner.scan(cfg, conn)
+            row = conn.execute("SELECT f.work_id, f.citekey FROM paths p JOIN files f ON f.hash = p.hash "
+                               "WHERE p.path=?", (path,)).fetchone()
+        library_changed()
+        return {"id": work_id, "restored": result["restored"],
+                "now": {"id": row["work_id"], "citekey": row["citekey"]} if row and row["work_id"] else None}
+
+    @app.post("/api/work/{work_id}/appendix/label")
+    def label_appendix(work_id: str, path: str = Body(embed=True), label: str = Body(embed=True),
+                       x_refs: str | None = Header(default=None)) -> dict:
+        """Call an appendix something else ("Data appendix")."""
+        guard(x_refs)
+        with ingest.exclusive(cfg), db() as conn:
+            try:
+                appendices.relabel(cfg, conn, work_id, hash_at(conn, path), label)
+            except appendices.Refused as error:
+                raise HTTPException(400, str(error))
+            return {"id": work_id, "appendices": appendices.of_work(conn, work_id)}
+
     @app.post("/api/work/{work_id}/remove")
     def remove_work(work_id: str, trash_files: bool = Body(default=True, embed=True),
                     x_refs: str | None = Header(default=None)) -> dict:
@@ -1497,15 +1564,18 @@ def create_app(watch: bool = False) -> FastAPI:
     def add(thing: str = Body(embed=True), queue: bool = Body(default=False, embed=True),
             doi: str | None = Body(default=None, embed=True), pdf_url: str | None = Body(default=None, embed=True),
             collections: list[str] = Body(default=[], embed=True),
+            appendix_of: str | None = Body(default=None, embed=True),
             x_refs: str | None = Header(default=None)) -> dict:
         """Quick add. Runs the same code as `refs add`, as a separate process,
         because it can take a while (download, model, registry). `queue` also
         puts the paper on the reading queue; `doi` and `pdf_url` are what a
-        page said about itself (the bookmarklet's window, without its key)."""
+        page said about itself (the bookmarklet's window, without its key).
+        `appendix_of`: a work id; the link is a PDF of that paper's appendix."""
         guard(x_refs)
         hints = {"doi": doi, "pdf_url": pdf_url,
                  "source_url": thing if thing.lower().startswith("http") else None}
-        return start_add(thing, thing, queue, hints if doi or pdf_url else None, collections)
+        return start_add(thing, thing, queue, hints if doi or pdf_url else None, collections,
+                         appendix_of=appendix_of)
 
     def _is_pdf_bytes(body: bytes) -> bool:
         """True if `body` is a PDF (allows leading BOM/whitespace per PDF spec §7.5.2)."""
@@ -1779,7 +1849,7 @@ def create_app(watch: bool = False) -> FastAPI:
             for wid in dict.fromkeys(work_ids):
                 rows = conn.execute(
                     "SELECT p.path, f.hash FROM paths p JOIN files f ON f.hash = p.hash "
-                    "WHERE f.work_id = ? ORDER BY p.path", (wid,),
+                    "WHERE f.work_id = ? AND f.appendix IS NULL ORDER BY p.path", (wid,),
                 ).fetchall()
                 if not rows:
                     skipped_no_pdf += 1
@@ -1836,12 +1906,15 @@ def create_app(watch: bool = False) -> FastAPI:
         return {"job": job_id, "count": len(targets), "skipped_no_pdf": skipped_no_pdf}
 
     @app.post("/api/upload")
-    async def upload(request: Request, name: str = "upload.pdf", to: str = "",
+    async def upload(request: Request, name: str = "upload.pdf", to: str = "", appendix_of: str = "",
                      x_refs: str | None = Header(default=None)) -> dict:
         """A PDF dropped on the page: save it into the dump, then add it like any
         other. `to`: collections to put it in, comma-separated (the one the
-        page shows, when you drop it there)."""
+        page shows, when you drop it there). `appendix_of`: a work id, when it is
+        dropped on that paper's appendices."""
         guard(x_refs)
+        if appendix_of and works.load_one(cfg, appendix_of) is None:
+            raise HTTPException(404, "that paper is no longer in refs")
         names = [n for n in to.split(",") if n.strip()]
         body = await request.body()
         if not _is_pdf_bytes(body):
@@ -1851,6 +1924,8 @@ def create_app(watch: bool = False) -> FastAPI:
             known = conn.execute(
                 "SELECT p.path, f.status FROM paths p JOIN files f USING(hash) WHERE p.hash=?",
                 (hashlib.sha256(body).hexdigest(),)).fetchone()
+        if known is not None and appendix_of:        # refs has the file: only say what it is
+            return start_add(str(cfg.absolute(known["path"])), Path(known["path"]).name, appendix_of=appendix_of)
         if known is not None and known["status"] is None:
             # On disk, but never identified (an earlier attempt was interrupted).
             return start_add(str(cfg.absolute(known["path"])), Path(known["path"]).name, collections=names)
@@ -1868,7 +1943,7 @@ def create_app(watch: bool = False) -> FastAPI:
             target = target.with_name(f"{Path(safe).stem}-{number}.pdf")
             number += 1
         target.write_bytes(body)
-        return start_add(str(target), target.name, collections=names)
+        return start_add(str(target), target.name, collections=names, appendix_of=appendix_of or None)
 
     # --- published updates (updates.py) & batch import (batch.py) ----------------------
 

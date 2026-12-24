@@ -69,8 +69,9 @@ def _reading_models() -> tuple[type, type]:
             """One document, as read off its opening pages."""
 
             kind: Literal["paper", "book", "chapter", "slides", "syllabus", "notes",
-                          "problem-set", "report", "other"]
+                          "problem-set", "report", "appendix", "other"]
             title: Optional[str]
+            appendix_to: Optional[str]
             authors: list[Author]
             year: Optional[int]
             venue: Optional[str]
@@ -125,9 +126,14 @@ Fields:
 edited volume or handbook), "slides" (lecture or talk slides), "syllabus" (syllabus \
 or reading list), "notes" (lecture notes, handouts, section notes), "problem-set" \
 (problem sets, exams, solutions), "report" (policy or industry report, referee \
-report, memo), "other" (forms, letters, anything else).
+report, memo), "appendix" (an online appendix, supplement or supplementary material \
+issued as a document of its own; a paper that merely ends with its appendices is a \
+"paper"), "other" (forms, letters, anything else).
 - title: the document's title as printed, in normal capitalisation (convert ALL \
 CAPS), including any subtitle.
+- appendix_to: only for kind "appendix", the title of the paper it belongs to, as \
+printed here and without words such as "Online Appendix for" or "Supplement to". \
+Null when the pages do not name it, and for every other kind.
 - authors: in printed order, split into given and family names. Only people \
 credited as authors of this document.
 - year: the year printed for this version (publication year for a published \

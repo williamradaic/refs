@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from . import extract, llm, naming, records, resolve
+from . import appendices, extract, llm, naming, records, resolve
 from .config import Config
 from .records import LIBRARY_KINDS, final_metadata, known_topics, load_read, reads_dir  # noqa: F401
 
@@ -94,8 +94,9 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
 
     # --- Step 1: the model reads the opening pages ----------------------------
     if reusing_reading:
-        # Records made before volume/issue/pages were transcribed lack those keys.
-        reading = llm.Reading(**{"volume": None, "issue": None, "pages": None, **previous["reading"]})
+        # Records made before volume/issue/pages (and appendix_to) were transcribed lack those keys.
+        reading = llm.Reading(**{"volume": None, "issue": None, "pages": None, "appendix_to": None,
+                                 **previous["reading"]})
         result["usage"], result["model"] = previous.get("usage", {}), previous.get("model")
         result["reused_reading"] = True
     else:
@@ -115,7 +116,14 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
         result["usage"], result["model"] = usage, llm.MODEL
     result["reading"] = reading.model_dump()
 
-    if reading.kind not in LIBRARY_KINDS:
+    # An appendix is looked up as the paper it belongs to (appendices.py): that
+    # record says which work to file it with.
+    extra = appendices.detect(result)
+    if extra is not None and extra["title"]:
+        reading = llm.Reading(**{**reading.model_dump(), "kind": "paper", "title": extra["title"],
+                                 "volume": None, "issue": None, "pages": None})
+        ids = {k: v for k, v in ids.items() if k in {"doi", "arxiv", "nber", "ssrn"}}
+    elif reading.kind not in LIBRARY_KINDS or extra is not None:
         result["status"] = "classified"
         return save()
 
@@ -176,6 +184,8 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
         if (chosen_record.online_date_only and not reading.is_working_paper
                 and reading.year and chosen_record.year and reading.year == chosen_record.year + 1):
             result["registry"]["year_printed"] = reading.year
+    elif extra is not None and result["reading"]["kind"] not in {*LIBRARY_KINDS, "appendix"}:
+        result["status"] = "classified"        # a report or form called "… appendix": of nothing refs knows
     elif title and reading.confidence != "low" and not result["issues"]:
         result["status"] = "extracted"
     else:

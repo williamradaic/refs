@@ -208,14 +208,14 @@ def cmd_find(args: argparse.Namespace) -> int:
                 found, message = outcome.results, outcome.message
         except ValueError as error:
             print(f"refs: {error}. Filters: #collection, course, project, term, area, in, topic, "
-                  "section, kind, year, author, status, tag, read, queued.", file=sys.stderr)
+                  "section, kind, year, author, status, tag, read, queued, has.", file=sys.stderr)
             return 2
     results = found if args.all else found[:args.limit]
 
     if args.json:
         # Absolute paths included so a script can open the file directly.
         for item in results:
-            for loc in item["locations"]:
+            for loc in [*item["locations"], *item["appendices"]]:
                 loc["absolute_path"] = str(cfg.absolute(loc["path"]))
         print(json.dumps(results, indent=2, ensure_ascii=False))
         if message:
@@ -239,6 +239,9 @@ def cmd_find(args: argparse.Namespace) -> int:
         for loc in item["locations"]:
             print(f"    {_where(loc)}")
             print(f"      {loc['path']}")
+        for extra in item["appendices"]:
+            print(f"    + {extra['label']}")
+            print(f"      {extra['path']}")
     print(f"\n{_plural(len(results), 'match')}" + ("" if args.all else f" (showing up to {args.limit})"))
     if message:
         print(f"✦ {message}")
@@ -741,6 +744,8 @@ def cmd_add(args: argparse.Namespace) -> int:
     from . import capture, ingest, resolve, works
 
     cfg = config.load()
+    if args.appendix_of:
+        return _add_appendix(cfg, args)
     dump = cfg.absolute(cfg.dump)
     thing, source_url, target = args.thing, args.source_url, None
     # What the browser read off the page (the bookmarklet), if anything: the
@@ -813,6 +818,113 @@ def cmd_add(args: argparse.Namespace) -> int:
         for issue in item.read["issues"]:
             print(f"  ! {issue}")
         return 0
+
+
+def _paper_for(cfg, conn, words: str) -> dict | None:
+    """The paper meant by a work id, or by a search (its best match)."""
+    from . import works
+
+    if (work := works.load_one(cfg, words)) is not None:
+        return work
+    terms, filters = _split_query(words.split())
+    found = [r for r in index.search(conn, terms, filters, limit=None, semantic=True) if r["work_id"]]
+    return works.load_one(cfg, found[0]["work_id"]) if found else None
+
+
+def _add_appendix(cfg, args: argparse.Namespace) -> int:
+    """`refs add <pdf or link> --appendix-of <paper>`: file a PDF with a paper
+    you name. Nothing is read or looked up, so it is free."""
+    import shutil
+    from pathlib import Path
+
+    from . import appendices, capture, ingest
+
+    dump = cfg.absolute(cfg.dump)
+    with closing(index.connect(cfg)) as conn:
+        paper = _paper_for(cfg, conn, args.appendix_of)
+        if paper is None:
+            print(f"No paper in refs matches {args.appendix_of!r}.")
+            return 1
+        local = Path(args.thing).expanduser()
+        if local.is_file() and local.suffix.lower() == ".pdf":
+            path = local.resolve()
+            if not path.is_relative_to(cfg.dropbox_root):
+                dump.mkdir(parents=True, exist_ok=True)
+                path, number = dump / local.name, 2
+                while path.exists():                       # never overwrite another file
+                    path = dump / f"{local.stem}-{number}.pdf"
+                    number += 1
+                shutil.copy2(local, path)
+        elif args.thing.lower().startswith(("http://", "https://")):
+            # Only the link itself: the page around it leads to the paper's PDF.
+            path = capture.download(args.thing, dump)
+            if path is None:
+                print("That link did not give a PDF. Download the appendix yourself and add the file.")
+                return 1
+        else:
+            print("An appendix is added from a PDF file or a direct link to one.")
+            return 1
+        rel = str(path.relative_to(cfg.dropbox_root))
+        with ingest.exclusive(cfg):
+            scanner.scan(cfg, conn)
+            row = conn.execute("SELECT hash FROM paths WHERE path=?", (rel,)).fetchone()
+            if row is None:
+                print(f"The file was saved to {rel} but could not be indexed.")
+                return 1
+            try:
+                rel = ingest.add_appendix(cfg, conn, rel, row["hash"], paper["id"], args.label)
+            except appendices.Refused as error:
+                print(f"refs: {error}.", file=sys.stderr)
+                return 1
+        print(f"Added as an appendix of @{paper['citekey']}: {paper['meta'].get('title')}")
+        print(f"  {rel}")
+        return 0
+
+
+def cmd_appendix(args: argparse.Namespace) -> int:
+    """List a paper's appendices, or say that a file is (or is not) one."""
+    from pathlib import Path
+
+    from . import appendices, ingest
+
+    cfg = config.load()
+    with closing(index.connect(cfg)) as conn:
+        paper = _paper_for(cfg, conn, " ".join(args.query))
+        if paper is None:
+            print("No matches.")
+            return 1
+        wanted = args.link or args.unlink
+        if wanted:
+            rel = wanted
+            full = Path(wanted).expanduser()
+            if full.is_file() and full.resolve().is_relative_to(cfg.dropbox_root):
+                rel = str(full.resolve().relative_to(cfg.dropbox_root))
+            row = conn.execute("SELECT hash FROM paths WHERE path=?", (rel,)).fetchone()
+            if row is None:
+                print(f"refs does not know the file {wanted}.", file=sys.stderr)
+                return 1
+            try:
+                with ingest.exclusive(cfg):
+                    if args.link:
+                        ingest.add_appendix(cfg, conn, rel, row["hash"], paper["id"], args.label)
+                    else:
+                        appendices.unlink(cfg, conn, paper["id"], row["hash"])
+                        scanner.scan(cfg, conn)
+            except appendices.Refused as error:
+                print(f"refs: {error}.", file=sys.stderr)
+                return 1
+        rows = appendices.of_work(conn, paper["id"])
+    if args.json:
+        print(json.dumps({"work_id": paper["id"], "citekey": paper["citekey"], "appendices": [
+            {**r, "absolute_path": str(cfg.absolute(r["path"]))} for r in rows]}, indent=2, ensure_ascii=False))
+        return 0
+    print(f"@{paper['citekey']}  {paper['meta'].get('title')}")
+    for r in rows:
+        print(f"  {r['label']}" + (f", {_plural(r['pages'], 'page')}" if r["pages"] else ""))
+        print(f"    {r['path']}")
+    if not rows:
+        print("  no appendices")
+    return 0
 
 
 def _collect_on_add(cfg, conn, work: dict, names: list[str] | None) -> None:
@@ -1462,7 +1574,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--pdf-url", help="a link to the PDF, tried first")
     p.add_argument("--source-url", help="the page the paper came from (kept with the work)")
     p.add_argument("--no-page", action="store_true", help="do not fetch the page itself")
+    p.add_argument("--appendix-of", metavar="PAPER",
+                   help="file this PDF (or direct PDF link) as an online appendix of a paper already in refs")
+    p.add_argument("--label", help='with --appendix-of: what to call it (default "Online appendix")')
     p.set_defaults(run=cmd_add)
+
+    p = sub.add_parser("appendix", help="a paper's online appendices; --link and --unlink say which file is one")
+    p.add_argument("query", nargs="+", help="words and key:value filters; the best match")
+    p.add_argument("--link", metavar="FILE", help="this PDF, already in refs, is an appendix of it")
+    p.add_argument("--unlink", metavar="FILE", help="this PDF is not an appendix of it")
+    p.add_argument("--label", help='what to call it (with --link), e.g. "Data appendix"')
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(run=cmd_appendix)
 
     p = sub.add_parser("queue", help="the reading queue: list it, or `refs queue blp` to queue a paper")
     p.add_argument("query", nargs="*", help="words and key:value filters; the best match is queued")

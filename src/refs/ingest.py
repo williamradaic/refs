@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Callable, Iterator
 
-from . import budget, records, rename, works
+from . import appendices, budget, records, rename, works
 from . import scan as scanner
 from .config import Config
 
@@ -223,10 +223,11 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
             continue
         current = PurePosixPath(item.rel).name
         downloaded = current.startswith("added-")      # the app's own temporary name
-        new_name = rename.proposed_name(item.work, current, allow_unverified=downloaded)
+        extra = item.file_hash in (item.work.get("appendices") or {})
+        new_name = rename.proposed_name(item.work, current, allow_unverified=downloaded, appendix=extra)
         if not new_name:
             continue
-        is_wp = bool((item.read.get("reading") or {}).get("is_working_paper"))
+        is_wp = bool((item.read.get("reading") or {}).get("is_working_paper")) and not extra
         new_name = rename.free_name(cfg, item.rel, new_name, is_wp)
         if new_name and (new_rel := rename.apply(cfg, item.rel, new_name, item.file_hash)):
             item.renamed_from, item.rel = item.rel, new_rel
@@ -234,6 +235,22 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
     # 4. Bring the index up to date with the renames and the new records.
     scanner.scan(cfg, conn)
     return results
+
+
+def add_appendix(cfg: Config, conn: sqlite3.Connection, rel: str, file_hash: str, work_id: str,
+                 label: str | None = None) -> str:
+    """File an indexed PDF as an appendix of a paper you named. Nothing is
+    read, so it costs nothing. In the library folder it takes the paper's name
+    plus "-appendix". Returns its path. The caller holds `exclusive(cfg)`."""
+    work = appendices.link(cfg, conn, work_id, file_hash, label=label)["work"]
+    if in_dump(cfg, rel):
+        current = PurePosixPath(rel).name
+        name = rename.proposed_name(work, current, appendix=True, allow_unverified=current.startswith("added-"))
+        name = rename.free_name(cfg, rel, name, False) if name else None
+        if name and (new_rel := rename.apply(cfg, rel, name, file_hash)):
+            rel = new_rel
+    scanner.scan(cfg, conn)
+    return rel
 
 
 def _tell(on_result: Callable[[Ingested], None] | None, item: Ingested) -> None:
@@ -252,6 +269,12 @@ def headline(item: Ingested) -> str:
         return f"{name}: skipped, {item.skipped}"
     if item.read is None:
         return f"{name}: not read"
+    if item.work and (extra := (item.work.get("appendices") or {}).get(item.file_hash)):
+        paper = item.work.get("meta") or {}
+        return (f"[appendix] {extra['label']} of @{item.work['citekey']}, {paper.get('title')}"
+                + ("" if item.work["files"] else " (that paper has no PDF yet)"))
+    if item.work is None and appendices.detect(item.read):
+        return f"{name}: an appendix, but refs cannot tell of which paper; attach it to one yourself"
     meta = records.final_metadata(item.read)
     if not meta["title"]:
         kind = (item.read.get("reading") or {}).get("kind") or "unknown"
@@ -280,6 +303,9 @@ def reread(cfg: Config, conn: sqlite3.Connection,
     for idx, (work_id, rel, file_hash) in enumerate(targets, 1):
         if progress is not None:
             progress(idx, len(targets), PurePosixPath(rel).name)
+        if appendices.is_one(conn, file_hash):
+            failed.append((rel, "an appendix has no record of its own to re-read"))
+            continue
         confidential = cfg.is_confidential(rel)
         if api is None and not confidential and not no_key:
             try:

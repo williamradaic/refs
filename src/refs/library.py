@@ -20,6 +20,7 @@ import sqlite3
 from pathlib import PurePosixPath
 
 from . import rename
+from .appendices import is_one
 from .config import Config
 
 
@@ -44,10 +45,12 @@ def first_by_library(cfg: Config, locations: list[dict]) -> list[dict]:
     return sorted(locations, key=lambda loc: not holds(cfg, loc["path"]))
 
 
-def paths_of(conn: sqlite3.Connection, work_id: str) -> list[str]:
-    """Every path on disk of a work's files (all versions)."""
+def paths_of(conn: sqlite3.Connection, work_id: str, *, appendices: bool = False) -> list[str]:
+    """Every path on disk of a paper (all versions), and with `appendices`
+    those of its appendices too."""
     return [r["path"] for r in conn.execute(
         "SELECT p.path FROM paths p JOIN files f ON f.hash = p.hash WHERE f.work_id = ? "
+        + ("" if appendices else "AND f.appendix IS NULL ") +
         "ORDER BY p.path", (work_id,))]
 
 
@@ -89,8 +92,9 @@ def place(cfg: Config, conn: sqlite3.Connection, rel: str, work: dict | None, *,
     # Check collisions lazily against disk (O(1)) instead of globbing the whole library folder.
     blocked_names = taken or set()
     current = PurePosixPath(rel).name
-    wanted = (rename.proposed_name(work, current) if work else None) or current
-    is_wp = bool(((work or {}).get("meta") or {}).get("is_working_paper"))
+    extra = is_one(conn, file_hash)
+    wanted = (rename.proposed_name(work, current, appendix=extra) if work else None) or current
+    is_wp = bool(((work or {}).get("meta") or {}).get("is_working_paper")) and not extra
     name = rename.disambiguate_dir(wanted, target_dir, is_wp, extra_taken=blocked_names)
     target = target_dir / name
     if target.exists():                                  # never overwrite

@@ -125,7 +125,9 @@ def trash(cfg: Config, conn: sqlite3.Connection, rel: str, *, other_version_ok: 
     if others == 0 and other_version_ok:
         others = conn.execute(
             "SELECT COUNT(*) FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path<>? AND f.work_id = "
-            "(SELECT work_id FROM files WHERE hash=? AND work_id IS NOT NULL)", (rel, file_hash)).fetchone()[0]
+            "(SELECT work_id FROM files WHERE hash=? AND work_id IS NOT NULL) "
+            # An appendix is not another version of the paper, nor the other way round.
+            "AND (f.appendix IS NULL) = (SELECT appendix IS NULL FROM files WHERE hash=?)", (rel, file_hash, file_hash)).fetchone()[0]
     if others == 0:
         raise Refused("this is the only copy; refs never trashes the last one")
     if reason := rename.blocked_reason(cfg, rel):

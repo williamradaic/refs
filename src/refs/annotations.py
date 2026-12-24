@@ -31,7 +31,7 @@ def copies(cfg: Config, conn: sqlite3.Connection, work_id: str) -> list[dict]:
     shared_map = shared.folders(cfg)
     rows = conn.execute(
         "SELECT p.path, p.mtime, p.context, f.hash, f.marked_pages, f.marks, f.marks_by, f.marks_latest "
-        "FROM paths p JOIN files f ON f.hash = p.hash WHERE f.work_id = ? ORDER BY p.path",
+        "FROM paths p JOIN files f ON f.hash = p.hash WHERE f.work_id = ? AND f.appendix IS NULL ORDER BY p.path",
         (work_id,)).fetchall()
     found = []
     for row in rows:

@@ -63,8 +63,12 @@ def render(cfg: Config, conn: sqlite3.Connection) -> str:
     # Each work's PDFs on disk and its collections, from the index.
     located: dict[str, list[str]] = {}
     member_of: dict[str, dict[str, None]] = {}
-    for row in conn.execute("SELECT f.work_id, p.path FROM files f JOIN paths p ON p.hash = f.hash "
-                            "WHERE f.work_id IS NOT NULL"):
+    extras: dict[str, list[tuple[str, str]]] = {}            # appendices: (label, path)
+    for row in conn.execute("SELECT f.work_id, f.appendix, p.path FROM files f JOIN paths p ON p.hash = f.hash "
+                            "WHERE f.work_id IS NOT NULL ORDER BY f.appendix, p.path"):
+        if row["appendix"] is not None:
+            extras.setdefault(row["work_id"], []).append((row["appendix"], row["path"]))
+            continue
         located.setdefault(row["work_id"], []).append(row["path"])
     for row in conn.execute("SELECT DISTINCT work_id, collections FROM files "
                             "WHERE work_id IS NOT NULL AND collections IS NOT NULL"):
@@ -81,9 +85,13 @@ def render(cfg: Config, conn: sqlite3.Connection) -> str:
         if "meta" not in work:
             continue
         extra = []
-        if (pdf := _library_copy(cfg, located.get(work["id"], []))) is not None:
-            relative = f"{rel_prefix}{pdf}" if rel_prefix else pdf
-            extra.append(("file", f":{_escape_jabref(relative)}:PDF"))
+        # JabRef takes several files, "description:path:type" each: the paper
+        # first, then its appendices by name.
+        pdf = _library_copy(cfg, located.get(work["id"], []))
+        attached = ([("", pdf)] if pdf else []) + extras.get(work["id"], [])
+        if attached:
+            extra.append(("file", ";".join(
+                f"{_escape_jabref(label)}:{_escape_jabref(rel_prefix + rel)}:PDF" for label, rel in attached)))
         # Index first; explicit memberships of a work the index has not seen yet too.
         indexed = member_of.get(work["id"])
         explicit = collection.explicit(work)

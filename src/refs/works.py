@@ -9,6 +9,8 @@ What persists in a work file and is never regenerated:
   id, citekey, created, user (your read status, tags, notes)
 What is rebuilt from the read records on every sync:
   meta, description, tags, files, keys
+`files` are the paper itself (copies and versions of it); its online appendices
+are listed apart, in `appendices` (appendices.py).
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import naming, records, venues
+from . import appendices, naming, records, venues
 from .config import Config
 
 _CITEKEY_SKIP = naming.STOPWORDS | {"is", "are", "do", "does", "how", "why", "what", "when", "some"}
@@ -261,6 +263,11 @@ def apply_user_edits(work: dict) -> None:
     sync_keys(work)
 
 
+def _filed(works: dict[str, dict]) -> dict[str, str]:
+    """File hash -> work id, for every file and appendix the works list."""
+    return {h: wid for wid, w in works.items() for h in [*w["files"], *(w.get("appendices") or ())]}
+
+
 def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str], dict[str, dict]]:
     """Core sync logic returning (file_to_work, all_works_readonly_or_updated).
 
@@ -268,13 +275,26 @@ def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str],
     works that actually change are copied, mutated, and written back to disk.
     """
     if not all_reads:
-        return {}, dict(load_all_readonly(cfg))
-    reads = {
-        h: read for h, read in all_reads.items()
-        if (read.get("reading") or {}).get("kind") in records.LIBRARY_KINDS
-    }
-
+        return _filed(load_all_readonly(cfg)), dict(load_all_readonly(cfg))
     works = dict(load_all_readonly(cfg))
+    # Appendices are set apart first: they never count as a copy or version of
+    # a paper (appendices.py). A file you said is not one is read as a paper.
+    not_appendices = appendices.refused(works)
+    held = {h for w in works.values() for h in w.get("appendices") or ()}
+    reads: dict[str, dict] = {}
+    extras: dict[str, dict] = {}                    # hash -> what appendices.detect found
+    for h, read in all_reads.items():
+        kind = (read.get("reading") or {}).get("kind")
+        if h in held:
+            continue
+        if h in not_appendices:
+            if kind == "appendix":
+                read = {**read, "reading": {**read["reading"], "kind": "paper"}}
+                kind = "paper"
+        elif found := appendices.detect(read):
+            extras[h] = found
+        if kind in records.LIBRARY_KINDS:
+            reads[h] = read
     copied: set[str] = set()
 
     def _mut(wid: str) -> dict:
@@ -283,11 +303,25 @@ def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str],
             copied.add(wid)
         return works[wid]
 
-    by_file = {h: wid for wid, w in works.items() for h in w["files"]}
+    by_file = _filed(works)
     by_key = {k: wid for wid, w in works.items() for k in [*w["keys"], *override_keys(w)]}
     taken = {w["citekey"] for w in works.values()}
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     dirty: set[str] = set()
+
+    # An appendix already filed as a version of a paper that has files of its
+    # own moves out of them. One that is a work by itself stays (it may carry
+    # your notes): the page offers to attach it (appendices.suggestion).
+    for h, found in extras.items():
+        wid = by_file.get(h)
+        if wid is None:
+            reads.pop(h, None)                      # filed below, once the papers are
+        elif found["sure"] and any(f in reads and f not in extras for f in works[wid]["files"]):
+            work = _mut(wid)
+            work["files"].remove(h)
+            work.setdefault("appendices", {})[h] = appendices.entry(found["label"], "refs")
+            reads.pop(h, None)
+            dirty.add(wid)
 
     # 1. Attach every library file to a work: the one it is already in, else one
     #    that shares a key, else a new one. Verified files go first, so a new
@@ -320,6 +354,41 @@ def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str],
                 dirty.add(wid)
             by_key.setdefault(key, wid)
         by_file[file_hash] = wid
+
+    # 1b. File each new appendix with its paper; a paper the library lacks is
+    #     saved without a PDF, so the appendix has somewhere to be.
+    for file_hash in sorted(h for h in extras if h not in by_file):
+        found = extras[file_hash]
+        if not found["title"]:
+            continue                                # says "Online Appendix" and no more: yours to link
+        as_paper = appendices.paper_read(all_reads[file_hash], found)
+        meta = records.final_metadata(as_paper)
+        keys = work_keys(as_paper)
+        printed = [a["family"] for a in as_paper["reading"].get("authors") or [] if a.get("family")]
+        wid = next((by_key[k] for k in keys if k in by_key), None) \
+            or appendices.find_parent(works, [], found["title"], printed)
+        if wid is None:
+            printed_kind = all_reads[file_hash]["reading"]["kind"]
+            if not meta["surnames"] or not (as_paper.get("registry")
+                                            or printed_kind in {*records.LIBRARY_KINDS, "appendix"}):
+                continue
+            wid = "w" + secrets.token_hex(5)
+            full = _meta_from(as_paper)
+            works[wid] = {
+                "id": wid,
+                "citekey": make_citekey(meta["surnames"], meta["year"], meta["title"] or "", taken),
+                "created": now, "keys": keys, "files": [],
+                "meta": full, "description": None, "tags": [],
+                "user": {"read_status": "unread", "tags": [], "notes": ""},
+            }
+            copied.add(wid)
+            taken.add(works[wid]["citekey"])
+            for key in keys:
+                by_key.setdefault(key, wid)
+        work = _mut(wid)
+        work.setdefault("appendices", {})[file_hash] = appendices.entry(found["label"], "refs")
+        by_file[file_hash] = wid
+        dirty.add(wid)
 
     # 2. Rebuild each work's metadata from its best file: verified beats extracted,
     #    and among equals the published version beats the working paper.
@@ -391,8 +460,6 @@ def sync(cfg: Config) -> dict[str, str]:
     a file stays in the work it is already in, ids and citekeys never change.
     """
     all_reads = records.load_all_reads_readonly(cfg)
-    if not all_reads:
-        return {}
     by_file, _ = _sync_core(cfg, all_reads)
     return by_file
 
@@ -405,8 +472,6 @@ def sync_with_state(cfg: Config) -> tuple[dict[str, str], dict[str, dict], dict[
     all_reads = records.load_all_reads_readonly(cfg)
     if sync is not _ORIGINAL_SYNC or load_all is not _ORIGINAL_LOAD_ALL:
         return sync(cfg), load_all(cfg), all_reads
-    if not all_reads:
-        return {}, load_all(cfg), all_reads
     by_file, all_works = _sync_core(cfg, all_reads)
     return by_file, all_works, all_reads
 
@@ -599,6 +664,8 @@ def merge(cfg: Config, keep_id: str, drop_id: str) -> dict:
     for h in drop.get("files") or []:
         if h not in keep["files"]:
             keep["files"].append(h)
+    if drop.get("appendices"):
+        keep["appendices"] = {**drop["appendices"], **(keep.get("appendices") or {})}
     for k in [*drop.get("keys", []), *override_keys(drop)]:
         if k not in keep["keys"]:
             keep["keys"].append(k)
@@ -617,6 +684,8 @@ def merge(cfg: Config, keep_id: str, drop_id: str) -> dict:
     ku["tags"] = tags
     if hidden := list(dict.fromkeys([*(ku.get("hidden_tags") or []), *(du.get("hidden_tags") or [])])):
         ku["hidden_tags"] = hidden
+    if refused := list(dict.fromkeys([*(ku.get("not_appendices") or []), *(du.get("not_appendices") or [])])):
+        ku["not_appendices"] = refused
     if former := list(dict.fromkeys([*(ku.get("former_names") or []), *(du.get("former_names") or [])])):
         ku["former_names"] = former
     if du.get("notes") and du["notes"] not in (ku.get("notes") or ""):
@@ -681,7 +750,7 @@ def remove(cfg: Config, conn, work_id: str, *, trash_files: bool = True) -> dict
     work = load_one(cfg, work_id)
     if work is None:
         raise ValueError(f"no work {work_id}")
-    paths = library.paths_of(conn, work_id)
+    paths = library.paths_of(conn, work_id, appendices=True)       # its appendices go with it
     trashed: list[str] = []
     skipped: list[tuple[str, str]] = []
     if trash_files and paths:
