@@ -121,7 +121,10 @@ The rule: the model never authors a bibliographic fact.
 Without an API key, `pipeline.by_identifier` replaces steps 2 and 3: it looks up
 each printed DOI, arXiv or NBER number and keeps a record only if its title opens
 the document with one of its authors nearby (so a cited DOI, a comment or a
-syllabus is not mistaken for the paper). The record says `identified_by:
+syllabus is not mistaken for the paper). The number arXiv stamps in the margin of
+page 1 is the PDF's own, so there two matching authors are enough: a title that
+changed between versions gives `needs-review`, or `verified` when the published
+record has the printed title. The record says `identified_by:
 "identifier"`, and `refs process` reads it again once there is a key. A PDF that
 matches nothing gets no record; the `lookups` table remembers that it was tried.
 

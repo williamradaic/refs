@@ -14,7 +14,10 @@ Statuses:
 
 Without an API key, `identify` stands in for the model: a PDF that prints a DOI,
 an arXiv or an NBER number is looked up by it, and the registry's record is used
-if its title is printed at the top of the PDF. Such a read record carries
+if its title is printed at the top of the PDF. (An arXiv PDF carries its own
+number in the margin, so there two authors are enough: titles change between
+versions. It then needs review, unless a published record has the printed title.)
+Such a read record carries
 `identified_by: "identifier"`; it has no description or tags, and the model
 reads the file afresh when asked to.
 """
@@ -297,6 +300,17 @@ def _own_record(record: resolve.Record, text: str) -> str | None:
     return None
 
 
+def _names_authors(record: resolve.Record, text: str) -> bool:
+    """Are two of the record's authors (or its only one) named at the top of the
+    document? Enough for a PDF that arXiv itself stamped with the record's number:
+    the title may have changed since, or before, the version the record describes."""
+    top = text[:2 * _TITLE_WITHIN]
+    page, words = _letters(top)[:_TITLE_WITHIN], set(resolve._plain(top).split())
+    names = {n for s in record.surnames if len(n := _letters(s)) >= 2}
+    found = sum((n in page) if len(n) >= 5 else (n in words) for n in names)
+    return bool(names) and found >= min(2, len(names))
+
+
 def _reading_from(record: resolve.Record, what: str):
     """The registry's facts in the shape of a reading, for the rest of the pipeline."""
     kind = ("chapter" if record.type in {"book-chapter", "reference-entry"}
@@ -338,14 +352,20 @@ def identify(cfg: Config, file_hash: str, rel: str, *, kind: str | None = None,
             or len({extract.clean_doi(d) for d in extract.DOI_RE.findall(info.text)}) > _MAX_DOIS:
         return None, "it looks like a list or notes about papers, not a paper"
 
-    known = False
+    refused = None                                 # the first record that is not this document's
     for key in usable:
         record, _ = resolve.by_ids({key: ids[key]})
         if record is None or not record.title:
             continue
-        known = True
         what = _own_record(record, info.text) if info.has_text else "paper"
+        retitled = (what is None and key == "arxiv" and ids[key] == info.arxiv_stamp
+                    and _names_authors(record, info.text))
+        if retitled:
+            what = "paper"
         if what is None:
+            label = {"doi": "DOI ", "arxiv": "arXiv ", "nber": "NBER w", "jstor": "JSTOR "}[key]
+            refused = refused or (f"{label}{ids[key]} is registered as \"{record.title}\", "
+                                  "and refs does not find that title and an author at the top of this PDF")
             continue
         result = _blank(file_hash, rel, datetime.now(timezone.utc).isoformat(timespec="seconds"),
                         info, {k: v for k, v in ids.items() if k == key or k not in usable})
@@ -356,6 +376,13 @@ def identify(cfg: Config, file_hash: str, rel: str, *, kind: str | None = None,
         if not info.has_text and read["status"] == "verified":
             read["status"] = "needs-review"
             _save(cfg, read)
+        if retitled:
+            # The published version often has the title that is printed here; if so, all is well.
+            match = (read["registry"] or {}).get("record")
+            if match is None or _own_record(resolve.Record(**match), info.text) != "paper":
+                read["status"] = "needs-review"
+                read["issues"].append(f"arXiv {ids[key]} is this PDF's own number, but arXiv's title for it, "
+                                      f"\"{record.title}\", is not the one printed here")
+                _save(cfg, read)
         return read, None
-    return None, ("the identifier it prints belongs to another paper" if known
-                  else "the registries do not know the identifier it prints")
+    return None, refused or "the registries do not know the identifier it prints"
