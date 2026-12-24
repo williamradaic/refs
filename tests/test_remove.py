@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from refs import records, rename, works
+from refs import collection, records, rename, works
 from refs import scan as scanner
 from refs.web.app import create_app
 from test_appendices import TITLE, X, cfg, hash_of, paper_and_appendix, pdf, scan, write_read  # noqa: F401
@@ -119,3 +119,13 @@ def test_restored_paper_gives_way_if_its_citekey_was_taken(cfg, paper, home):  #
     drag_back(cfg, home, "main.pdf")
     scanner.scan(cfg, conn)
     assert works.load_one(cfg, work["id"])["citekey"] == work["citekey"] + "b"
+
+
+def test_removed_paper_no_longer_counts_in_its_collection(cfg, paper):  # noqa: F811
+    conn, _, work = paper
+    collection.change(cfg, [work["id"]], "bets")
+    scanner.scan(cfg, conn)
+    assert [(c["name"], c["works"]) for c in collection.listing(cfg, conn)] == [("bets", 1)]
+    works.remove(cfg, conn, work["id"])
+    scanner.scan(cfg, conn)
+    assert [(c["name"], c["works"]) for c in collection.listing(cfg, conn)] == [("bets", 0)]

@@ -448,6 +448,8 @@ def listing(cfg: Config, conn: sqlite3.Connection, all_works: dict | None = None
     for row in conn.execute("SELECT DISTINCT work_id, collections FROM files "
                             "WHERE work_id IS NOT NULL AND collections IS NOT NULL"):
         wid = row["work_id"]
+        if wid not in all_works:            # removed: the index remembers its files, not to count them
+            continue
         raw = row["collections"]
         cols = parsed_cols.get(raw)
         if cols is None:
