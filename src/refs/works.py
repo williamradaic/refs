@@ -744,8 +744,13 @@ def merge(cfg: Config, keep_id: str, drop_id: str) -> dict:
 def remove(cfg: Config, conn, work_id: str, *, trash_files: bool = True) -> dict:
     """Remove a work from the library: move its PDFs (if any and `trash_files`)
     to the macOS Trash and archive its work record in `<state>/trash/`.
-    Managed folders (canvas-sync, Git, Overleaf) are skipped rather than touched."""
-    from . import library, organize, rename
+    Managed folders (canvas-sync, Git, Overleaf) are skipped rather than touched.
+
+    The read records of its files are archived too: `sync` makes a work for
+    every read record, so one left behind would bring the paper back without
+    its PDF. The record of a file that is still on disk stays, as the library
+    lists every PDF it can see. `restore` undoes this when a PDF comes back."""
+    from . import index, library, organize, rename
 
     work = load_one(cfg, work_id)
     if work is None:
@@ -765,8 +770,20 @@ def remove(cfg: Config, conn, work_id: str, *, trash_files: bool = True) -> dict
         if paths and not trashed and skipped:
             raise organize.Refused(f"cannot remove files: {skipped[0][1]}")
 
+    # Reads go first: if this stops halfway the work is still there to remove again.
+    mine = {*(work.get("files") or []), *(work.get("appendices") or {})}
+    supersedes = dict(conn.execute("SELECT hash, supersedes FROM files").fetchall())
+    on_disk: set[str] = set()
+    for rel, file_hash in conn.execute("SELECT path, hash FROM paths").fetchall():
+        chain = mine.intersection(index._ancestors(file_hash, supersedes))
+        if chain and cfg.absolute(rel).exists():
+            on_disk |= chain
     trash_dir = cfg.absolute(cfg.state_dir) / "trash"
-    trash_dir.mkdir(parents=True, exist_ok=True)
+    (trash_dir / "reads").mkdir(parents=True, exist_ok=True)
+    for file_hash in mine - on_disk:
+        read_file = records.reads_dir(cfg) / f"{file_hash}.json"
+        if read_file.exists():
+            read_file.replace(trash_dir / "reads" / read_file.name)
     work_file = works_dir(cfg) / f"{work_id}.json"
     if work_file.exists():
         work_file.replace(trash_dir / f"{work_id}.json")
@@ -775,3 +792,56 @@ def remove(cfg: Config, conn, work_id: str, *, trash_files: bool = True) -> dict
     conn.commit()
     return {"id": work_id, "citekey": work.get("citekey"), "trashed": trashed,
             "skipped": [{"path": p, "why": why} for p, why in skipped]}
+
+
+def restore(cfg: Config, conn, hashes: set[str]) -> list[str]:
+    """Undo `remove` for PDFs that are back on disk (dragged out of the Trash,
+    or added again): their read records return, so nothing is read twice, and
+    so does the work, with its citekey, notes and collections. If the paper was
+    added again meanwhile, the PDF joins that one instead. Returns the ids of
+    the works brought back. The scan calls this before `sync`."""
+    from . import index
+
+    trash_dir = cfg.absolute(cfg.state_dir) / "trash"
+    try:
+        archived = {name[:-5] for name in os.listdir(trash_dir / "reads") if name.endswith(".json")}
+    except FileNotFoundError:
+        return []
+    if not archived or not hashes:
+        return []
+    supersedes = dict(conn.execute("SELECT hash, supersedes FROM files").fetchall())
+    back = archived.intersection(h for new in hashes for h in index._ancestors(new, supersedes))
+    if not back:
+        return []
+
+    # The work first: if this stops halfway, the next sync cannot make a blank one.
+    live = load_all(cfg)
+    held = {h for w in live.values() for h in [*w["files"], *(w.get("appendices") or ())]}
+    keys = {k for w in live.values() for k in [*w["keys"], *override_keys(w)]}
+    taken = {w["citekey"] for w in live.values()}
+    removed = [w for path in trash_dir.glob("w*.json") if (w := records.read_json(path)) and "id" in w]
+    restored: list[str] = []
+    # Oldest first: a paper removed twice has its notes in the first record.
+    for work in sorted(removed, key=lambda w: w.get("created") or ""):
+        files = {*(work.get("files") or []), *(work.get("appendices") or {})}
+        own = {*(work.get("keys") or []), *override_keys(work)}
+        if work["id"] in live or not files & back or files & held or own & keys:
+            continue
+        if work["citekey"] in taken:                   # another paper took it meanwhile
+            meta = work.get("meta") or {}
+            work["citekey"] = make_citekey(
+                [a["family"] for a in meta.get("authors") or [] if a.get("family")],
+                meta.get("year"), meta.get("title") or "", taken)
+        records.write_json(works_dir(cfg) / f"{work['id']}.json", work)
+        (trash_dir / f"{work['id']}.json").unlink()
+        held |= files
+        keys |= own
+        taken.add(work["citekey"])
+        restored.append(work["id"])
+
+    records.reads_dir(cfg).mkdir(parents=True, exist_ok=True)
+    for file_hash in back:
+        target = records.reads_dir(cfg) / f"{file_hash}.json"
+        if not target.exists():
+            (trash_dir / "reads" / target.name).replace(target)
+    return restored

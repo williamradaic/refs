@@ -1677,12 +1677,14 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.act === "remove" && currentWork) {
     const hasFiles = (state.items[state.selected]?.locations?.length ?? 0) + currentExtras.length > 0;
     const msg = hasFiles
-      ? `Remove @${currentWork.citekey} from refs and move its PDF${currentExtras.length ? " and appendices" : ""} to the macOS Trash?\n\nIts record is archived under .refs/trash/ and the PDF can be dragged back from the Trash.`
+      ? `Remove @${currentWork.citekey} from refs and move its PDF${currentExtras.length ? " and appendices" : ""} to the macOS Trash?\n\nTo undo, drag the PDF back from the Trash: its notes and collections return with it.`
       : `Delete this stub (@${currentWork.citekey}) from refs?`;
     if (!confirm(msg)) return;
     const res = await post(`/api/work/${currentWork.id}/remove`, { trash_files: hasFiles });
     if (res.detail) { say(res.detail, 9000); return; }
-    say(`removed @${res.citekey}`, 7000);
+    say(res.skipped.length
+      ? `@${res.citekey} stays listed: ${res.skipped[0].path} was left in place (${res.skipped[0].why})`
+      : `removed @${res.citekey}`, res.skipped.length ? 9000 : 7000);
     loadSidebar(); search();
   }
   else if (el.dataset.act === "fetch-doi") {

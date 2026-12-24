@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
 
-from . import embed, index, storage
+from . import embed, index, storage, works
 from .config import Config
 
 
@@ -146,6 +146,7 @@ def scan(cfg: Config, conn: sqlite3.Connection,
 
     local: dict[str, str] = {}
     birthtime_backfill: list[tuple[float, str]] = []
+    appeared: set[str] = set()  # contents at a path that is new and not a move
 
     # --- Walk the disk -------------------------------------------------------
     for rel, f in disk.items():
@@ -227,6 +228,7 @@ def scan(cfg: Config, conn: sqlite3.Connection,
         has_other = (not is_new_content) and (file_hash in live_hashes)
         _put_path(conn, f, file_hash, now)
         live_hashes.add(file_hash)
+        appeared.add(file_hash)
         local[rel] = file_hash
         if is_new_content:
             kind, bucket = "added", report.added
@@ -248,6 +250,9 @@ def scan(cfg: Config, conn: sqlite3.Connection,
         conn.executemany("INSERT INTO events (ts, kind, path, old_path, hash) VALUES (?,?,?,?,?)",
                          [(now, "removed", p, None, known[p]["hash"]) for p in removed])
         report.removed.extend(removed)
+
+    # --- A removed paper whose PDF is back returns as it was (works.py) -------
+    works.restore(cfg, conn, appeared)
 
     # --- Your markup in files not counted yet (reading.py) --------------------
     report.marks_counted = index.count_marks(cfg, conn, local)
