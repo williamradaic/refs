@@ -3820,7 +3820,7 @@ function renderNotice(status) {
 let watchStatus = null;           // the last /api/changes answer (null: no answer)
 
 const STAGES = {
-  scanning: "scanning folders", indexing: "updating the search index",
+  scanning: "scanning folders", zotero: "bringing in your Zotero library", indexing: "updating the search index",
   reading: "reading with Claude", identifiers: "looking up printed identifiers", filing: "filing and renaming",
 };
 const OUTCOME = {   // glyph and word for each entry of the activity list
@@ -3840,7 +3840,7 @@ function span(seconds) {
 // average time per file so far, times the files left (after 2 files, so the
 // first slow one does not skew it).
 function stageNumbers(p, now) {
-  const counted = p.total > 0 && ["scanning", "reading"].includes(p.stage);
+  const counted = p.total > 0 && ["scanning", "zotero", "reading"].includes(p.stage);
   const share = counted ? Math.min(1, p.done / p.total) : null;
   const took = p.since ? now - p.since : 0;
   const left = counted && p.done >= 2 ? (took / p.done) * (p.total - p.done) : null;
@@ -3861,7 +3861,7 @@ function renderWatch(status) {
     chip.innerHTML = `<span class="dot">○</span> not watching`;
     chip.title = "this refs does not follow your folders (--no-watch, or another refs already does)";
   } else if (p) {
-    const count = p.total && ["scanning", "reading"].includes(p.stage) ? ` ${p.done}/${p.total}` : " …";
+    const count = p.total && ["scanning", "zotero", "reading"].includes(p.stage) ? ` ${p.done}/${p.total}` : " …";
     chip.innerHTML = `<span class="dot">◐</span> ${esc(p.stage)}${count}`;
     chip.title = (p.file ? `${fileName(p.file)}\n` : "") + "click for details (w)";
     const { share } = stageNumbers(p, status.now ?? Date.now() / 1000);

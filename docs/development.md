@@ -70,6 +70,7 @@ select the view). Never capture your real library for them.
 | `reading.py`, `notes.py` | read status from your markup; Obsidian notes |
 | `bib.py`, `bibkeys.py` | BibTeX; keys learned from project `.bib` files |
 | `batch.py`, `latex.py` | the batch importer: `.bib` files, links, reading lists; LaTeX accents and markup to Unicode |
+| `zotero.py` | bringing in a Zotero library, once, during setup: reading its database, copying PDFs, drawing the highlights of its reader into the copies |
 | `rename.py`, `organize.py` | tidy names, file to / copy to (one or many, new folders), copies (journaled, undoable) |
 | `downloads.py` | PDFs in ~/Downloads: which look like papers (read on this Mac, free), taking them into the library, trashing copies refs has |
 | `capture.py` | quick add: reading links and identifiers, finding a PDF, the bookmarklet's key |

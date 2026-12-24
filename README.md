@@ -173,13 +173,14 @@ refs service restart
 ```
 
 ### Onboarding wizard
-On first run, the page walks you through six steps (or run `refs init` in the terminal):
+On first run, the page walks you through six steps, seven if Zotero is on this Mac (or run `refs init` in the terminal):
 1. **Library root**: Where your synced folders live (Dropbox, iCloud Drive, Google Drive, OneDrive, Box, Documents, or any custom folder).
 2. **Folders with papers**: A folder tree with PDF counts; tick the folders `refs` should watch. Term folders (`Fall 2026`, `2025-spring`) are detected automatically. If macOS does not let `refs` read a folder, the page says which one and how to allow it.
 3. **Quick-add / library folder**: Where newly added papers are stored and tidily named (created if new).
-4. **Private folders**: Exclude personal paperwork completely (`visa`, `taxes`, …) or mark confidential folders (`referee`, …) to index locally without ever sending text to Claude.
-5. **Notes**: Select an Obsidian vault for reading notes, or leave notes off.
-6. **Identifying your papers**: Optionally store an Anthropic API key (in the macOS Keychain), and choose whether to identify all existing PDFs now (with a cost estimate), only new papers added from now on, or none.
+4. **Zotero, once**: If you have a Zotero library, `refs` offers to bring in its references, collections, tags, notes, citation keys, PDFs, and the highlights and comments made in Zotero's own reader. PDFs that are only in Zotero can be copied into the quick-add folder, with your highlights drawn into the copies as ordinary annotations. PDFs already in your folders are not altered; `refs` lists their highlights with the paper. This is offered during setup only, and Zotero itself is never changed. Later, export a `.bib` file from Zotero and use *batch import*.
+5. **Private folders**: Exclude personal paperwork completely (`visa`, `taxes`, …) or mark confidential folders (`referee`, …) to index locally without ever sending text to Claude.
+6. **Notes**: Select an Obsidian vault for reading notes, or leave notes off.
+7. **Identifying your papers**: Optionally store an Anthropic API key (in the macOS Keychain), and choose whether to identify all existing PDFs now (with a cost estimate), only new papers added from now on, or none.
 
 PDFs that are not identified yet are listed by file name at the end of **all papers**, with a button to identify them.
 
@@ -274,7 +275,6 @@ refs bib --library                         # regenerate .refs/library.bib now
 refs rename in:dump                        # propose tidy names (--apply to rename; --undo N to revert)
 refs dupes                                 # list duplicate file locations
 refs process --all                         # identify unread PDFs (--redo / --relookup)
-refs zotero-import --dry-run               # preview importing a ~/Zotero library
 ```
 
 Add `--json` to `find`, `ask`, `status`, `contexts`, `collection`, `dupes`, `scan`, `queue`, `highlights`, and `updates` for machine-readable output.

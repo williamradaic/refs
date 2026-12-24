@@ -180,10 +180,13 @@ def sync_for_hash(cfg: Config, conn: sqlite3.Connection, file_hash: str, rel_pat
 
 
 def for_work(cfg: Config, conn: sqlite3.Connection, work_id: str) -> list[dict]:
-    """Return your highlights and comments from the work's best marked PDF,
-    then those in its appendices, each with "appendix" set to its label."""
-    from . import appendices
+    """Return your highlights and comments from the work's best marked PDF and
+    those kept in its record (made in Zotero's reader), then those in its
+    appendices, each with "appendix" set to its label."""
+    from . import appendices, works
     items = _for_paper(cfg, conn, work_id)
+    if kept := ((works.load_one(cfg, work_id) or {}).get("user") or {}).get("highlights"):
+        items = sorted([*items, *kept], key=lambda h: h["page"])
     done: set[str] = set()
     for extra in appendices.of_work(conn, work_id):
         if extra["marks"] and extra["hash"] not in done:
@@ -208,6 +211,12 @@ def _for_paper(cfg: Config, conn: sqlite3.Connection, work_id: str) -> list[dict
     if chosen is None:
         return []
     return sync_for_hash(cfg, conn, chosen["hash"], chosen["path"])
+
+
+def kept_text(work: dict) -> str:
+    """The highlights kept in a work's record, as text to search."""
+    kept = (work.get("user") or {}).get("highlights") or ()
+    return "\n".join(" ".join(filter(None, [h.get("quote"), h.get("comment")])) for h in kept)
 
 
 def all_text_by_hash(conn: sqlite3.Connection) -> dict[str, str]:

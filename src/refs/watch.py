@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Callable
 
-from . import access, budget, index, ingest, librarybib, notes
+from . import access, budget, index, ingest, librarybib, notes, zotero
 from . import scan as scanner
 from .config import Config
 
@@ -111,7 +111,7 @@ class Watcher:
         self.generation = 0
         self.last_pass: str | None = None
         self.last_message = ""
-        # The pass in progress: {"stage": scanning|indexing|reading|filing, "done",
+        # The pass in progress: {"stage": scanning|zotero|indexing|reading|filing, "done",
         # "total", "file" (the PDF being read), "since" (when this stage began)},
         # and when the pass began. None between passes.
         self.progress: dict | None = None
@@ -315,10 +315,23 @@ class Watcher:
                 report = scanner.scan(cfg, conn, progress=self._scanning)
                 self._remember_scan(report)
                 self.blocked = report.blocked
+                # Setup asked for a Zotero library: before anything is read, so
+                # its PDFs are filed under their references.
+                if zotero.waiting(cfg):
+                    imported = zotero.run_requested(
+                        cfg, conn, progress=lambda done, total: self._stage("zotero", done, total))
+                    _log("Zotero: " + (" ".join(zotero.summary_lines(imported)) if imported
+                                       else f"import failed: {zotero.status(cfg)['error']}"))
+                    # A failed import may still have brought something in.
+                    self._stage("indexing", 0, 0)
+                    scanner.scan(cfg, conn)
+                    self.generation += 1
                 scope = "all" if self._everything else cfg.auto_process
                 self._everything = False
                 pending = ([] if scope == "none" else
                            ingest.unread_files(cfg, conn, dump_only=scope == "dump"))
+                if scope == "dump" and pending:
+                    pending = [p for p in pending if p[1] not in zotero.loose_files(cfg)]
                 # Without a key, files are identified by what they print: free,
                 # so nothing waits for an OK, and each is tried once.
                 free = bool(pending) and ingest.claude() is None
@@ -496,5 +509,6 @@ class Watcher:
                 "recent": recent,          # newest first
                 "reader": self.reader, "blocked": self.blocked, "program": access.program(),
                 "held": self.held, "limit_reached": self.limit_reached,
+                "zotero": zotero.status(self.cfg),
                 "library_bib": None if self.exporter is None else
                 {"written": self.exporter.last_written, "error": self.exporter.error}}

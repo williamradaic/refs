@@ -99,6 +99,8 @@ def _existing_read_hashes(cfg: Config) -> set[str]:
 def unread_files(cfg: Config, conn: sqlite3.Connection, *, dump_only: bool = False) -> list[tuple[str, str]]:
     """Indexed files the pipeline has never seen, as (path, hash) pairs.
 
+    PDFs filed under an imported reference (zotero.py) are included, unless
+    `dump_only`: they came with a record, but nobody has checked it.
     A file counts as seen if it, or the version it replaced (an annotated copy
     is a new hash), has a read record. Files whose reading failed are not
     retried here: `refs process` retries those on request, so a persistent
@@ -116,7 +118,7 @@ def unread_files(cfg: Config, conn: sqlite3.Connection, *, dump_only: bool = Fal
     else:
         rows = conn.execute(
             "SELECT p.path, p.hash, f.supersedes FROM paths p JOIN files f USING(hash) "
-            "WHERE f.status IS NULL ORDER BY p.path",
+            "WHERE (f.status IS NULL OR f.status = 'imported') AND f.appendix IS NULL ORDER BY p.path",
         ).fetchall()
     if not rows:
         return []

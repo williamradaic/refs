@@ -466,6 +466,10 @@ def _refresh_derived_with_aux(
         held = (all_works.get(work_of_hash[h] or "") or {}).get("appendices") or {}
         if (noted := next((held[v] for v in versions if v in held), None)) is not None:
             label_of[h] = noted.get("label") or appendices.DEFAULT_LABEL
+    # Highlights kept in a paper's record count like those in its PDFs.
+    for h, wid in work_of_hash.items():
+        if h not in label_of and (kept := highlights.kept_text(all_works.get(wid) or {})):
+            hl_text[h] = "\n".join(filter(None, [hl_text.get(h), kept]))
     # What they add to the paper's own search row: file names and your highlights.
     extra_names: dict[str, list[str]] = {}
     extra_text: dict[str, list[str]] = {}
@@ -620,7 +624,8 @@ def _refresh_derived_with_aux(
                                    *work.get("bib_keys", {})])),
             " ".join(extra_names.get(work_id, ())), " ".join(cols), meta.get("venue") or "", " ".join(tags),
             work.get("description") or "",
-            "\n".join(filter(None, [note_text.get(notes.stem(work["citekey"]), ""), *extra_text.get(work_id, ())])),
+            "\n".join(filter(None, [note_text.get(notes.stem(work["citekey"]), ""),
+                                    highlights.kept_text(work), *extra_text.get(work_id, ())])),
         ))
     if stub_files:
         conn.executemany(
@@ -753,7 +758,7 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
                 venue or "",
                 " ".join(tags),
                 description or "",
-                "\n".join(filter(None, [note_body, hl_joined, *extra_text])),
+                "\n".join(filter(None, [note_body, hl_joined, highlights.kept_text(work), *extra_text])),
             ),
         )
     conn.commit()

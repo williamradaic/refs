@@ -1214,67 +1214,6 @@ def cmd_watch(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_zotero_import(args: argparse.Namespace) -> int:
-    """Bring a Zotero library in: references, collections, tags, notes, citation keys."""
-    import shutil
-    from pathlib import Path
-
-    from . import works, zotero
-
-    cfg = config.load()
-    zotero_dir = Path(args.zotero_dir).expanduser()
-    if not (zotero_dir / "zotero.sqlite").exists():
-        print(f"No zotero.sqlite in {zotero_dir}.", file=sys.stderr)
-        return 1
-    with zotero.snapshot(zotero_dir) as zconn:
-        items = zotero.read_items(zconn)
-
-    with closing(index.connect(cfg)) as conn:
-        known_paths = {r["path"]: r["hash"] for r in conn.execute("SELECT path, hash FROM paths")}
-        known_hashes = set(known_paths.values())
-        importer = works.Importer(cfg)
-        matched = unmatched = copied = 0
-        for item in items:
-            hashes = []
-            for attachment in item["attachments"]:
-                file_hash, on_disk, indexed = zotero.locate_attachment(
-                    cfg, zotero_dir, attachment, known_paths, known_hashes)
-                if indexed:
-                    hashes.append(file_hash)
-                    matched += 1
-                elif on_disk is not None:
-                    unmatched += 1
-                    # A PDF that lives only inside Zotero: optionally copy it to the
-                    # dump. Its content hash is attached to the work right away, so
-                    # the copy belongs to the right paper without being re-identified.
-                    if args.copy_pdfs and not args.dry_run:
-                        target = cfg.absolute(cfg.dump) / on_disk.name
-                        if not target.exists():
-                            shutil.copy2(on_disk, target)
-                            copied += 1
-                        hashes.append(file_hash)
-            importer.add(
-                zotero.to_record(item), file_hashes=hashes,
-                external={"key": item["key"], "citekey": item["fields"].get("citationKey"),
-                          "added": item["added"]},
-                tags=item["tags"], collections=item["collections"], notes=item["notes"],
-            )
-
-        print(f"Zotero library at {zotero_dir}: {_plural(len(items), 'reference')} (trash excluded).")
-        print(f"  {importer.joined:,} already in the library (joined to the existing work)")
-        print(f"  {importer.created:,} new works")
-        print(f"  PDFs: {matched:,} already in Dropbox and linked; {unmatched:,} exist only inside Zotero"
-              + (f"; {copied:,} copied to {cfg.dump}" if copied else ""))
-        if args.dry_run:
-            print("Dry run: nothing was written.")
-            return 0
-        importer.save()
-        scanner.scan(cfg, conn)
-        if unmatched and not args.copy_pdfs:
-            print("Run again with --copy-pdfs to copy the Zotero-only PDFs into the dump.")
-        return 0
-
-
 def cmd_service(args: argparse.Namespace) -> int:
     """Install, remove or check the background service that runs refs at login."""
     from . import service
@@ -1295,7 +1234,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     import getpass
     from pathlib import Path
 
-    from . import keys, onboarding, service, settings
+    from . import keys, onboarding, service, settings, zotero
 
     cfg = config.load()
     if config.not_set_up(cfg) is None and not args.again:
@@ -1375,7 +1314,24 @@ def cmd_init(args: argparse.Namespace) -> int:
         answer = ask("Vault (number or path; `none` for no notes)", "1" if vaults else "none")
         vault = "" if answer == "none" else pick(answer, vaults)[0]
 
-        # 6. The API key and what to read.
+        # 6. A Zotero library, once.
+        bring = None
+        if (folder := zotero.find()) is not None:
+            try:
+                holds = zotero.survey(folder)
+            except zotero.Unreadable as error:
+                print(f"\nZotero is on this Mac, but {error}.")
+                print("To bring that library in, stop here (Ctrl-C) and run `refs init` again: setup is the only time.")
+            else:
+                print(f"\nZotero library in {folder}: {holds['references']:,} references, {holds['pdfs']:,} PDFs, "
+                      f"{holds['highlights']:,} highlights and comments.")
+                print("refs can bring it in now, and only now. Zotero itself is not changed.")
+                if ask("Bring it in? [Y/n]", "y").lower().startswith("y"):
+                    bring = {"copy_pdfs": holds["pdfs"] > 0 and ask(
+                        f"Copy PDFs that are only in Zotero into {dump}? (up to {holds['bytes'] / 1e6:,.0f} MB) [Y/n]",
+                        "y").lower().startswith("y")}
+
+        # 7. The API key and what to read.
         print("\nTo tell what each PDF is, refs sends the text of its first three pages (an image of")
         print("page one for scans) to Claude Haiku, then checks Crossref and OpenAlex. Never file")
         print("names, notes or private folders. About $0.001 a PDF, on your own Anthropic API key.")
@@ -1391,7 +1347,7 @@ def cmd_init(args: argparse.Namespace) -> int:
                 keys.set_api_key(key)
                 print("  Saved in the macOS Keychain.")
                 break
-        n = onboarding.pdfs_in(found["tree"], roots, exclude)
+        n = onboarding.pdfs_in(found["tree"], roots, exclude) + (holds["pdfs"] if bring and bring["copy_pdfs"] else 0)
         cost = onboarding.estimate(n)
         if settings.api_key_status() == "missing":
             answer = ask(f"Look up [a]ll {n:,} PDFs now (free), only papers [d]umped from now on, "
@@ -1415,8 +1371,20 @@ def cmd_init(args: argparse.Namespace) -> int:
     print(f"\nSaved {config.config_path()}.")
     for rule in saved.contexts:
         print(f"  Courses: {rule} (term folders found)")
+    if bring:
+        # Now, not in the background: whatever runs refs later finds it done.
+        from . import ingest
+        print("\nIndexing your folders and bringing in the Zotero library …", flush=True)
+        zotero.request(saved, folder, copy_pdfs=bring["copy_pdfs"])
+        with ingest.exclusive(saved), closing(index.connect(saved)) as conn:
+            scanner.scan(saved, conn)
+            summary = zotero.run_requested(saved, conn)
+            scanner.scan(saved, conn)
+        for line in zotero.summary_lines(summary) if summary else [
+                f"The import failed: {zotero.status(saved)['error']}. Run `refs init --again` to try once more."]:
+            print(f"  {line}")
 
-    # 7. Running in the background: a running refs must restart to see the new settings.
+    # 8. Running in the background: a running refs must restart to see the new settings.
     # The login service reads the default settings file only; with another one
     # (REFS_CONFIG), it is left alone.
     import os
@@ -1681,13 +1649,6 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("eval", help="check results against convention-style file names")
     p.add_argument("query", nargs="*")
     p.set_defaults(run=cmd_eval)
-
-    p = sub.add_parser("zotero-import", help="import references from a Zotero library")
-    p.add_argument("--zotero-dir", default="~/Zotero")
-    p.add_argument("--dry-run", action="store_true", help="report what would happen, write nothing")
-    p.add_argument("--copy-pdfs", action="store_true",
-                   help="copy PDFs that exist only inside Zotero into the dump")
-    p.set_defaults(run=cmd_zotero_import)
 
     p = sub.add_parser("serve", help="start the web interface")
     p.add_argument("--port", type=int, default=8377)
