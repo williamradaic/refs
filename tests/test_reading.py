@@ -2,27 +2,20 @@
 
 import json
 
-import pymupdf
 import pytest
 
 from refs import config, index, reading, scan, works
+
+import pdfs
 
 PAPER = "phd/coursework/2026-fall/220a/readings/03-demand/berry-1994-estimating-discrete-choice.pdf"
 
 
 def make_pdf(path, pages: int, marks: dict[int, str] | None = None) -> None:
     """A PDF of `pages` pages; `marks` maps a page number to the author of one highlight on it."""
-    doc = pymupdf.open()
-    for n in range(pages):
-        page = doc.new_page()
-        page.insert_text((72, 72), f"Page {n + 1} of a paper about demand estimation.")
-        if marks and n in marks:
-            annot = page.add_highlight_annot(pymupdf.Rect(70, 60, 300, 80))
-            annot.set_info(title=marks[n])
-            annot.update()
     path.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(path)
-    doc.close()
+    path.write_bytes(pdfs.make([f"Page {n + 1} of a paper about demand estimation." for n in range(pages)],
+                               [pdfs.mark(author, page=n) for n, author in (marks or {}).items()]))
 
 
 # --- the rule ---------------------------------------------------------------------------

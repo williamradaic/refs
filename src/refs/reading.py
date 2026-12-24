@@ -21,26 +21,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
-_pymupdf = None
-
-
-def _mupdf():
-    """Load PyMuPDF lazily so quick CLI commands never pay its import cost."""
-    global _pymupdf
-    if _pymupdf is None:
-        import pymupdf
-        pymupdf.TOOLS.mupdf_display_errors(False)
-        _pymupdf = pymupdf
-    return _pymupdf
-
+from . import pdf
 
 RANK = {"unread": 0, "reading": 1, "skimmed": 2, "read": 3}
 ORDER = ("unread", "reading", "skimmed", "read")
-
-# Annotation types a reader adds. Links, form fields and popups come with the
-# file from the publisher, so they are not counted.
-MARKUP = {"Highlight", "Underline", "StrikeOut", "Squiggly", "Text", "FreeText", "Ink",
-          "Caret", "Square", "Circle", "Line", "Polygon", "PolyLine"}
 
 # The rule (calibrated on the library in November 2026: papers you read have
 # your marks on 15-40 pages; skimmed ones on 1-5).
@@ -93,72 +77,32 @@ def survey(path: Path, authors: set[str], *, extract_highlights: bool = False) -
     found: dict = {"pages": 0, "marked_pages": 0, "marks": 0, "by_author": {}, "latest": None}
     if extract_highlights:
         found["highlights"] = []
-    mupdf = _mupdf()
+    by_author = found["by_author"]
     try:
-        doc = mupdf.open(path)
+        with pdf.open(path) as doc:
+            found["pages"] = doc.page_count
+            for number in range(doc.page_count):
+                marks = doc.marks(number)
+                for mark in marks:
+                    name = mark.author.strip()
+                    by_author[name] = by_author.get(name, 0) + 1
+                    when = marked_at(mark)
+                    if when and (found["latest"] is None or when > found["latest"]):
+                        found["latest"] = when
+                mine = [mark for mark in marks if mark.author.strip().lower() in authors]
+                found["marks"] += len(mine)
+                found["marked_pages"] += bool(mine)
+                if extract_highlights and mine:
+                    from . import highlights
+                    found["highlights"] += highlights.on_page(doc, mine)
     except Exception:                                   # noqa: BLE001 (damaged, encrypted, not a PDF)
-        return found
-    hl_found: list[tuple[tuple[int, float, float], dict]] = []
-    if extract_highlights:
-        from . import highlights as hl_mod
-    try:
-        found["pages"] = doc.page_count
-        by_author = found["by_author"]
-        latest = None
-        for page in doc:
-            annots = list(page.annots() or ())
-            if not annots:
-                continue
-            here = 0
-            textpage = None
-            for a in annots:
-                kind = a.type[1]
-                if kind not in MARKUP:
-                    continue
-                info = a.info
-                name = (info.get("title") or "").strip()
-                by_author[name] = by_author.get(name, 0) + 1
-                when = pdf_date(info.get("modDate")) or pdf_date(info.get("creationDate"))
-                if when and (latest is None or when > latest):
-                    latest = when
-                is_mine = name.lower() in authors
-                if is_mine:
-                    here += 1
-                    if extract_highlights:
-                        comment = (info.get("content") or "").strip()
-                        if kind in hl_mod._TEXT_MARKUP:
-                            if textpage is None:
-                                textpage = page.get_textpage()
-                            quote = hl_mod._quad_text(page, a, mupdf, textpage=textpage)
-                        else:
-                            quote = ""
-                        if quote or comment:
-                            colors = a.colors or {}
-                            color = hl_mod._hex_color(colors.get("stroke") or colors.get("fill"))
-                            rect = a.rect
-                            hl_found.append((
-                                (page.number, round(rect.y0, 1), round(rect.x0, 1)),
-                                {
-                                    "page": page.number + 1,
-                                    "kind": kind,
-                                    "color": color,
-                                    "quote": quote,
-                                    "comment": comment,
-                                    "author": name,
-                                    "date": when,
-                                },
-                            ))
-            found["marks"] += here
-            found["marked_pages"] += here > 0
-        found["latest"] = latest
-    except Exception:                                   # noqa: BLE001 (broken page tree)
         pass
-    finally:
-        doc.close()
-    if extract_highlights and hl_found:
-        hl_found.sort(key=lambda item: item[0])
-        found["highlights"] = [item for _, item in hl_found]
     return found
+
+
+def marked_at(mark: pdf.Mark) -> str | None:
+    """When a mark was last changed, or else made (ISO), if it says."""
+    return pdf_date(mark.modified) or pdf_date(mark.created)
 
 
 def marks_by_author(path: Path) -> dict[str, int]:

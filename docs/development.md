@@ -66,6 +66,7 @@ select the view). Never capture your real library for them.
 | `storage.py`, `scan.py` | walk the watched folders, hash, reconcile with the index |
 | `index.py`, `embed.py` | the SQLite index (a rebuildable cache) and semantic search |
 | `bert.py` | the search model: downloading it, and running it with numpy (no inference package, whose Python and macOS versions would limit refs') |
+| `pdf.py`, `pdfmarks.py` | the only places that open PDFs: reading text, marks and page images; adding marks |
 | `extract.py`, `llm.py`, `resolve.py`, `pipeline.py` | reading a PDF: text and identifiers, Claude Haiku's transcription, registry lookup, status |
 | `works.py`, `records.py` | works (one per paper) and read records, the JSON files kept in the library |
 | `appendices.py` | online appendices: recognising one, finding its paper, attaching and detaching by hand |
@@ -195,8 +196,17 @@ remembered while unchanged); a file read before keeps its work through the
 
 Per file the index also keeps `marks_by` (everyone's marks by author) and
 `marks_latest`; files counted before those columns existed are counted again
-once. PyMuPDF marks hold only a weak link to their page: keep the page
-objects alive while working with marks (`annotations._marks`).
+once. Raise `highlights.VERSION` when quotes are read differently: every marked
+PDF is then read again at the next scan.
+
+### PDF packages
+
+PDFium (`pypdfium2`) reads and pypdf writes, both under permissive licences like
+refs' own. PyMuPDF, used before, is AGPL: do not bring it back, in the tests
+either. PDFium allows one thread at a time, so open PDFs only with `pdf.open`,
+and do nothing slow inside its `with` block. A PDF its publisher protected is
+read but never written to: marks from Zotero then stay in the paper's record,
+and a pull is refused. `tests/pdfs.py` makes PDFs for the tests.
 
 ## Calibration
 

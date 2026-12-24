@@ -203,7 +203,7 @@ def cmd_find(args: argparse.Namespace) -> int:
     with closing(index.connect(cfg)) as conn:
         try:
             if mode == "off" or not terms:
-                # Avoid importing anthropic/pydantic/pymupdf for local & --json queries.
+                # Avoid importing anthropic/pydantic for local & --json queries.
                 found = index.search(conn, terms, filters, limit=None, semantic=True)
                 message = ""
             else:
@@ -563,7 +563,7 @@ def cmd_marks(args: argparse.Namespace) -> int:
             if result["added"]:
                 scanner.scan(cfg, conn)
         print(f"Brought {result['added']} marks into the library copy"
-              + (f" ({result['skipped']} could not be redrawn)" if result["skipped"] else "")
+              + (f" ({result['skipped']} could not be copied)" if result["skipped"] else "")
               + (f"; the previous version is in {result['backup']}." if result["backup"] else "."))
         return 0
 
