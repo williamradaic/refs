@@ -1,6 +1,6 @@
 // Settings view (extracted from app.js): edits ~/.config/refs/config.toml via /api/settings.
 
-import { $, esc, get, post, say } from "./api.js";
+import { $, clock, esc, get, post, say } from "./api.js";
 
 const settings = { data: null, draft: {}, error: null, authors: null };
 const LIST_KINDS = new Set(["folders", "names", "globs", "rules", "authors"]);
@@ -112,7 +112,32 @@ function drawSettings() {
     <div class="adder"><input id="s-key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
       <button class="act" data-s-key-save="1">${data.api_key === "missing" ? "save key" : "replace key"}</button></div>
     <p class="where" style="margin-top:6px">refs uses it to read new PDFs (about $0.001 each) and,
-    when a search is unsure, to ask (about $0.0005). The key is never shown again or written to a file.</p>`;
+    when a search is unsure, to ask (about $0.0005). The key is never shown again or written to a file.</p>
+    ${openalexHtml(data.openalex)}`;
+}
+
+function openalexHtml(o) {
+  if (!o) return "";
+  const state = { set: "stored in the macOS Keychain", environment: "from OPENALEX_API_KEY",
+                  missing: "not set: about 100 searches a day" }[o.key];
+  const until = o.limited_until ? `<p class="bad">Today's allowance is used up until ${esc(clock(o.limited_until))}.</p>` : "";
+  return `<div class="label">OpenAlex key (optional)</div>
+    <p class="where">${esc(state)}</p>${until}
+    <div class="adder"><input id="s-oakey" type="password" placeholder="OpenAlex key" autocomplete="off" spellcheck="false">
+      <button class="act" data-s-oakey="save">${o.key === "missing" ? "save key" : "replace key"}</button>
+      ${o.key === "set" ? `<button class="act" data-s-oakey="remove">remove</button>` : ""}</div>
+    <p class="where" style="margin-top:6px">refs asks OpenAlex about papers Crossref does not settle. A
+    <a href="${esc(o.page)}" target="_blank" rel="noreferrer">free key</a> allows ten times more searches a day,
+    which helps when you bring in a few hundred papers at once.</p>`;
+}
+
+async function saveOpenalexKey(key) {
+  say(key ? "checking the key with OpenAlex …" : "removing the key …", 0);
+  const answer = await post("/api/settings/openalex-key", { key });
+  if (!answer.openalex) { say(answer.error ?? "could not save the key", 8000); return; }
+  settings.data.openalex = answer.openalex;
+  say(key ? "OpenAlex key saved in the Keychain" : "OpenAlex key removed");
+  drawSettings();
 }
 
 async function saveSettings(ctx) {
@@ -194,6 +219,12 @@ export function wireSettingsEvents(ctx) {
   });
 
   $("detail").addEventListener("click", async (event) => {
+    const openalex = event.target.closest("[data-s-oakey]")?.dataset.sOakey;
+    if (openalex === "remove") { await saveOpenalexKey(""); return; }
+    if (openalex === "save") {
+      if ($("s-oakey").value.trim()) await saveOpenalexKey($("s-oakey").value);
+      return;
+    }
     if (!event.target.closest("[data-s-key-save]")) return;
     const input = $("s-key");
     const response = await fetch("/api/settings/key", { method: "POST",

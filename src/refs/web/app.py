@@ -160,6 +160,8 @@ def create_app(watch: bool = False) -> FastAPI:
                     done = subprocess.run([sys.executable, "-m", "refs.cli", "add", one, *options],
                                           capture_output=True, text=True, timeout=1800)
                     last = (done.stdout or done.stderr).strip()
+                    if last.startswith("Traceback "):       # a bug: its last line says what went wrong
+                        last = f"refs hit an error: {last.splitlines()[-1]}"
                     if done.returncode != 0:
                         failed.append(f"{Path(one).name}: {last.splitlines()[0] if last else 'failed'}")
                 except Exception as error:                 # timeout, or could not start
@@ -199,8 +201,8 @@ def create_app(watch: bool = False) -> FastAPI:
         list when `generation` moves, so a PDF saved in Finder shows up by itself."""
         if watcher is None:
             return {"watching": False, "generation": 0, "last_pass": None, "message": "",
-                    "progress": None, "pending": False, "recent": []}
-        return watcher.status()
+                    "progress": None, "pending": False, "recent": [], "openalex": settings.openalex()}
+        return {**watcher.status(), "openalex": settings.openalex()}
 
     @app.get("/api/job/{job_id}")
     def job(job_id: str) -> dict:
@@ -329,7 +331,7 @@ def create_app(watch: bool = False) -> FastAPI:
             "description": item["description"],
             "locations": item["locations"],
             "has_appendix": bool(item.get("appendices")),
-            "has_note": bool(citekey and citekey in note_keys),
+            "has_note": bool(citekey and notes.stem(citekey) in note_keys),
             "marks": item.get("marks") or 0,
             "marked_pages": item.get("marked_pages") or 0,
             "bib_keys": (work or {}).get("bib_keys") or {},
@@ -378,7 +380,7 @@ def create_app(watch: bool = False) -> FastAPI:
             "kind": meta.get("kind"), "status": "no-file", "tags": tags, "user_tags": user_tags,
             "description": work.get("description"), "locations": [],
             "has_appendix": bool(work.get("appendices")),
-            "has_note": bool(citekey and citekey in note_keys),
+            "has_note": bool(citekey and notes.stem(citekey) in note_keys),
             "marks": 0, "marked_pages": 0,
             "bib_keys": work.get("bib_keys") or {},
             "collections": collection.explicit(work), "own_collections": collection.explicit(work),
@@ -1047,7 +1049,10 @@ def create_app(watch: bool = False) -> FastAPI:
         guard(x_refs)
         found = works.load_one(cfg, work_id)
         doi = doi.strip().lower().removeprefix("https://doi.org/")
-        record = resolve.by_doi(doi) if found and doi else None
+        try:
+            record = resolve.by_doi(doi) if found and doi else None
+        except resolve.Unavailable as error:
+            raise HTTPException(503, str(error)) from None
         if record is None:
             raise HTTPException(404, "no registry record for that DOI")
         fields = {k: v for k, v in record.to_dict().items() if k in works.EDITABLE and v}
@@ -1602,6 +1607,18 @@ def create_app(watch: bool = False) -> FastAPI:
             watcher.poke()                            # what waited for a key can be read now
         return {"api_key": settings.api_key_status()}
 
+    @app.post("/api/settings/openalex-key")
+    def save_openalex_key(key: str = Body(embed=True), x_refs: str | None = Header(default=None)):
+        """Store the optional OpenAlex key in the Keychain; an empty one removes it."""
+        guard(x_refs)
+        key = key.strip()
+        if key and (problem := keys.problem_with_openalex(key)):
+            return JSONResponse({"error": problem}, status_code=400)
+        keys.set_openalex_key(key)
+        if key and watcher is not None:
+            watcher.look_up_soon()                    # what waited for OpenAlex can be looked up now
+        return {"openalex": settings.openalex()}
+
     @app.post("/api/scan")
     def rescan(x_refs: str | None = Header(default=None)) -> dict:
         guard(x_refs)
@@ -2017,6 +2034,8 @@ def create_app(watch: bool = False) -> FastAPI:
                 n = len(result["items"])
                 msg = (f"checked {result['checked']} working papers: "
                        f"{n} published {'update' if n == 1 else 'updates'} found")
+                if result["errors"]:
+                    msg += f"; {result['errors']} could not be checked: {result['trouble']}"
                 jobs[job_id].update(state="done", message=msg)
             except Exception as error:  # noqa: BLE001
                 jobs[job_id].update(state="failed", message=f"{type(error).__name__}: {error}")
@@ -2057,7 +2076,8 @@ def create_app(watch: bool = False) -> FastAPI:
         guard(x_refs)
         entries = batch.parse_input(text, use_llm=use_llm)
         if not entries:
-            return {"items": [], "counts": {"existing": 0, "new_oa": 0, "new_stub": 0, "unresolved": 0}}
+            return {"items": [], "counts": {"existing": 0, "new_oa": 0, "new_stub": 0, "unresolved": 0},
+                    "trouble": [], "unasked": 0}
         with db() as conn:
             return batch.preview(cfg, conn, entries, resolve_online=resolve_online)
 
@@ -2067,7 +2087,7 @@ def create_app(watch: bool = False) -> FastAPI:
                       queue: bool = Body(default=False, embed=True),
                       download_oa: bool = Body(default=True, embed=True),
                       x_refs: str | None = Header(default=None)) -> dict:
-        """Commit previewed import items: tag existing papers, create verified stubs, and
+        """Commit previewed import items: tag existing papers, create stubs, and
         optionally download open-access PDFs sequentially in a background job."""
         guard(x_refs)
         try:

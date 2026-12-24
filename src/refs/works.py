@@ -142,6 +142,22 @@ def work_keys(read: dict) -> list[str]:
     return keys
 
 
+def taken_keys(all_works: dict[str, dict]) -> set[str]:
+    """The citekeys in use, also in lowercase: notes are named by citekey, and
+    on a Mac BLP95.md and blp95.md are one file."""
+    keys = {w["citekey"] for w in all_works.values() if w.get("citekey")}
+    return keys | {k.lower() for k in keys}
+
+
+# A key LaTeX can cite: no spaces, and none of the characters TeX reads as something else.
+_CITABLE_RE = re.compile(r"[^\s{}\\\"#%~,'()=$&]+")
+
+
+def usable_citekey(key: str | None, taken: set[str]) -> bool:
+    """Can a new paper be called this? (Its key in the .bib file it came from.)"""
+    return bool(key and _CITABLE_RE.fullmatch(key)) and key not in taken and key.lower() not in taken
+
+
 def make_citekey(surnames: list[str], year: int | None, title: str, taken: set[str]) -> str:
     """`berry1995automobile`: first surname, year, first meaningful title word.
 
@@ -274,9 +290,16 @@ def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str],
     Reads and cached works are treated as read-only via copy-on-write: only
     works that actually change are copied, mutated, and written back to disk.
     """
-    if not all_reads:
-        return _filed(load_all_readonly(cfg)), dict(load_all_readonly(cfg))
     works = dict(load_all_readonly(cfg))
+    # Until December 2026 imported entries that no registry had confirmed were
+    # called verified: say what they are.
+    for wid, work in list(works.items()):
+        meta = work.get("meta") or {}
+        if meta.get("source") == "import" and meta.get("status") == "verified":
+            works[wid] = {**work, "meta": {**meta, "status": "imported"}}
+            records.write_json(works_dir(cfg) / f"{wid}.json", works[wid])
+    if not all_reads:
+        return _filed(works), works
     # Appendices are set apart first: they never count as a copy or version of
     # a paper (appendices.py). A file you said is not one is read as a paper.
     not_appendices = appendices.refused(works)
@@ -305,7 +328,7 @@ def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str],
 
     by_file = _filed(works)
     by_key = {k: wid for wid, w in works.items() for k in [*w["keys"], *override_keys(w)]}
-    taken = {w["citekey"] for w in works.values()}
+    taken = taken_keys(works)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     dirty: set[str] = set()
 
@@ -476,12 +499,14 @@ def sync_with_state(cfg: Config) -> tuple[dict[str, str], dict[str, dict], dict[
     return by_file, all_works, all_reads
 
 
-def create_stub(cfg: Config, record: dict, source_url: str | None) -> dict:
-    """Save a work that has no PDF yet (quick add of a paywalled paper).
+# The registries whose word makes a record "verified". Anything else that comes
+# without a PDF (an entry of your .bib file, a line of a reading list) is
+# "imported": nobody has checked it.
+REGISTRIES = frozenset({"crossref", "openalex", "arxiv"})
 
-    Its keys are stored, so when the PDF later lands in the dump and is
-    processed, sync() attaches it here instead of creating a second work.
-    """
+
+def record_keys(record: dict) -> list[str]:
+    """The keys (see `work_keys`) of a paper known only by its record."""
     surnames = [a["family"] for a in record.get("authors") or [] if a.get("family")]
     keys = []
     if record.get("doi"):
@@ -489,23 +514,42 @@ def create_stub(cfg: Config, record: dict, source_url: str | None) -> dict:
     if record.get("title"):
         first = naming.slugify(surnames[0]) if surnames else ""
         keys.append(f"title:{naming.slugify(record['title'])[:80]}|{first}")
+    return keys
 
+
+def new_stub(record: dict, source_url: str | None, citekey: str) -> dict:
+    """A work without a PDF, from a registry's record or an imported entry (not saved here)."""
+    record_type = record.get("type")
+    return {
+        "id": "w" + secrets.token_hex(5),
+        "citekey": citekey,
+        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "keys": record_keys(record), "files": [],
+        "meta": {**{k: record.get(k) for k in ("title", "authors", "year", "venue", "type", "doi",
+                                                "volume", "issue", "pages", "publisher", "source")},
+                 "kind": "book" if record_type in {"book", "monograph", "edited-book", "reference-book"}
+                         else "chapter" if record_type in {"book-chapter", "reference-entry"} else "paper",
+                 "status": "verified" if record.get("source") in REGISTRIES else "imported",
+                 "is_working_paper": record_type in {"report", "posted-content", "preprint"}},
+        "description": record.get("abstract"), "tags": [],
+        "user": {"read_status": "unread", "tags": [], "notes": "", "source_url": source_url},
+    }
+
+
+def create_stub(cfg: Config, record: dict, source_url: str | None) -> dict:
+    """Save a work that has no PDF yet (quick add of a paywalled paper).
+
+    Its keys are stored, so when the PDF later lands in the dump and is
+    processed, sync() attaches it here instead of creating a second work.
+    """
+    surnames = [a["family"] for a in record.get("authors") or [] if a.get("family")]
+    keys = record_keys(record)
     existing = load_all(cfg)
     for work in existing.values():                 # already in the library?
         if set(keys) & set(work["keys"]):
             return work
-    work = {
-        "id": "w" + secrets.token_hex(5),
-        "citekey": make_citekey(surnames, record.get("year"), record.get("title") or "",
-                                {w["citekey"] for w in existing.values()}),
-        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "keys": keys, "files": [],
-        "meta": {**{k: record.get(k) for k in ("title", "authors", "year", "venue", "type", "doi",
-                                                "volume", "issue", "pages", "publisher", "source")},
-                 "kind": "paper", "status": "verified", "is_working_paper": False},
-        "description": record.get("abstract"), "tags": [],
-        "user": {"read_status": "unread", "tags": [], "notes": "", "source_url": source_url},
-    }
+    work = new_stub(record, source_url, make_citekey(
+        surnames, record.get("year"), record.get("title") or "", taken_keys(existing)))
     records.write_json(works_dir(cfg) / f"{work['id']}.json", work)
     return work
 
@@ -523,18 +567,13 @@ class Importer:
         self.works = load_all(cfg)
         self.by_file = {h: wid for wid, w in self.works.items() for h in w["files"]}
         self.by_key = {k: wid for wid, w in self.works.items() for k in w["keys"]}
-        self.taken = {w["citekey"] for w in self.works.values()}
+        self.taken = taken_keys(self.works)
         self.created = self.joined = 0
 
     def add(self, record: dict, *, file_hashes: list[str], external: dict,
             tags: list[str], collections: list[str], notes: list[str]) -> dict:
         surnames = [a["family"] for a in record.get("authors") or [] if a.get("family")]
-        keys = []
-        if record.get("doi"):
-            keys.append(f"doi:{record['doi']}")
-        if record.get("title"):
-            first = naming.slugify(surnames[0]) if surnames else ""
-            keys.append(f"title:{naming.slugify(record['title'])[:80]}|{first}")
+        keys = record_keys(record)
 
         wid = next((self.by_file[h] for h in file_hashes if h in self.by_file), None) \
             or next((self.by_key[k] for k in keys if k in self.by_key), None)
@@ -818,7 +857,7 @@ def restore(cfg: Config, conn, hashes: set[str]) -> list[str]:
     live = load_all(cfg)
     held = {h for w in live.values() for h in [*w["files"], *(w.get("appendices") or ())]}
     keys = {k for w in live.values() for k in [*w["keys"], *override_keys(w)]}
-    taken = {w["citekey"] for w in live.values()}
+    taken = taken_keys(live)
     removed = [w for path in trash_dir.glob("w*.json") if (w := records.read_json(path)) and "id" in w]
     restored: list[str] = []
     # Oldest first: a paper removed twice has its notes in the first record.
@@ -827,7 +866,7 @@ def restore(cfg: Config, conn, hashes: set[str]) -> list[str]:
         own = {*(work.get("keys") or []), *override_keys(work)}
         if work["id"] in live or not files & back or files & held or own & keys:
             continue
-        if work["citekey"] in taken:                   # another paper took it meanwhile
+        if work["citekey"].lower() in taken:                   # another paper took it meanwhile
             meta = work.get("meta") or {}
             work["citekey"] = make_citekey(
                 [a["family"] for a in meta.get("authors") or [] if a.get("family")],

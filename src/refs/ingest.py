@@ -158,12 +158,15 @@ def _identify(cfg: Config, conn: sqlite3.Connection, item: Ingested,
     reached, so there is no point in trying the next file."""
     import httpx
 
-    from . import pipeline
+    from . import pipeline, resolve
 
     row = conn.execute("SELECT kind FROM files WHERE hash=?", (item.file_hash,)).fetchone()
     try:
         item.read, why = pipeline.identify(cfg, item.file_hash, item.rel,
                                            kind=row["kind"] if row else None, hint_ids=hint_ids)
+    except resolve.Unavailable as error:
+        item.skipped = f"{error}; refs will try again"
+        return error.why != "offline"
     except Exception as error:                      # noqa: BLE001 (a registry's trouble; tried again later)
         item.skipped = f"the registries could not be asked ({type(error).__name__}); refs will try again"
         return not isinstance(error, httpx.TransportError)
@@ -287,6 +290,36 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
     # 4. Bring the index up to date with the renames and the new records.
     scanner.scan(cfg, conn)
     return results
+
+
+def look_up_again(cfg: Config, conn: sqlite3.Connection) -> int:
+    """Repeat the registry step for PDFs whose lookup had to be put off (the
+    daily limit was used up, or a registry was out of reach). Free: what Claude
+    read is reused. Stops as soon as a registry is out again. Returns how many
+    were settled. The caller holds `exclusive(cfg)`."""
+    waiting = {h: read for h, read in records.load_all_reads_readonly(cfg).items()
+               if read.get("pending") and read.get("reading")}
+    if not waiting:
+        return 0
+    from . import pipeline, resolve
+
+    where = dict(conn.execute("SELECT hash, MIN(path) FROM paths GROUP BY hash").fetchall())
+    settled = unsettled = 0
+    for file_hash, read in waiting.items():
+        if resolve.blocked_for(resolve.OPENALEX):
+            break
+        rel = where.get(file_hash)
+        if rel is None or pipeline.by_identifier(read) or cfg.is_confidential(rel):
+            continue
+        if pipeline.process_file(cfg, None, file_hash, rel, previous=read)["pending"]:
+            unsettled += 1
+            if unsettled == 3:                  # not one odd paper: the registry is still out
+                break
+        else:
+            settled += 1
+    if settled:
+        scanner.scan(cfg, conn)
+    return settled
 
 
 def add_appendix(cfg: Config, conn: sqlite3.Connection, rel: str, file_hash: str, work_id: str,

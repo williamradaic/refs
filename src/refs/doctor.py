@@ -21,6 +21,7 @@ from pathlib import Path
 from . import __version__, config
 
 OK, WARN, BAD = "✓", "!", "✗"
+OPENALEX_KEY = "the OpenAlex key in the Keychain"
 
 
 @dataclass
@@ -37,7 +38,7 @@ _home = config.short_home
 def checks(online: bool = True) -> list[Check]:
     """Everything doctor looks at, in order. `online` also asks Anthropic
     whether the key works (free) and the local server whether it answers."""
-    from . import access, budget, embed, index, keys, notes, records, service
+    from . import access, budget, embed, index, keys, notes, records, resolve, service
     from . import ask as asking
 
     out: list[Check] = [Check(OK, "refs", f"{__version__}, Python {sys.version.split()[0]}, "
@@ -121,6 +122,19 @@ def checks(online: bool = True) -> list[Check]:
             out.append(Check(WARN if problem else OK, "API key",
                              f"in {where}" + (f", but {problem}" if problem else ", accepted by Anthropic" if online else ""),
                              "replace it on the settings page" if problem else ""))
+
+        # OpenAlex, the second registry: its key is optional.
+        openalex = keys.openalex_status()
+        limited = resolve.blocked_for(resolve.OPENALEX) > 0
+        problem = keys.problem_with_openalex(keys.get_openalex_key()) if online and openalex != "missing" else None
+        said = "no key (optional)" if openalex == "missing" else \
+            "key in " + ("OPENALEX_API_KEY" if openalex == "environment" else "the Keychain")
+        out.append(Check(WARN if limited or problem else OK, "OpenAlex",
+                         said + (f", but {problem}" if problem else "")
+                         + ("; today's allowance is used up, lookups that need it wait" if limited else ""),
+                         "replace it on the settings page" if problem else
+                         f"a free key allows ten times more: {keys.OPENALEX_PAGE}, then `refs setup-key --openalex`"
+                         if limited and openalex == "missing" else ""))
 
         # Spending this month.
         if conn is not None:
@@ -216,6 +230,8 @@ def leftovers(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[t
         items += [("your settings", path), ("the settings backup", path.with_name(path.name + ".bak"))]
     if not keep_key and keys.get_api_key() and not os.environ.get("ANTHROPIC_API_KEY"):
         items.append(("the API key in the Keychain", None))
+    if not keep_key and keys.openalex_status() == "set":
+        items.append((OPENALEX_KEY, None))
     return [(what, p) for what, p in items if p is None or p.exists()]
 
 
@@ -224,7 +240,9 @@ def uninstall(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[s
     from . import embed, keys, service
     done = []
     for what, path in leftovers(cfg, keep_settings, keep_key):
-        if path is None:
+        if what == OPENALEX_KEY:
+            keys.set_openalex_key(None)
+        elif path is None:
             import keyring
             keyring.delete_password(keys.SERVICE, keys.ACCOUNT)
         elif path == service.PLIST:

@@ -37,6 +37,14 @@ const STATUS_LABEL = {
   unresolved: ["! unresolved", "bad"],
 };
 
+// What to say when registries could not be asked for some entries.
+function troubleHtml(prev) {
+  if (!prev.trouble?.length) return "";
+  const n = prev.unasked;
+  return `<div class="blocked"><p class="bad">${n} ${n === 1 ? "entry" : "entries"} could not be looked up: ${esc(prev.trouble.join("; "))}.</p>
+    <p class="where">You can import them as your file has them, or run the preview again later.</p></div>`;
+}
+
 function drawImport(ctx) {
   const prev = imp.preview;
   let html = `<div class="impwrap">
@@ -63,11 +71,14 @@ function drawImport(ctx) {
       <button class="act" data-imp="none">none</button>
       <span class="badge">${c.existing || 0} in refs · ${c.new_oa || 0} open PDF · ${c.new_stub || 0} stubs · ${c.unresolved || 0} unresolved</span>
     </div>`;
+    html += troubleHtml(prev);
     if (!prev.items.length) {
       html += `<div class="empty">Nothing parseable found in that text. Try ticking "parse plain-text syllabus with Claude" for free-form syllabi.</div>`;
     } else {
       for (const item of prev.items) {
         const [badge, cls] = STATUS_LABEL[item.status] ?? [item.status, ""];
+        const unchecked = item.checked === false
+          ? ` <span class="imp-warn" title="Imported as your file has it, marked ◆ imported, not ■ verified">◆ no registry match</span>` : "";
         const disabled = item.status === "unresolved";
         const checked = !disabled && imp.picked.has(item.idx);
         const who = item.authors?.length ? `${item.authors.slice(0, 3).join(", ")}${item.authors.length > 3 ? " et al." : ""}` : "";
@@ -75,8 +86,9 @@ function drawImport(ctx) {
         html += `<label class="prop dl${disabled ? " off" : ""}">
           <input type="checkbox" data-imp-idx="${item.idx}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>
           <span class="name">${esc(item.title || "(untitled)")}</span>
-          <span class="badge imp-${cls}">${esc(badge)}</span>
-          <span class="who">${esc(sub || item.source_url || "")}</span>
+          <span class="badge"><span class="imp-${cls}">${esc(badge)}</span>${unchecked}</span>
+          <span class="who">${esc(sub || item.source_url || "")}${item.citekey ? ` · @${esc(item.citekey)}` : ""}${
+            item.note ? ` · <span class="imp-warn">${esc(item.note)}</span>` : ""}</span>
         </label>`;
       }
     }
@@ -86,7 +98,7 @@ function drawImport(ctx) {
 
   $("detail").innerHTML = `<div class="label">How resilient import works</div>
     <p>1. <b>Preview & match</b> checks your library first so existing papers are simply tagged into your collection—zero duplicates.</p>
-    <p class="where" style="margin-top:8px">2. New papers are added immediately with verified metadata. Only reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct PDF links) download in the background.</p>
+    <p class="where" style="margin-top:8px">2. New papers are added immediately, under the citation keys of your .bib file, so your <code>\\cite</code> commands keep working. Those that match a Crossref, OpenAlex or arXiv record are <b>■ verified</b>; the others stay as your file has them, <b>◆ imported</b>. Only reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct PDF links) download in the background.</p>
     <p class="where" style="margin-top:8px">3. Paywalled papers become clean <b>no pdf</b> stubs in the collection—open that filter afterwards and use <b>open next 5 via proxy</b> + your bookmarklet to grab them reliably through your browser.</p>`;
 }
 

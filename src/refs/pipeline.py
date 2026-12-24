@@ -87,8 +87,12 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
 
     # --- Confidential folders: no text leaves the machine --------------------
     if _is_confidential(cfg, rel):
-        record, via = resolve.by_ids(ids, refresh=refresh)
         result["status"] = "confidential"
+        try:
+            record, via = resolve.by_ids(ids, refresh=refresh)
+        except resolve.Unavailable as error:
+            result["issues"].append(f"registry lookup failed: {error}")
+            return save()
         if record:
             result["registry"] = {"via": via, "record": record.to_dict()}
         return save()
@@ -181,7 +185,10 @@ def _look_up(cfg: Config, result: dict, reading, ids: dict[str, str], refresh: b
             if found is None and skipped:
                 result["pending"] = skipped
     except Exception as error:                 # registry unreachable: keep the reading
-        result["issues"].append(f"registry lookup failed: {type(error).__name__}: {error}")
+        known = isinstance(error, resolve.Unavailable)
+        result["issues"].append("registry lookup failed: " + (str(error) if known else f"{type(error).__name__}: {error}"))
+        if known:
+            result["pending"] = [error.host]   # asked again later (ingest.look_up_again)
         result["status"] = "extracted" if title and reading.confidence != "low" else "needs-review"
         return save()
 

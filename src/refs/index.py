@@ -569,7 +569,7 @@ def _refresh_derived_with_aux(
             venue or "",
             " ".join(tags),
             description or "",
-            "\n".join(filter(None, [note_text.get(citekey or "", ""), hl_text.get(file_hash, ""),
+            "\n".join(filter(None, [note_text.get(notes.stem(citekey), ""), hl_text.get(file_hash, ""),
                                     *extra_text.get(work_id, ())])),
         ))
 
@@ -620,7 +620,7 @@ def _refresh_derived_with_aux(
                                    *work.get("bib_keys", {})])),
             " ".join(extra_names.get(work_id, ())), " ".join(cols), meta.get("venue") or "", " ".join(tags),
             work.get("description") or "",
-            "\n".join(filter(None, [note_text.get(work["citekey"], ""), *extra_text.get(work_id, ())])),
+            "\n".join(filter(None, [note_text.get(notes.stem(work["citekey"]), ""), *extra_text.get(work_id, ())])),
         ))
     if stub_files:
         conn.executemany(

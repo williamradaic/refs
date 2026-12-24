@@ -6,7 +6,7 @@ import re
 import numpy as np
 import pytest
 
-from refs import config, embed
+from refs import config, embed, keys
 
 # Words the fake embedding model treats as meaning the same thing, so tests can
 # check that semantic search finds a paper with no word in common with the query.
@@ -57,6 +57,7 @@ def test_library_settings(monkeypatch, tmp_path, request):
     # Never the real ~/.config/refs/config.toml (it names real folders, a real
     # vault and real .bib files). A test that needs a file sets its own.
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "no-config.toml"))
+    monkeypatch.setattr(keys, "get_openalex_key", lambda: None)      # nor the real Keychain's key
     if request.node.get_closest_marker("generic_defaults"):
         return
     for key, value in TEST_LIBRARY.items():

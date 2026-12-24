@@ -46,6 +46,8 @@ MAX_WAIT_SECONDS = 60.0
 # How many recent outcomes (a PDF read, skipped or failed; a scan's changes)
 # the page's activity list can show.
 RECENT = 50
+# Registry lookups that had to be put off are tried again at most this often.
+LOOK_UP_EVERY = 3600.0
 
 
 def _log(message: str) -> None:
@@ -128,6 +130,7 @@ class Watcher:
         # Folders and files the last scan could not read (access.py), and the
         # ones you were already told about.
         self.blocked: list[dict] = []
+        self._look_up_at = 0.0              # when lookups put off may be tried again
         self._told_blocked: set[str] = set()
         self._everything = False                # the page asked: identify all that is left
         # Keeps library.bib current; started with the watcher (one per Mac).
@@ -220,6 +223,11 @@ class Watcher:
             self._first_event = now
         self._last_event = now
         self._wake.set()
+
+    def look_up_soon(self) -> None:
+        """Try the lookups that were put off in a pass now (a new OpenAlex key)."""
+        self._look_up_at = 0.0
+        self.poke()
 
     # --- running ---------------------------------------------------------------------
 
@@ -338,6 +346,11 @@ class Watcher:
                                          on_result=self._remember, budget_left=left)
                            if pending else [])
                 self.limit_reached = any(r.skipped and "reading limit" in r.skipped for r in results)
+                # Lookups put off earlier, tried again at most once an hour.
+                again = 0
+                if time.monotonic() >= self._look_up_at:
+                    self._look_up_at = time.monotonic() + LOOK_UP_EVERY
+                    again = ingest.look_up_again(cfg, conn)
             finally:
                 conn.close()
                 self.progress = None
@@ -346,6 +359,9 @@ class Watcher:
                 self.pass_started = None
         self.last_pass = datetime.now().isoformat(timespec="seconds")
         self._report(report, results)
+        if again:
+            self.generation += 1
+            self.last_message = f"checked {again} paper{'s' if again != 1 else ''} with the registries again"
         # Every pass, not only one that changed something: the first pass after
         # a start (or an upgrade) is what fills the index's collections, and
         # library.bib is written only if its text actually changes.

@@ -69,6 +69,7 @@ select the view). Never capture your real library for them.
 | `budget.py` | the reading ledger, the monthly limit, approval of large batches |
 | `reading.py`, `notes.py` | read status from your markup; Obsidian notes |
 | `bib.py`, `bibkeys.py` | BibTeX; keys learned from project `.bib` files |
+| `batch.py`, `latex.py` | the batch importer: `.bib` files, links, reading lists; LaTeX accents and markup to Unicode |
 | `rename.py`, `organize.py` | tidy names, file to / copy to (one or many, new folders), copies (journaled, undoable) |
 | `downloads.py` | PDFs in ~/Downloads: which look like papers (read on this Mac, free), taking them into the library, trashing copies refs has |
 | `capture.py` | quick add: reading links and identifiers, finding a PDF, the bookmarklet's key |
@@ -102,6 +103,9 @@ The rule: the model never authors a bibliographic fact.
    the transcribed title. A candidate is accepted only if the title is at least
    90% similar and at least half the printed authors appear; the right version
    is then chosen by year (published article vs working paper vs reprint).
+   A registry that is offline, failing or over its limit raises
+   `resolve.Unavailable`, which is not the same as "no record": the paper is
+   marked pending and `ingest.look_up_again` retries it, hourly from the watcher.
 4. `pipeline.py` assigns a status (README, "The record status") and saves one
    record per file hash.
 
@@ -136,7 +140,7 @@ is already a work by itself is left there, and the page offers to attach it.
 | Search model (about 70 MB, downloaded once), registry cache | `~/Library/Caches/refs/` |
 | Works, read records, rename journal, `review.json`, `collections.json`, `library.bib`, annotation backups (synced) | `<library>/<state_dir>/`, `.refs/` by default |
 | Reading notes | `<vault>/<obsidian_folder>/<citekey>.md` |
-| API key | macOS Keychain, item `refs` |
+| Anthropic key, OpenAlex key (optional) | macOS Keychain, item `refs` |
 | Login service, log | `~/Library/LaunchAgents/com.williamradaic.refs.plist`, `~/Library/Logs/refs.log` |
 
 The JSON files in the library carry a data version (`"schema"`,

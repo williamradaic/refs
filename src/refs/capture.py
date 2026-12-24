@@ -183,11 +183,10 @@ def discover(target: Target, *, fetch_page: bool = True) -> Target:
 def open_copies(doi: str) -> list[str]:
     """Open-access copies of a DOI that OpenAlex knows (an author's site, a
     repository): the fallback when the publisher's own link is paywalled."""
-    import httpx
     from . import resolve
     try:
         response = resolve._get(f"https://api.openalex.org/works/doi:{doi}")
-    except (httpx.HTTPError, resolve.Unavailable):
+    except resolve.Unavailable:
         return []
     if response is None:
         return []
