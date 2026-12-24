@@ -3,6 +3,7 @@ that are not identified shown, refused folders said, nothing written too early."
 
 import errno
 import os
+import threading
 
 import pymupdf
 import pytest
@@ -268,6 +269,31 @@ def test_a_refused_downloads_folder_leaves_the_page_working(mac, refuse, monkeyp
     client = TestClient(create_app())
     assert client.get("/api/sidebar").status_code == 200
     assert client.get("/api/downloads").json()["blocked"]["by"] == "macos"
+
+
+def test_a_downloads_folder_macos_is_asking_about_holds_nothing_up(mac, monkeypatch):
+    downloads = mac.tmp / "home" / "Downloads"
+    downloads.mkdir(parents=True)
+    answered, opened, real = threading.Event(), [], os.scandir
+
+    def scandir(path="."):
+        if str(path) == str(downloads.resolve()):       # macOS holds the call until you answer
+            opened.append(threading.current_thread())
+            answered.wait(20)
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    client = TestClient(create_app())
+    try:
+        for _ in range(3):
+            assert client.get("/api/sidebar").json()["presets"]["downloads"] == "waiting"
+        assert client.get("/api/downloads").json()["blocked"]["by"] == "waiting"
+        assert len(opened) == 1                          # one thread waits, not one per request
+    finally:
+        answered.set()
+    opened[0].join(5)
+    assert client.get("/api/sidebar").json()["presets"]["downloads"] == 0
+    assert client.get("/api/downloads").json()["blocked"] is None
 
 
 def test_a_missing_folder_is_not_a_refusal(tmp_path):

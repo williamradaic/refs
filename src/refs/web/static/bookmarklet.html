@@ -262,46 +262,75 @@
         }, 1200);
       }
 
+      /* Does the refs window answer? Not if a popup blocker stopped it or the site's COOP cut the link. */
+      function windowReady() {
+        return new Promise(function (resolve) {
+          var tries = 0;
+          (function look() {
+            if (ready) return resolve(true);
+            if (!win || win.closed || ++tries > 30) return resolve(false);
+            setTimeout(look, 100);
+          })();
+        });
+      }
+
+      /* Channel 2: direct raw binary upload (immune to COOP & popup blockers; zero base64 overhead). Chrome
+         may first ask to allow local network access, and holds the upload until that is answered. */
+      function upload(pdfBuf, msg) {
+        var q = "?cid=" + encodeURIComponent(cid) +
+          "&url=" + encodeURIComponent(loc) +
+          "&doi=" + encodeURIComponent(meta.doi || "") +
+          "&title=" + encodeURIComponent((meta.title || "").slice(0, 160));
+        var asked = setTimeout(function () {
+          toast("waiting to send the PDF. If the browser asks whether this site may reach your local network, " +
+                "or other apps on this device, choose Allow.");
+        }, 2500);
+        return fetch(refs + "/api/capture-upload" + q, {
+          method: "POST",
+          headers: { "Content-Type": "application/pdf", "X-Refs-Token": token },
+          body: pdfBuf
+        }).then(function (r) {
+          if (!r.ok) throw new Error("upload " + r.status);
+          return r.json();
+        }).then(function (result) {
+          clearTimeout(asked);
+          sent = true;
+          postWin({ type: "refs-uploaded", cid: cid, result: result, meta: meta });
+          if (!win || toastEl) {
+            if (result.message) { toast("✓ " + result.message, "ok"); hideToast(4000); }
+            else { toast("PDF saved (" + (pdfBuf.byteLength / 1048576).toFixed(1) + " MB) — adding …"); pollToast(); }
+          }
+        }).catch(function () {
+          clearTimeout(asked);
+          if (win) hideToast(0);
+          /* The window may have answered meanwhile (immune to connect-src CSP). */
+          if (ready && win) {
+            sent = true;
+            postWin(msg, [pdfBuf]);
+          } else {
+            pendingPayload = { msg: msg, transfer: [pdfBuf] };
+            /* Channel 3: if popup never answers (COOP + CSP together), submit via multipart <form>. */
+            setTimeout(function () {
+              if (sent) return;
+              sent = true;
+              if (!submitFormFallback(pdfBuf) && !win) {
+                toast("could not hand PDF to refs (blocked by site policy)", "bad");
+                hideToast(6000);
+              }
+            }, 1600);
+          }
+        });
+      }
+
       if (!win) toast("reading PDF …");
       grabPdf().then(function (pdfBuf) {
         if (pdfBuf) {
-          /* Channel 1: direct raw binary upload (immune to COOP & popup blockers; zero base64 overhead). */
-          var q = "?cid=" + encodeURIComponent(cid) +
-            "&url=" + encodeURIComponent(loc) +
-            "&doi=" + encodeURIComponent(meta.doi || "") +
-            "&title=" + encodeURIComponent((meta.title || "").slice(0, 160));
-          return fetch(refs + "/api/capture-upload" + q, {
-            method: "POST",
-            headers: { "Content-Type": "application/pdf", "X-Refs-Token": token },
-            body: pdfBuf
-          }).then(function (r) {
-            if (!r.ok) throw new Error("upload " + r.status);
-            return r.json();
-          }).then(function (result) {
-            sent = true;
-            postWin({ type: "refs-uploaded", cid: cid, result: result, meta: meta });
-            if (!win) {
-              if (result.message) { toast("✓ " + result.message, "ok"); hideToast(4000); }
-              else { toast("PDF saved (" + (pdfBuf.byteLength / 1048576).toFixed(1) + " MB) — adding …"); pollToast(); }
-            }
-          }).catch(function () {
-            /* Channel 2: postMessage to popup (immune to connect-src CSP). */
-            var msg = { type: "refs-capture", cid: cid, token: token, url: loc, meta: meta, pdf: pdfBuf };
-            if (ready && win) {
-              sent = true;
-              postWin(msg, [pdfBuf]);
-            } else {
-              pendingPayload = { msg: msg, transfer: [pdfBuf] };
-              /* Channel 3: if popup never answers (COOP + CSP together), submit via multipart <form>. */
-              setTimeout(function () {
-                if (sent) return;
-                sent = true;
-                if (!submitFormFallback(pdfBuf) && !win) {
-                  toast("could not hand PDF to refs (blocked by site policy)", "bad");
-                  hideToast(6000);
-                }
-              }, 1600);
-            }
+          var msg = { type: "refs-capture", cid: cid, token: token, url: loc, meta: meta, pdf: pdfBuf };
+          return windowReady().then(function (answered) {
+            /* Channel 1: hand it to the refs window, which saves it. The page itself then never contacts
+               refs, so Chrome has no reason to ask about local network access. */
+            if (answered && postWin(msg, [pdfBuf])) { sent = true; return; }
+            return upload(pdfBuf, msg);
           });
         }
         /* No PDF fetched (e.g. paywalled landing page): hand metadata to capture window. */

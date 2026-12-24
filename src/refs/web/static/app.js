@@ -167,8 +167,12 @@ let layout = loadLayout();
 
 // --- sidebar -------------------------------------------------------------------
 
+let sidebarAgain = null;
 async function loadSidebar() {
   state.sidebar = await get("/api/sidebar");
+  // macOS is asking whether refs may read Downloads: look again until it is answered.
+  clearTimeout(sidebarAgain);
+  if (state.sidebar.presets.downloads === "waiting") sidebarAgain = setTimeout(loadSidebar, 5000);
   drawSidebar();
 }
 
@@ -254,7 +258,9 @@ function drawSidebar() {
   html += review("updates", "published", data.presets.updates ?? 0);
   html += review("renames", "renames", data.presets.renames);
   html += review("copies", "copies", data.presets.copies);
-  html += review("downloads", "downloads", data.presets.downloads);
+  html += data.presets.downloads === "waiting"
+    ? nav("downloads", "…", `data-view="downloads" title="waiting for macOS to open this folder"`)
+    : review("downloads", "downloads", data.presets.downloads);
   html += review("inbox", "inbox", data.presets.inbox);
   if (data.presets.unprocessed) html += nav("not identified", data.presets.unprocessed, `data-view="unprocessed"`);
   add("review", "Triage", html || `<div class="nav more"><span>nothing to decide</span><span class="n"></span></div>`);
@@ -2064,6 +2070,13 @@ async function showDownloads(token) {
     $("detail").innerHTML = "";
     return;
   }
+  if (data.blocked?.by === "waiting") {
+    $("count").textContent = "downloads";
+    $("list").innerHTML = blockedHtml([{ ...data.blocked, path: data.where }], data.program);
+    $("detail").innerHTML = "";
+    setTimeout(() => { if (token === listToken) showDownloads(token); }, 2000);
+    return;
+  }
   const papers = (i) => ["paper", "maybe"].includes(i.kind);
   const waiting = data.items.filter((i) => !i.in_refs);
   const shown = data.items.filter((i) => state.dlOthers || papers(i) || i.in_refs);
@@ -2083,7 +2096,7 @@ async function showDownloads(token) {
     <button class="act" data-dl-others="1">${state.dlOthers ? "hide the other PDFs" : `show ${hidden} other PDFs`}</button>
     ${had.length ? `<button class="act" data-dl-trash="*">trash the ${had.length} already in refs</button>` : ""}
   </div>`;
-  html += blockedHtml(data.blocked ? [data.blocked] : [], watchStatus?.program, { retry: false });
+  html += blockedHtml(data.blocked ? [data.blocked] : [], data.program, { retry: false });
   if (!shown.length && !data.blocked) html += `<div class="empty">no PDFs that look like papers in ${esc(data.folder)}.</div>`;
   for (const item of shown) {
     const can = takeable.has(item.name);
