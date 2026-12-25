@@ -7,7 +7,9 @@
 //
 // The page's CSS (css/panels.css) follows three attributes this file keeps on
 // <html>: data-window = wide | medium | small, and data-side and data-detail =
-// shown | hidden | over.
+// shown | hidden | over. The sidebar opens like the drawers of the early Mac OS X:
+// it slides out from under the list. The details, and what lies over the list,
+// come in from the window's edge.
 
 import { $ } from "./api.js";
 import { ICONS } from "./icons.js";
@@ -44,6 +46,7 @@ export const panelOver = (which) => arrange(size, kept, open)[which] === "over";
 
 function apply() {
   const root = document.documentElement, now = arrange(size, kept, open);
+  stopSliding();
   root.dataset.window = size;
   for (const which of ["side", "detail"]) {
     root.dataset[which] = now[which];
@@ -56,11 +59,83 @@ function apply() {
   document.dispatchEvent(new CustomEvent("refs:panels", { detail: now }));
 }
 
+// --- the slide ---------------------------------------------------------------------
+
+// The page takes its new layout at once, and only transforms move after that, from where
+// things were: laying the list out in every frame made the slide stutter.
+
+const FAST = "cubic-bezier(.2, .8, .2, 1)";      // most of the way at once, then a soft stop
+const OPENING = 170, CLOSING = 130;
+const TUCK = 28;      // how far the sidebar moves by itself while the list uncovers it
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+let sliding = [];     // the animations on the move
+let settle = null;    // what to do when they end
+
+function stopSliding() {
+  for (const animation of sliding) animation.cancel();
+  sliding = [];
+  settle?.();
+  settle = null;
+}
+
+// Where things are at this moment, also in the middle of a slide.
+function measure() {
+  const at = (id) => ($(id).getClientRects().length ? new DOMMatrix(getComputedStyle($(id)).transform).m41 : null);
+  const list = $("list").getBoundingClientRect();
+  return { left: list.left, right: list.right, side: at("side"), detail: at("detail"),
+           brand: document.querySelector(".brandbox").getBoundingClientRect().width,
+           shade: $("panelshade").getClientRects().length ? getComputedStyle($("panelshade")).opacity : 0 };
+}
+
+// Apply what changed, and slide there from where things are. A second press in the
+// middle of a slide turns it around.
+function applySliding() {
+  if (calm()) { apply(); return; }
+  const root = document.documentElement, from = measure();
+  const before = { side: root.dataset.side, detail: root.dataset.detail };
+  apply();
+  const to = measure(), now = arrange(size, kept, open);
+  // A panel on its way out stays on the page until the slide ends.
+  const moving = ["side", "detail"].filter((which) => (from[which] === null) !== (to[which] === null) || from[which]);
+  if (!moving.length) return;
+  const leaving = moving.filter((which) => to[which] === null);
+  const over = (which) => moving.includes(which) && [now[which], before[which]].includes("over");
+  root.dataset.sliding = moving.join(" ");
+  for (const which of leaving) if (over(which)) root.dataset[which] = "over";
+  settle = () => {
+    delete root.dataset.sliding;
+    root.style.removeProperty("--list-fill");
+    for (const which of leaving) root.dataset[which] = "hidden";
+  };
+
+  const duration = leaving.length === moving.length ? CLOSING : OPENING;
+  const slide = (el, start, end) => sliding.push(el.animate([start, end], { duration, easing: FAST, fill: "forwards" }));
+  const x = (px) => ({ transform: `translateX(${px}px)` });
+  for (const which of moving) {
+    const el = $(which);
+    const away = which === "detail" ? el.offsetWidth + 24 : over("side") ? -el.offsetWidth - 24 : TUCK;
+    const ends = [x(from[which] ?? away), x(to[which] ?? away)];
+    slide(el, ...ends);
+    if (which === "side" && over("side")) {
+      slide(document.querySelector(".menubar"), ...ends);
+      slide($("panelshade"), { opacity: from.shade }, { opacity: leaving.includes("side") ? 0 : 1 });
+    }
+    if (which === "detail" && over("detail")) slide($("closedetail"), ...ends);
+  }
+  const shift = from.left - to.left;
+  if (shift) slide($("list"), x(shift), x(0));
+  // Where the list was wider, its color goes on to the right until the panel is there.
+  root.style.setProperty("--list-fill", `${Math.max(0, from.right - to.right - shift)}px`);
+  if (from.brand !== to.brand) slide(document.querySelector(".brandbox"), { width: `${from.brand}px` }, { width: `${to.brand}px` });
+  const mine = sliding;
+  Promise.all(mine.map((animation) => animation.finished)).then(() => { if (sliding === mine) stopSliding(); }, () => {});
+}
+
 export function togglePanel(which) {
   ({ kept, open } = flipped(which, size, kept, open));
   try { localStorage.setItem(KEY, JSON.stringify(kept)); } catch {}
   if (which === "side" && size === "small" && open.side) open.detail = false;
-  apply();
+  applySliding();
   if (panelOver(which)) $(which)?.focus({ preventScroll: true });
 }
 
@@ -69,7 +144,7 @@ export function togglePanel(which) {
 export function revealDetails() {
   if (panelShows("detail")) return;
   open.detail = true;
-  apply();
+  applySliding();
 }
 
 // A paper was picked with a click or Enter. In a medium or small window that
@@ -85,7 +160,7 @@ export function pickedPaper() {
 export function closeOver() {
   if (!panelOver("side") && !panelOver("detail")) return false;
   open = { side: false, detail: false };
-  apply();
+  applySliding();
   return true;
 }
 
