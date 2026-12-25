@@ -14,7 +14,7 @@ Two kinds of membership:
 
 The registry, `<state>/collections.json`, describes collections: kind (course
 or project), term, a folder, whether that folder is shared with coauthors, a
-project .bib file. A collection does not have to be in the registry to have
+project .bib file, an icon and a color (looks.py). A collection does not have to be in the registry to have
 members (a Zotero collection, a course read off the folders); registering it
 only adds those details.
 """
@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import contexts, records
+from . import contexts, looks, records
 
 if TYPE_CHECKING:
     import sqlite3
@@ -102,6 +102,7 @@ def save(cfg: Config, registry: dict[str, dict]) -> None:
 def register(cfg: Config, name: str, *, kind: str | None = None, term: str | None = None,
              folder: str | None = None, shared: bool | None = None, bib_file: str | None = None,
              order: int | None = None, label: str | None = None,
+             icon: str | None = None, color: str | None = None,
              registry: dict[str, dict] | None = None) -> dict:
     """Add a collection to the registry, or update the details given for one.
 
@@ -109,7 +110,8 @@ def register(cfg: Config, name: str, *, kind: str | None = None, term: str | Non
     relative to the library (Dropbox) root. `order` and `label` place a part
     in its course's reading list ("03-demand-estimation-ii" -> 3, "Demand
     estimation II"); for a project, `order` is its place in the
-    sidebar. `registry` lets a caller register several and save once.
+    sidebar. `icon` and `color` are looks.py's names; "" goes back to the
+    default. `registry` lets a caller register several and save once.
     """
     own = registry is None
     registry = load(cfg) if own else registry
@@ -123,6 +125,12 @@ def register(cfg: Config, name: str, *, kind: str | None = None, term: str | Non
         if folder.startswith(("~", "/")) or ".." in folder.split("/"):
             raise Invalid("the folder is given relative to the library folder, e.g. phd/research/bets")
         folder = folder.strip("/")
+    try:
+        looks.check(icon, color)
+    except looks.Invalid as error:
+        raise Invalid(str(error)) from None
+    if (icon or color) and "/" in name:
+        raise Invalid(f"a part looks like the project or course it is in: set the look of #{name.split('/')[0]}")
     entry = registry.get(name) or {
         "kind": kind or guess_kind(name, registry), "term": None, "folder": None,
         "shared": False, "bib_file": None,
@@ -142,6 +150,11 @@ def register(cfg: Config, name: str, *, kind: str | None = None, term: str | Non
         entry["order"] = order
     if label is not None:
         entry["label"] = label or None
+    for key, value in (("icon", icon), ("color", color)):
+        if value:
+            entry[key] = value
+        elif value is not None:
+            entry.pop(key, None)
     registry[name] = entry
     if own:
         save(cfg, registry)
@@ -292,14 +305,16 @@ def change(cfg: Config, work_ids: list[str], name: str, *, add: bool = True) -> 
     return changed
 
 
-def rename(cfg: Config, old: str, new: str) -> int:
+def rename(cfg: Config, old: str, new: str, conn: sqlite3.Connection | None = None) -> int:
     """Rename a collection (and its sub-collections) everywhere. Returns works changed.
 
     Only explicit memberships follow; a folder-derived collection is renamed by
-    renaming its folder.
+    renaming its folder. With `conn`, every project keeps the look it had.
     """
     from . import works
 
+    if conn is not None:
+        settle_looks(cfg, conn)
     old, new = clean_name(old), clean_name(new)
     renamed = lambda n: new + n[len(old):] if matches(n, old) else n   # noqa: E731
     count = 0
@@ -334,6 +349,17 @@ def _ensure(cfg: Config, registry: dict[str, dict], name: str, derived: dict[str
     return registry[name]
 
 
+def _ready(cfg: Config, names: list[str], conn: sqlite3.Connection | None) -> tuple[dict, dict]:
+    """The registry and the folder-derived details, before placing or hiding
+    `names`. Registering a folder-derived project would make it the newest,
+    and so deal it another color: what the page shows now is saved first."""
+    if conn is None:
+        return load(cfg), {}
+    if any(name not in load(cfg) for name in names):
+        settle_looks(cfg, conn)
+    return load(cfg), derived_details(conn)
+
+
 # Which detail holds a place: `order` among the projects, `pinned` among the pins.
 PLACES = ("order", "pinned")
 
@@ -344,8 +370,8 @@ def arrange(cfg: Config, names: list[str], conn: sqlite3.Connection | None = Non
     field="pinned" among the pinned ones. Returns the cleaned names."""
     if field not in PLACES:
         raise Invalid(f"no such place: {field}")
-    registry, derived = load(cfg), derived_details(conn) if conn is not None else {}
     names = list(dict.fromkeys(clean_name(n) for n in names))
+    registry, derived = _ready(cfg, names, conn)
     for at, name in enumerate(names, start=1):
         _ensure(cfg, registry, name, derived)[field] = at
     save(cfg, registry)
@@ -368,8 +394,8 @@ def pin(cfg: Config, names: list[str], pinned: bool = True,
         conn: sqlite3.Connection | None = None) -> list[str]:
     """Pin collections (any course, project or part) at the top of the
     sidebar, after the ones pinned before; or unpin them."""
-    registry, derived = load(cfg), derived_details(conn) if conn is not None else {}
     names = list(dict.fromkeys(clean_name(n) for n in names))
+    registry, derived = _ready(cfg, names, conn)
     last = max((e.get("pinned") or 0 for e in registry.values()), default=0)
     changed = False
     for name in names:
@@ -389,8 +415,8 @@ def set_hidden(cfg: Config, names: list[str], hidden: bool = True,
                conn: sqlite3.Connection | None = None) -> list[str]:
     """Hide collections from the sidebar, or show them again. Their papers,
     memberships and search (#name) are untouched. Returns the cleaned names."""
-    registry, derived = load(cfg), derived_details(conn) if conn is not None else {}
     names = list(dict.fromkeys(clean_name(n) for n in names))
+    registry, derived = _ready(cfg, names, conn)
     changed = False
     for name in names:
         if hidden:
@@ -406,12 +432,48 @@ def set_hidden(cfg: Config, names: list[str], hidden: bool = True,
     return names
 
 
-def delete(cfg: Config, name: str) -> int:
+# --- Looks: icon and color (looks.py) ------------------------------------------------------
+
+def settle_looks(cfg: Config, conn: sqlite3.Connection) -> None:
+    """Save the look every project has now by default, before a change that
+    could deal the defaults anew (another project taking a color, a rename, a
+    delete). A project's color never changes unless you change it."""
+    registry, derived, changed = load(cfg), derived_details(conn), False
+    for row in listing(cfg, conn):
+        name = row["name"]
+        if "/" in name or row["kind"] == "course" or (row["icon_chosen"] and row["color_chosen"]):
+            continue
+        if name not in registry:
+            entry = _ensure(cfg, registry, name, derived)
+            if row["created_at"] is not None:                     # when it began, not now
+                entry["created"] = datetime.fromtimestamp(row["created_at"], timezone.utc).isoformat(timespec="seconds")
+        registry[name].update(icon=row["icon"], color=row["color"])
+        changed = True
+    if changed:
+        save(cfg, registry)
+
+
+def set_look(cfg: Config, name: str, conn: sqlite3.Connection, *,
+             icon: str | None = None, color: str | None = None) -> tuple[str, str]:
+    """Give a project or course an icon, a color, or both; "" goes back to the
+    default, None leaves it. Returns the (icon, color) it has now."""
+    name = clean_name(name)
+    settle_looks(cfg, conn)
+    registry = load(cfg)
+    details = {} if name in registry else derived_details(conn).get(name) or {}
+    register(cfg, name, kind=details.get("kind"), term=details.get("term"), icon=icon, color=color)
+    return next((r["icon"], r["color"]) for r in listing(cfg, conn) if r["name"] == name)
+
+
+def delete(cfg: Config, name: str, conn: sqlite3.Connection | None = None) -> int:
     """Forget a collection and its parts: the registry entries and every paper's
     explicit membership. Returns the number of papers taken out. Papers in it
-    because of their folder are untouched (and keep the name alive)."""
+    because of their folder are untouched (and keep the name alive). With
+    `conn`, the other projects keep the looks they had."""
     from . import works
 
+    if conn is not None:
+        settle_looks(cfg, conn)
     name = clean_name(name)
     count = 0
     for work_id, work in works.load_all_readonly(cfg).items():
@@ -434,6 +496,8 @@ def listing(cfg: Config, conn: sqlite3.Connection, all_works: dict | None = None
     folder, shared, bib_file, `works` (papers in it, sub-collections included),
     `own` (papers in it directly), `implicit` (true if it exists only
     because of folders, so it cannot be renamed or emptied from refs),
+    `icon` and `color` (looks.py; always given, with `icon_chosen` and
+    `color_chosen` false for a default),
     `from_folders` (some papers are in it by their folder), `hidden` (left
     out of the sidebar), `pinned` (its place among the pins) and two dates
     for sorting, `created_at` and `used_at`.
@@ -495,7 +559,9 @@ def listing(cfg: Config, conn: sqlite3.Connection, all_works: dict | None = None
             "order": entry.get("order"),
             "label": entry.get("label"),
             "registered": name in registry,
-            "implicit": name not in registry and bool(derived) and name not in explicit_names,
+            # Pinning, hiding or coloring it only notes that; it still exists only by its folder.
+            "implicit": bool(derived) and name not in explicit_names
+                        and not any(entry.get(k) for k in ("folder", "bib_file", "shared", "label")),
             # Some papers are in it because of their folder (a rename leaves those).
             "from_folders": bool(derived),
             "hidden": bool(entry.get("hidden")),
@@ -507,7 +573,13 @@ def listing(cfg: Config, conn: sqlite3.Connection, all_works: dict | None = None
             "used_at": max(filter(None, [_moment(entry.get("touched")), max(times, default=None)]), default=None),
             "works": len(inside),
             "own": len(members.get(name, set())),
+            "icon": entry.get("icon"),
+            "color": entry.get("color"),
         })
+    dealt = looks.deal(out)
+    for row in out:
+        row["icon_chosen"], row["color_chosen"] = bool(row["icon"]), bool(row["color"])
+        row["icon"], row["color"] = dealt[row["name"]]
     return out
 
 

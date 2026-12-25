@@ -846,7 +846,8 @@ def create_app(watch: bool = False) -> FastAPI:
         guard(x_refs)
         try:
             name = existing(name)
-            count = collection.delete(cfg, name)
+            with db() as conn:
+                count = collection.delete(cfg, name, conn)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
         with db() as conn:
@@ -863,6 +864,8 @@ def create_app(watch: bool = False) -> FastAPI:
                         shared: bool = Body(default=False, embed=True),
                         bib_file: str | None = Body(default=None, embed=True),
                         make_folder: bool = Body(default=False, embed=True),
+                        icon: str | None = Body(default=None, embed=True),
+                        color: str | None = Body(default=None, embed=True),
                         x_refs: str | None = Header(default=None)) -> dict:
         """A new collection (or new details for one): `refs project new` on the page."""
         guard(x_refs)
@@ -881,8 +884,11 @@ def create_app(watch: bool = False) -> FastAPI:
                 # watched folders, a place refs may write. Made before the
                 # collection is saved, so a refused folder saves nothing.
                 folder = organize.make_folder(cfg, folder, anywhere=shared)
+            with db() as conn:                 # the others keep their colors
+                collection.settle_looks(cfg, conn)
             entry = collection.register(cfg, name, kind=kind, term=term or "", folder=folder,
-                                        shared=shared, bib_file=(bib_file or "").strip())
+                                        shared=shared, bib_file=(bib_file or "").strip(),
+                                        icon=icon, color=color)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
         except organize.Refused as error:
@@ -891,6 +897,21 @@ def create_app(watch: bool = False) -> FastAPI:
         collections_moved()                    # a shared folder is watched from now on
         watched = bool(entry["folder"]) and cfg.is_watched(entry["folder"])
         return {"name": name, "entry": entry, "watched": watched}
+
+    @app.post("/api/collections/look")
+    def collections_look(name: str = Body(embed=True), icon: str | None = Body(default=None, embed=True),
+                         color: str | None = Body(default=None, embed=True),
+                         x_refs: str | None = Header(default=None)) -> dict:
+        """Give a project or course an icon, a color, or both (looks.py).
+        "" goes back to the default; one left out stays as it is."""
+        guard(x_refs)
+        try:
+            name = existing(name)
+            with db() as conn:
+                icon, color = collection.set_look(cfg, name, conn, icon=icon, color=color)
+        except collection.Invalid as error:
+            raise HTTPException(400, str(error))
+        return {"name": name, "icon": icon, "color": color}
 
     @app.post("/api/collections/arrange")
     def collections_arrange(names: list[str] = Body(embed=True), reset: bool = Body(default=False, embed=True),
@@ -948,7 +969,8 @@ def create_app(watch: bool = False) -> FastAPI:
             with db() as conn:
                 if any(collection.matches(c["name"], new) for c in collection.listing(cfg, conn)):
                     raise collection.Invalid(f"#{new} exists already")
-            count = collection.rename(cfg, old, new)
+            with db() as conn:
+                count = collection.rename(cfg, old, new, conn)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
         with db() as conn:
