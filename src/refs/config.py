@@ -82,9 +82,6 @@ DEFAULTS: dict = {
     # tried first, e.g. ["Classes/{term}/{course}", "Research/{name}"].
     "layout": "folders",
     "contexts": [],
-    # Folder names whose PDFs are course material (slides, handouts synced
-    # from a course website), not papers, whatever their names suggest.
-    "material_dirs": [],
     # Optional. Crossref and OpenAlex allow more requests per second to clients
     # that identify themselves with an email. Empty = send none.
     "contact_email": "",
@@ -180,7 +177,6 @@ class Config:
     bib_files: list[str] = field(default_factory=list)
     layout: str = "folders"
     contexts: list[str] = field(default_factory=list)
-    material_dirs: list[str] = field(default_factory=list)
     notes_folder: Path | None = None     # None = notes are off
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     fields: list[str] = field(default_factory=lambda: list(DEFAULTS["fields"]))
@@ -319,7 +315,6 @@ def _build(user: dict | None = None) -> Config:
         bib_files=list(settings["bib_files"]),
         layout=_choice(settings["layout"], "layout", set(contexts.PRESETS)),
         contexts=_rules(settings["contexts"]),
-        material_dirs=[str(name) for name in settings["material_dirs"]],
         notes_folder=_notes_folder(settings, user or {}),
         auto_process=_choice(settings["auto_process"], "auto_process", {"all", "dump", "none"}),
         embedding_model=str(settings["embedding_model"]),

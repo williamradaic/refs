@@ -15,6 +15,16 @@ from .config import Config
 
 LIBRARY_KINDS = {"paper", "book", "chapter"}
 
+# Kinds that refs used to tell apart. Read records that have one are left as they
+# are (support for coursework may want it: docs/roadmap.md) and count as "other".
+RETIRED_KINDS = {"slides", "syllabus", "notes", "problem-set"}
+
+
+def kind_of(reading: dict) -> str | None:
+    """The kind of document a saved reading says a PDF is."""
+    kind = reading.get("kind")
+    return "other" if kind in RETIRED_KINDS else kind
+
 # Stat-validated cache of raw JSON text for read/work files: path -> ((ino, size, mtime_ns), text).
 # Keying on inode + size + mtime_ns guarantees instant invalidation whenever a file is rewritten
 # (atomic replace creates a new inode) or edited externally, while avoiding repeated disk reads.

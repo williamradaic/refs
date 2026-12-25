@@ -73,7 +73,7 @@ def test_where_the_notes_are(cfg, text, folder):
 
 
 def test_layout_and_rules_are_checked_when_loading(tmp_path, monkeypatch, cfg):
-    assert (cfg.layout, cfg.contexts, cfg.material_dirs) == ("folders", [], [])
+    assert (cfg.layout, cfg.contexts) == ("folders", [])
     settings = tmp_path / "config.toml"
     monkeypatch.setenv("REFS_CONFIG", str(settings))
     settings.write_text('layout = "phd"\ncontexts = ["Classes/{term}/{course}"]\n')

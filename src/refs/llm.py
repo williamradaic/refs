@@ -47,8 +47,7 @@ def _reading_models() -> tuple[type, type]:
         class Reading(BaseModel):
             """One document, as read off its opening pages."""
 
-            kind: Literal["paper", "book", "chapter", "slides", "syllabus", "notes",
-                          "problem-set", "report", "appendix", "other"]
+            kind: Literal["paper", "book", "chapter", "report", "appendix", "other"]
             title: Optional[str]
             appendix_to: Optional[str]
             authors: list[Author]
@@ -107,12 +106,11 @@ article itself.
 Fields:
 - kind: "paper" (journal article, working paper, job market paper, preprint), \
 "book" (a whole book or several chapters of one), "chapter" (one chapter of an \
-edited volume or handbook), "slides" (lecture or talk slides), "syllabus" (syllabus \
-or reading list), "notes" (lecture notes, handouts, section notes), "problem-set" \
-(problem sets, exams, solutions), "report" (policy or industry report, referee \
+edited volume or handbook), "report" (policy or industry report, referee \
 report, memo), "appendix" (an online appendix, supplement or supplementary material \
 issued as a document of its own; a paper that merely ends with its appendices is a \
-"paper"), "other" (forms, letters, anything else).
+"paper"), "other" (anything else: slides, syllabi and reading \
+lists, lecture notes, handouts, problem sets, exams, forms, letters).
 - title: the document's title as printed, in normal capitalisation (convert ALL \
 CAPS), including any subtitle.
 - appendix_to: only for kind "appendix", the title of the paper it belongs to, as \

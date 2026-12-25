@@ -418,7 +418,6 @@ const BAR = {
       ...["Overview", "Note", "Highlights", "Record"].map((label, n) => ({ label, key: String(n + 1), radio: true,
         on: tabs && detailTab === n + 1, off: !tabs, run: press(String(n + 1)) })),
       SEP,
-      { label: "Course material", key: "m", on: state.scope === "all", run: press("m") },
       { label: "Columns", sub: columnItems },
       SEP,
       { label: "Appearance", sub: appearanceItems },

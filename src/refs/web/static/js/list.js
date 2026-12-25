@@ -55,7 +55,7 @@ export async function search(keepId = null, ask = "off") {
   // The typed query goes first, so a leading "?" (always ask the AI) stays leading.
   if (state.query) parts.unshift(parts.pop());
   const url = `/api/search?q=${encodeURIComponent(parts.join(" "))}&view=${state.view}` +
-    `&scope=${state.scope}&ask=${ask}`;
+    `&ask=${ask}`;
   const controller = new AbortController();
   searchAbort = controller;
   // Asking the AI takes a few seconds: say so if the answer is slow to come.

@@ -56,7 +56,7 @@ function copiesInShort(item) {
 export async function showTriage(token, only) {
   const want = (kind) => !only || only === kind;
   const [review, renames, copies] = await Promise.all([
-    want("review") ? get(`/api/search?q=&view=review&scope=${state.scope}&ask=off`) : null,
+    want("review") ? get(`/api/search?q=&view=review&ask=off`) : null,
     want("rename") ? get("/api/renames") : null,
     want("copies") ? get("/api/copies") : null,
   ]);
