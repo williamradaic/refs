@@ -1,0 +1,21 @@
+/* The Keyboard shortcuts and Search filters windows (js/shortcuts.js). */
+.keycolumns { columns: 3; column-gap: 28px; }
+.filtercolumns { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; }
+.keycolumns section, .filtercolumns section { break-inside: avoid; margin: 0 0 16px; }
+.keycolumns h3, .filtercolumns h3 {
+  margin: 0 0 6px; font: 500 10.5px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dim);
+}
+.keylist, .filterlist { display: grid; gap: 4px 10px; align-items: center; margin: 0; }
+.keylist { grid-template-columns: 52px minmax(0, 1fr); }
+.filterlist { grid-template-columns: max-content minmax(0, 1fr); }
+.keylist dt { display: flex; align-items: center; gap: 3px; white-space: nowrap; color: var(--dim); }
+.keylist dd, .filterlist dd { margin: 0; }
+.filterlist dd { color: var(--dim); }
+.filterlist .sign { font: 12px/20px var(--mono); }
+.filter {
+  padding: 0; border: 0; background: none; color: var(--fg); font: 12px/20px var(--mono); cursor: pointer;
+}
+.filter:hover { text-decoration: underline; }
+.sheetnote { margin: 0 0 16px; color: var(--dim); }
+@media (max-width: 860px) { .keycolumns { columns: 2; } }
+@media (max-width: 560px) { .keycolumns { columns: 1; } .filtercolumns { grid-template-columns: 1fr; } }

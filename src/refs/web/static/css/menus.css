@@ -1,0 +1,45 @@
+/* Menus: the menu bar, every menu that drops or pops up (js/menu.js), and the
+   split buttons that open one. The surface is a small raised card: a light line
+   along its top edge, a soft one along its bottom, a quiet shadow. */
+
+.menusurface {
+  position: fixed; z-index: 60; box-sizing: border-box;
+  min-width: 200px; max-width: min(320px, calc(100vw - 8px)); max-height: calc(100vh - 8px);
+  overflow-y: auto; padding: 4px; outline: 0;
+  color: var(--fg); background: var(--mbg);
+  border: 1px solid var(--edge); border-radius: 8px;
+  box-shadow: inset 0 1px 0 var(--mhi), inset 0 -1px 0 var(--mlo), var(--msh);
+  font: 500 13px/16px var(--sans); user-select: none; -webkit-user-select: none;
+}
+.mtitle {
+  max-width: 256px; padding: 3px 8px 5px; font: 12px/16px var(--mono); color: var(--dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mitem {
+  display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px;
+  border-radius: 4px; white-space: nowrap; cursor: default;
+}
+.mlabel { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mkey { margin-left: 18px; font: 11px/16px var(--mono); color: var(--dim); }
+.mkey svg { display: block; }
+.mcheck { flex: none; width: 14px; font: 700 11px/16px var(--mono); }
+.mdot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.micon { flex: none; width: 14px; display: grid; place-items: center; }
+.mitem.danger, .mitem.danger .mkey { color: var(--bad); }
+.mitem.off { color: var(--dim); opacity: .6; }
+.mitem.at { background: var(--mhot); color: var(--mhotfg); }
+.mitem.at .mkey { color: inherit; }
+.mitem.danger.at { background: var(--mbad); color: var(--mbadfg); }
+.msep { height: 2px; margin: 3px 8px 4px; background: linear-gradient(var(--msep) 50%, var(--mhi) 50%); }
+
+/* The menu bar's titles. */
+.menubar { display: flex; flex: none; }
+.menubar .mb {
+  height: 24px; padding: 0 7px; border: 0; border-radius: 5px; background: none;
+  color: var(--fg); font: 500 13px/16px var(--sans); cursor: default;
+}
+.menubar .mb[aria-expanded="true"] { background: var(--mhot); color: var(--mhotfg); }
+
+@media (forced-colors: active) {
+  .mitem.at, .menubar .mb[aria-expanded="true"] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+}
