@@ -27,6 +27,6 @@ export const GLYPH = { verified: "■", confirmed: "▣", imported: "◆", extra
   "needs-review": "!", "no-file": "□", classified: "·" };
 
 // Retractions and corrections (notices.py): the tag in the list, and in words.
-export const NOTICE_TAG = { retracted: "RETRACTED", concern: "CONCERN", corrected: "corrected" };
+export const NOTICE_TAG = { retracted: "Retracted", concern: "Concern", corrected: "Corrected" };
 const NOTICE_WORDS = { retracted: "retracted", concern: "under an expression of concern", corrected: "corrected" };
 export const noticeText = (n) => NOTICE_WORDS[n.kind] + (n.date ? ` ${n.date}` : "");

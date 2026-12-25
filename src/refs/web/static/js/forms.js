@@ -23,7 +23,7 @@ export function openForm({ onSubmit = null, className = "", ...first }) {
   let done, value = null;
   const closed = new Promise((resolve) => { done = resolve; });
   const el = openDialog({
-    title: first.title, width: first.width ?? 440, className: `form ${className}`.trim(),
+    title: first.title, width: first.width ?? 440, className: `asking ${className}`.trim(),
     body: `<form id="${id}" novalidate></form>`, foot: " ", onClose: () => done(value),
   });
   const form = el.querySelector("form"), foot = el.querySelector(".dialog-foot");

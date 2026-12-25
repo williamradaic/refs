@@ -1,17 +1,15 @@
 // Several papers ticked at once: the marks and the actions on all of them.
 
 import { rereadPdfs } from "./actions.js";
-import { $, esc, post, say } from "./api.js";
-import { collect, openAddTo, openMoveTo } from "./pickers.js";
-import { renderDetail } from "./detail.js";
+import { $, post, say } from "./api.js";
 import { drawKeys } from "./keys.js";
-import { authorsShort, search } from "./list.js";
+import { drawBar, search } from "./list.js";
+import { collect, openAddTo, openMoveTo } from "./pickers.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 
 // --- batch selection ------------------------------------------------------------------
-// Marked rows (state.marked) get one set of actions in the detail pane: file
-// to… / copy to… a folder (a new one too), queue, mark read.
+// Marked rows (state.marked) get one set of actions, in the bar over the list (list.js topBar).
 
 export function markRow(i, on) {
   const item = state.items[i];
@@ -23,7 +21,7 @@ export function paintMarks() {
   for (const row of $("list").querySelectorAll(".row")) {
     row.classList.toggle("mk", state.marked.has(state.items[Number(row.dataset.i)]?.id));
   }
-  renderDetail();
+  drawBar();
   drawKeys();
 }
 export function clearMarks() { state.marked.clear(); paintMarks(); }
@@ -35,35 +33,6 @@ export function primaryPath(item) {
   const locs = item.locations ?? [];
   const inDump = (l) => l.path === state.dump || l.path.startsWith(state.dump + "/");
   return (locs.find(inDump) ?? locs.find((l) => l.context === state.context) ?? locs[0])?.path ?? null;
-}
-
-export function renderBatch() {
-  const items = [...state.marked.values()];
-  const withPdf = items.filter(primaryPath);
-  const colBib = state.collection && state.collectionInfo?.[state.collection]?.bib_file;
-  let html = `<h1>${items.length} selected</h1>
-    <p class="where">⌘-click or <kbd>x</kbd> adds or removes a row, ⇧-click a range, <kbd>esc</kbd> clears.
-    The selection stays while you search, so you can gather papers from several searches.</p>
-    <div class="acts" style="margin-top:6px">
-      <button class="act" data-batch="collect">add to collection…</button>
-      ${state.collection ? `<button class="act" data-batch="uncollect">take out of #${esc(state.collection)}</button>` : ""}
-      ${colBib ? `<button class="act" data-batch="append-bib">append to #${esc(state.collection)} .bib</button>` : ""}
-      <button class="act" data-batch="queue">queue all</button>
-      <button class="act" data-batch="read">mark read</button>
-      <button class="act" data-batch="reread" ${withPdf.length ? "" : "disabled"}
-        title="Re-scan selected PDFs with the AI and refresh registry metadata">re-read pdfs${withPdf.length && withPdf.length < items.length ? ` (${withPdf.length})` : ""}</button>
-      <button class="act" data-batch="clear">clear</button>
-    </div>`;
-  html += `<div class="label">Selected</div>`;
-  for (const item of items) {
-    const path = primaryPath(item);
-    const who = item.authors?.length ? `${authorsShort(item.authors)} (${item.year ?? "n.d."}) ` : "";
-    html += `<div class="loc"><div>${esc(who + (item.title ?? path?.split("/").pop() ?? ""))}</div>
-      <div class="path">${esc(item.collections?.length ? item.collections.map((c) => "#" + c).join(" ") : (path ? "in library" : "no pdf"))}</div></div>`;
-  }
-  $("detail").innerHTML = html;
-  $("detail").dataset.bibtex = "";
-  state.currentWork = null;
 }
 
 export async function batchAct(name) {

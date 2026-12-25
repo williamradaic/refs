@@ -1,13 +1,14 @@
 // The list's columns: what each shows, their order, widths and sort, and the pane dividers.
 
 import { $, esc } from "./api.js";
+import { MARKS } from "./icons.js";
 import { authorsShort, renderList, sortItems } from "./list.js";
+import { inCell } from "./projects.js";
 import { GLYPH, NOTICE_TAG, noticeText, state } from "./state.js";
-import { aiName } from "./activity.js";
 
 // --- columns ---------------------------------------------------------------------
-// Each column knows its header label, default width (in characters; null = takes
-// the remaining space), how to sort, and what to show.
+// Each column knows its header label, default width (in pixels; null = takes the
+// remaining space), how to sort, and what to show.
 export const last = "￿";      // sorts after every real string: empty values go to the end
 // Sort orders for the two glyph columns, as text so every key compares alike.
 // Reading: the queue (in queue order), then started, read, unread.
@@ -16,84 +17,110 @@ const READ_RANK = { reading: "1", skimmed: "2", read: "3", unread: "4" };
 const STATUS_RANK = { confirmed: 0, verified: 1, imported: 2, extracted: 3, "needs-review": 4,
   "no-file": 5, confidential: 6, classified: 7 };
 export const COLUMNS = {
-  rd:      { label: "◐",       width: 1,  fixed: true, align: "center",
+  rd:      { label: "", name: "reading", width: 32, fixed: true, align: "center",
              sort: (i) => (i.queued ? (i.queue_priority === "next" ? "00" : "01") + i.queued : READ_RANK[i.read_status] ?? "9"),
              cell: (i) => {
-               const status = i.read_status;
-               const how = i.read_source === "detected" ? " (from your markup)" : "";
+               const status = i.read_status, how = i.read_source === "detected" ? ", from your marks in the PDF" : "";
                if (i.queued) {
-                 const star = i.queue_priority === "next";
-                 const tip = `${star ? "up next · " : ""}queued${status !== "unread" ? `, ${status}` : ""}${i.queue_note ? `: ${i.queue_note}` : ""}`;
-                 return `<span class="rd q" title="${esc(tip)}">${star ? "★" : "▸"}</span>`;
+                 const tip = [i.queue_priority === "next" ? "Up next" : "Queued", status !== "unread" && status, i.queue_note].filter(Boolean).join(", ");
+                 return `<span class="rd${i.queue_priority === "next" ? " next" : ""}" title="${esc(tip)}">${MARKS.queued}</span>`;
                }
-               if (status === "reading") return `<span class="rd" title="reading${how}">◐</span>`;
-               if (status === "skimmed") return `<span class="rd" title="skimmed">◔</span>`;
-               if (status === "read") return `<span class="rd done" title="read${how}">●</span>`;
-               return `<span class="rd"></span>`; } },
-  st:      { label: "■",       width: 1,  fixed: true, align: "center",
+               return status && status !== "unread"
+                 ? `<span class="rd" title="${esc(status[0].toUpperCase() + status.slice(1) + how)}">${MARKS[status] ?? ""}</span>` : `<span class="rd"></span>`; } },
+  st:      { label: "", name: "record status", width: 32,  fixed: true, align: "center",
              sort: (i) => STATUS_RANK[i.status] ?? 8,
              // A record in good order (verified, confirmed) gets no mark: the column
              // shows only what wants a look. The tooltip still names the status.
              cell: (i) => { const st = i.status ?? "classified";
                const quiet = st === "verified" || st === "confirmed";
                return `<span class="st ${st}" title="${st}">${quiet ? "" : GLYPH[st] ?? "·"}</span>`; } },
-  nt:      { label: "✎",       width: 2,  fixed: true, align: "center",
+  nt:      { label: "", name: "notes and highlights", width: 32,  fixed: true, align: "center",
              sort: (i) => (i.has_note ? "0" : i.marks ? "1" : "2"),
              cell: (i) => {
-               const bits = [];
-               if (i.has_note) bits.push("has reading note");
-               if (i.marks) bits.push(`${i.marks} marks on ${i.marked_pages}p`);
-               if (!bits.length) return `<span class="nt"></span>`;
-               const glyph = i.has_note ? "✎" : "·";
-               return `<span class="nt${i.has_note ? " has" : ""}" title="${esc(bits.join(" · "))}">${glyph}</span>`; } },
-  authors: { label: "authors", width: 20, cls: "au", sort: (i) => (i.authors?.[0] ?? last).toLowerCase(),
+               const bits = [i.has_note && "Has a note", i.marks && `${i.marks} marks on ${i.marked_pages} pages`].filter(Boolean);
+               return `<span class="nt" title="${esc(bits.join(", "))}">${i.has_note ? "✎" : i.marks ? "·" : ""}</span>`; } },
+  authors: { label: "Authors", width: 172, cls: "au", sort: (i) => (i.authors?.[0] ?? last).toLowerCase(),
              text: (i) => authorsShort(i.authors) },
-  year:    { label: "year",    width: 5,  cls: "yr", align: "right", sort: (i) => i.year ?? 0, text: (i) => i.year ?? "" },
-  title:   { label: "title",   width: null, cls: "ti", sort: (i) => (i.title ?? last).toLowerCase(),
+  year:    { label: "Year",    width: 48,  cls: "yr", align: "right", sort: (i) => i.year ?? 0, text: (i) => i.year ?? "" },
+  title:   { label: "Title",   width: null, cls: "ti", sort: (i) => (i.title ?? last).toLowerCase(),
              cell: (i) => {
                const text = i.title ?? i.locations[0]?.path.split("/").pop() ?? "";
-               const showQueueHint = (state.view === "queue" || state.collectionFilter === "queued") && (i.queue_note || i.queue_for);
-               const hint = showQueueHint
-                 ? `<span class="qhint">— ${esc([i.queue_note, i.queue_for && `#${i.queue_for}`].filter(Boolean).join(" · "))}</span>`
-                 : i.why ? `<span class="qhint">✦ ${esc(i.why)}</span>` : "";
-               const extra = i.has_appendix ? `<span class="apx" title="has an appendix (A opens it)">+appendix</span>` : "";
-               const worst = i.notices?.[0];
-               const flag = worst ? `<span class="ntc ${worst.kind}" title="${esc(noticeText(worst))} (from Crossref)">${NOTICE_TAG[worst.kind]}</span>` : "";
-               return `<span class="ti left">${flag}${esc(text)}${extra}${hint}</span>`; } },
-  abbr:    { label: "journal", width: 9,  cls: "ab", sort: (i) => (i.abbr ?? i.venue_label ?? last).toLowerCase(),
+               const queue = (state.view === "queue" || state.collectionFilter === "queued") && (i.queue_note || i.queue_for);
+               const hint = queue ? [i.queue_note, i.queue_for && `#${i.queue_for}`].filter(Boolean).join(", ") : i.why ?? "";
+               return `<span class="ti${i.title ? "" : " file"}" title="${esc(text)}">${flags(i)}${markWords(text)}${
+                 hint ? `<span class="hint">${esc(hint)}</span>` : ""}</span>`; } },
+  abbr:    { label: "Journal", width: 80,  cls: "ab", sort: (i) => (i.abbr ?? i.venue_label ?? last).toLowerCase(),
              text: (i) => i.abbr ?? i.venue_label ?? "" },
-  venue:   { label: "publication", name: "publication", width: 22, cls: "ve",
+  // Where it belongs: the first project or course by name, the others by icon. In a project
+  // with parts, the part.
+  in:      { label: "In", name: "projects and courses", width: 164, cls: "in",
+             sort: (i) => (partOf(i) ?? i.collections?.[0] ?? last).toLowerCase(),
+             cell: (i) => `<span class="in">${hasParts() ? esc(partOf(i) ?? "") : inCell(others(i))}</span>` },
+  venue:   { label: "Publication", width: 168, cls: "ve",
              sort: (i) => (i.venue_label ?? last).toLowerCase(), text: (i) => i.venue_label ?? "" },
-  read_at: { label: "read",    name: "last read", width: 10, cls: "da",
-             sort: (i) => i.read_at ?? "", text: (i) => i.read_at ?? "" },
-  added:   { label: "added",    width: 10, cls: "da", sort: (i) => i.added_at ?? -Infinity,
-             text: (i) => i.added ?? "" },
-  modified: { label: "modified", width: 10, cls: "da", sort: (i) => i.modified_at ?? -Infinity,
-             text: (i) => i.modified ?? "" },
-  in_refs: { label: "in refs", name: "added to refs", width: 10, cls: "da", sort: (i) => i.in_refs_at ?? -Infinity,
-             text: (i) => i.in_refs ?? "" },
+  read_at: { label: "Read",    name: "last read", width: 72, cls: "da", align: "right",
+             sort: (i) => i.read_at ?? "", text: (i) => dayShort(i.read_at) },
+  added:   { label: "Added",    width: 72, cls: "da", align: "right", sort: (i) => i.added_at ?? -Infinity,
+             text: (i) => dayShort(i.added) },
+  modified: { label: "Modified", width: 88, cls: "da", align: "right", sort: (i) => i.modified_at ?? -Infinity,
+             text: (i) => dayShort(i.modified) },
+  in_refs: { label: "In refs", name: "added to refs", width: 80, cls: "da", align: "right", sort: (i) => i.in_refs_at ?? -Infinity,
+             text: (i) => dayShort(i.in_refs) },
 };
-// How a search result was found: = your words, ≈ meaning, ✦ the AI's pick.
-// Only listed while you search with words (visibleColumns); sorting by it is
-// the search's own ranking.
-COLUMNS.mt = { label: "≈", name: "how it matched", width: 1, fixed: true, align: "center",
-  sort: (i) => state.raw?.indexOf(i) ?? 0,
-  cell: (i) => {
-    const [glyph, tip] = i.why ? ["✦", `${aiName()}: ${i.why}`]
-      : i.match === "meaning" ? ["≈", "found by meaning: none of your words is in it"]
-      : i.match === "both" ? ["=", "matched your words, and by meaning"]
-      : i.match === "words" ? ["=", "matched your words"] : ["", ""];
-    return `<span class="mt${i.why ? " ai" : ""}" title="${esc(tip)}">${glyph}</span>`; } };
+
+// A day in a column: the month and day this year, the year and month before.
+const thisYear = String(new Date().getFullYear());
+export const dayShort = (iso) => (!iso ? "" : iso.startsWith(thisYear) ? iso.slice(5, 10) : iso.slice(0, 7));
+
+// The part of the shown collection a paper is in ("mortgages" of household-debt/mortgages).
+export function partOf(item) {
+  const name = state.collection && (item.collections ?? []).find((n) => n.startsWith(state.collection + "/"));
+  return name ? state.collectionInfo?.[name]?.label ?? name.slice(state.collection.length + 1) : null;
+}
+export const hasParts = () => Boolean(state.collection)
+  && Object.keys(state.collectionInfo ?? {}).some((n) => n.startsWith(state.collection + "/"));
+// Its collections, without the one being shown (the heading says that one), and without a
+// collection when one of its parts is there too.
+const others = (item) => (item.collections ?? []).filter((n) => n !== state.collection
+  && !item.collections.some((m) => m.startsWith(n + "/")));
+
+// What the title says before itself: a retraction, a record to check, no PDF. The status
+// column, when shown, has the last two.
+function flags(item) {
+  const worst = item.notices?.[0], words = [];
+  if (worst) words.push([worst.kind === "corrected" ? "" : "bad", NOTICE_TAG[worst.kind], `${noticeText(worst)}, from Crossref`]);
+  if (layout.hidden.includes("st")) {
+    if (item.status === "needs-review") words.push(["bad", "Check", "The PDF and the best registry match disagree"]);
+    if (!item.locations?.length && state.view !== "wanted") words.push(["", "No PDF", "refs has the record, but no PDF"]);
+  }
+  if (item.has_appendix) words.push(["", "+ App.", "Has an appendix: A opens it"]);
+  return words.map(([kind, word, tip]) => `<span class="flag ${kind}" title="${esc(tip)}">${esc(word)}</span>`).join("");
+}
+
+// The words of the search, marked where they are in a title: whole words that hold the stem of
+// a typed one ("attention" marks "Inattentive").
+let stems = null, stemsOf = null;
+function markWords(text) {
+  if (stemsOf !== state.query) {
+    stemsOf = state.query;
+    const typed = searchWords() ? state.query.toLowerCase().split(/[\s"?]+/).filter((w) => w.length > 2 && !/[:#]/.test(w)) : [];
+    stems = typed.length ? new RegExp(`[\\p{L}\\p{N}]*(?:${typed.map((w) =>
+      (w.length > 6 ? w.replace(/(ations?|ions?|ives?|ings?|ness|ment|ed|es|s|e)$/, "") : w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})[\\p{L}\\p{N}]*`, "giu") : null;
+  }
+  if (!stems) return esc(text);
+  let html = "", at = 0;
+  for (const hit of text.matchAll(stems)) {
+    html += esc(text.slice(at, hit.index)) + `<mark>${esc(hit[0])}</mark>`;
+    at = hit.index + hit[0].length;
+  }
+  return html + esc(text.slice(at));
+}
 // Words typed in the search bar (not just filters such as #220a or year:2019):
 // then the list is ranked by match, not sorted.
 export const searchWords = () => state.query.split(/\s+/).some((w) => w && !w.includes(":") && !w.startsWith("#") && w !== "?");
-COLUMNS.st.name = "status"; COLUMNS.abbr.name = "journal (abbreviated when known)";
-COLUMNS.rd.name = "queue / reading"; COLUMNS.nt.name = "notes & highlights";
-export const DEFAULT_LAYOUT = { order: ["rd", "st", "nt", "authors", "year", "title", "abbr", "venue", "read_at", "added", "in_refs", "modified"],
-  hidden: ["venue", "read_at", "in_refs", "modified"], widths: {}, sort: null, side: null, detail: null, v: 2 };
-// Columns hidden by default since layout version 2. A layout saved before it
-// takes them on once; any the user shows again afterwards stay shown.
-const HIDDEN_SINCE_V2 = ["venue", "in_refs", "modified"];
+COLUMNS.abbr.name = "journal";
+export const DEFAULT_LAYOUT = { order: ["rd", "st", "nt", "authors", "year", "title", "abbr", "venue", "in", "read_at", "added", "in_refs", "modified"],
+  hidden: ["st", "nt", "venue", "read_at", "in_refs", "modified"], widths: {}, sort: null, side: null, detail: null, v: 3 };
 
 // Column order, widths, sort and pane sizes are remembered in this browser.
 function loadLayout() {
@@ -109,9 +136,13 @@ function loadLayout() {
         const before = DEFAULT_LAYOUT.order.slice(0, at).reverse().find((x) => order.includes(x));
         order.splice(before ? order.indexOf(before) + 1 : 0, 0, id);
       });
-      const hidden = saved.hidden ?? [];
-      if ((saved.v ?? 1) < 2) hidden.push(...HIDDEN_SINCE_V2.filter((id) => !hidden.includes(id)));
-      return { ...DEFAULT_LAYOUT, ...saved, order, hidden, v: 2 };
+      // Before version 3 widths were in characters, and the marks had columns of their own:
+      // such a layout keeps its order and what it hides, and takes the rest from here.
+      if ((saved.v ?? 1) < 3) {
+        const hidden = [...new Set([...(saved.hidden ?? []), ...DEFAULT_LAYOUT.hidden])];
+        return { ...structuredClone(DEFAULT_LAYOUT), order, hidden, sort: COLUMNS[saved.sort?.col] ? saved.sort : null };
+      }
+      return { ...DEFAULT_LAYOUT, ...saved, order, hidden: saved.hidden ?? [] };
     }
   } catch {}
   return structuredClone(DEFAULT_LAYOUT);
@@ -122,30 +153,19 @@ export function saveLayout() {
 export function applyLayout() {
   const root = document.documentElement.style;
   root.setProperty("--cols", visibleColumns().map((id) => COLUMNS[id].width === null
-    ? "minmax(30ch, 1fr)"
+    ? "minmax(160px, 1fr)"
     // A fixed column ignores any width saved for it earlier.
-    : `${COLUMNS[id].fixed ? COLUMNS[id].width : layout.widths[id] ?? COLUMNS[id].width}ch`).join(" "));
+    : `${COLUMNS[id].fixed ? COLUMNS[id].width : layout.widths[id] ?? COLUMNS[id].width}px`).join(" "));
   if (layout.side) root.setProperty("--side-w", `${layout.side}px`);
   if (layout.detail) root.setProperty("--detail-w", `${layout.detail}px`);
 }
-export const visibleColumns = () => [...(searchWords() ? ["mt"] : []),
-  ...layout.order.filter((id) => id !== "mt" && !layout.hidden.includes(id))];
+export const visibleColumns = () => layout.order.filter((id) => !layout.hidden.includes(id));
 export let layout = loadLayout();
 
 // --- header: click to sort, drag to reorder, drag the edge to resize ---------------
 
 let resizing = null;      // { id, startX, startWidth } while a column edge is dragged
 let draggedColumn = null;
-export const charWidth = (() => {              // width of one character, to convert pixels to ch
-  const probe = document.createElement("span");
-  probe.textContent = "0000000000";
-  probe.style.cssText = "position:absolute;visibility:hidden;font:inherit";
-  document.body.appendChild(probe);
-  const width = probe.getBoundingClientRect().width / 10;
-  probe.remove();
-  return width || 8;
-})();
-
 $("list").addEventListener("click", (event) => {
   const head = event.target.closest(".hc");
   if (!head || event.target.closest(".grip")) return;
@@ -171,7 +191,9 @@ $("list").addEventListener("pointerdown", (event) => {
   if (!grip) return;
   event.preventDefault();
   const id = grip.dataset.col;
-  resizing = { id, startX: event.clientX, startWidth: layout.widths[id] ?? COLUMNS[id].width };
+  const order = visibleColumns();
+  resizing = { id, startX: event.clientX, startWidth: layout.widths[id] ?? COLUMNS[id].width,
+               way: order.indexOf(id) > order.indexOf("title") ? -1 : 1 };
   document.body.classList.add("dragging");
 });
 $("list").addEventListener("dragstart", (event) => {
@@ -199,7 +221,7 @@ $("list").addEventListener("drop", (event) => {
 export function renderColumnMenu() {
   $("colmenu").innerHTML = layout.order.map((id) => {
     const shown = !layout.hidden.includes(id);
-    const name = COLUMNS[id].name ?? COLUMNS[id].label;
+    const name = COLUMNS[id].name ?? COLUMNS[id].label.toLowerCase();
     return `<div data-col="${id}" class="${shown ? "" : "off"}">[${shown ? "x" : " "}] ${esc(name)}</div>`;
   }).join("");
 }
@@ -234,13 +256,15 @@ for (const divider of document.querySelectorAll(".split")) {
 }
 window.addEventListener("pointermove", (event) => {
   if (resizing) {
-    const delta = (event.clientX - resizing.startX) / charWidth;
-    layout.widths[resizing.id] = Math.max(1, Math.round(resizing.startWidth + delta));
+    // A column after the title grows to the left: its grip is on that side.
+    const delta = (event.clientX - resizing.startX) * resizing.way;
+    layout.widths[resizing.id] = Math.max(40, Math.round(resizing.startWidth + delta));
     applyLayout();
   } else if (splitting) {
     const box = document.querySelector("main").getBoundingClientRect();
     const width = splitting === "side" ? event.clientX - box.left : box.right - event.clientX;
-    layout[splitting] = Math.round(Math.max(120, Math.min(box.width * 0.6, width)));
+    const [least, most] = splitting === "side" ? [150, 400] : [300, box.width * 0.6];
+    layout[splitting] = Math.round(Math.max(least, Math.min(most, width - 8)));
     applyLayout();
   }
 });

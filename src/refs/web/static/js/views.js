@@ -2,11 +2,13 @@
 
 import { follow, openAddPaper } from "./adding.js";
 import { $, post, say } from "./api.js";
+import { batchAct } from "./batch.js";
 import { renderDetail } from "./detail.js";
 import { dlCount, showDownloads, trashDownloads } from "./downloads.js";
 import { openImport } from "./importer.js";
 import { showInbox } from "./inbox.js";
 import { listToken, renderList, search, sortItems } from "./list.js";
+import { openPopup } from "./menus.js";
 import { askBringMarks, trashCopy } from "./questions.js";
 import { pushHash } from "./router.js";
 import { showSettings } from "./settings.js";
@@ -66,6 +68,8 @@ $("detail").addEventListener("click", (event) => {
 async function reviewClick(event) {
   const el = event.target.closest("button");
   if (!el) return;
+  if (el.dataset.batch) { batchAct(el.dataset.batch); return; }
+  if (el.dataset.popup) { openPopup(el.dataset.popup, el); return; }
   if (el.dataset.cfilter) {
     state.collectionFilter = el.dataset.cfilter;
     state.raw = filterCollectionItems(state.collectionAll ?? [], state.collectionFilter);
