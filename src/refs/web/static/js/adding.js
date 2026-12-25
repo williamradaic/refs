@@ -3,6 +3,7 @@
 
 import { esc, get, post } from "./api.js";
 import { uploadAppendices } from "./appendices.js";
+import { APP } from "./brand.js";
 import { dialogOpen } from "./dialog.js";
 import { button, cancelButton, chooser, openForm } from "./forms.js";
 import { openPaper } from "./go.js";
@@ -72,7 +73,7 @@ export function openAddPaper({ thing = "", collections = null, queue = false } =
     title: "Add a paper", width: 480, className: "add",
     body: `<input class="field mono" name="thing" value="${esc(thing)}" autofocus autocomplete="off" spellcheck="false"
         aria-label="What to add" placeholder="A link, DOI, arXiv id or NBER number">
-      <div class="row"><span class="label">Put it in</span><div class="grow">${projectChips(into)}</div></div>
+      <div class="stack"><span>Put it in</span><div>${projectChips(into)}</div></div>
       <label class="check"><input type="checkbox" name="queue"${queue ? " checked" : ""}> Put it on the queue</label>
       <p class="hint">You can also drop PDFs anywhere on the window, or paste a link into it.</p>
       <input type="file" accept=".pdf,application/pdf" multiple hidden>`,
@@ -138,7 +139,7 @@ export async function addFiles(files, { queue = false, collections = [] } = {}) 
 // `failed(why)` says a failure another way. Resolves to whether it worked.
 export async function follow(start, label, { verb = "adding", keepId = null, collections = [], failed = null } = {}) {
   const doing = `${verb[0].toUpperCase()}${verb.slice(1)} ${label}`;
-  const bad = failed ?? ((why) => sayBad(why || `${doing} did not work, and refs does not say why.`));
+  const bad = failed ?? ((why) => sayBad(why || `${doing} did not work, and ${APP} does not say why.`));
   let ok = false;
   try {
     const begun = await start;
@@ -146,7 +147,7 @@ export async function follow(start, label, { verb = "adding", keepId = null, col
       say(sentence(begun.message), 9000);
       ok = true;
     } else if (!begun.job) {
-      bad(sentence(typeof begun.detail === "string" ? begun.detail : "") || "refs could not start.");
+      bad(sentence(typeof begun.detail === "string" ? begun.detail : "") || `${APP} could not start.`);
       return false;
     } else {
       for (;;) {
@@ -162,7 +163,7 @@ export async function follow(start, label, { verb = "adding", keepId = null, col
       }
     }
   } catch {
-    sayBad(`refs stopped answering while ${verb} ${label}.${
+    sayBad(`${APP} stopped answering while ${verb} ${label}.${
       verb === "adding" ? ` If the PDF was saved, it is in ${state.dump}.` : ""}`);
   }
   loadSidebar();
@@ -174,7 +175,7 @@ function sayAdded(job, collections) {
   const { work } = job;
   if (!work) { say(sentence(job.message) || "Done.", 12000); return; }
   const into = collections.length ? ` to ${collections.join(", ")}` : "";
-  const problem = !work.has_pdf ? " No free PDF was found; add one when you have it." : work.review ? " Check its details: refs is not sure of them." : "";
+  const problem = !work.has_pdf ? " No free PDF was found; add one when you have it." : work.review ? ` Check its details: ${APP} is not sure of them.` : "";
   say(`Added ${work.label}${into}.${problem}`, 12000, { tone: problem ? "warn" : "ok",
     actions: [{ label: "Show", run: () => openPaper(work.id) }] });
 }
@@ -230,7 +231,7 @@ export function wireAdding() {
     const files = [...event.dataTransfer.files], { collection } = state;
     const pdfs = files.filter((f) => /\.pdf$/i.test(f.name));
     const list = files.find((f) => /\.(bib|ris)$/i.test(f.name));
-    if (!pdfs.length && !list) { say("refs takes PDFs, and .bib or RIS files.", 6000, { tone: "warn" }); return; }
+    if (!pdfs.length && !list) { say(`${APP} takes PDFs, and .bib or RIS files.`, 6000, { tone: "warn" }); return; }
     if (pdfs.length && state.currentWork && event.target.closest?.("#appendices")) {
       uploadAppendices(pdfs, state.currentWork.id);
       return;

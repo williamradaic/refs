@@ -14,15 +14,6 @@
 .label::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 #side .label { padding-left: 2ch; }
 
-/* --- folders refs may not read --- */
-/* Folders macOS will not let refs read (js/access.js). */
-.blocked { margin: 10px 2ch 10px 1ch; padding: 8px 2ch; border-left: 2px solid var(--bad); max-width: 90ch; }
-.blocked.waiting { border-left-color: var(--accent); }
-.blocked p { margin: 0 0 6px; }
-.blocked .bad { color: var(--bad); }
-.blocked .where { color: var(--dim); }
-.blocked .path { overflow-wrap: anywhere; user-select: all; }
-
 /* --- pieces used everywhere --- */
 .path { color: var(--dim); overflow-wrap: anywhere; }
 .acts { display: flex; flex-wrap: wrap; gap: 0 2ch; }
@@ -30,17 +21,6 @@
 .act:hover { text-decoration: underline; }
 .act:focus-visible, #q:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 .badge { color: var(--dim); }
-
-/* The edit form: labels in a narrow column, fields as underlined inputs. */
-.edit { margin-top: 8px; padding: 8px 0 4px; border-top: 1px solid var(--line); }
-.edit label { display: grid; grid-template-columns: 9ch 1fr; column-gap: 1ch; align-items: baseline; }
-.edit label span { color: var(--dim); }
-.edit input, .edit select {
-  font: inherit; color: var(--fg); background: none; min-width: 0;
-  border: 0; border-bottom: 1px solid var(--line); padding: 1px 0; outline: 0; border-radius: 0;
-}
-.edit input:focus, .edit select:focus { border-bottom-color: var(--accent); }
-.edit .acts { margin-top: 8px; }
 
 dialog {
   background: var(--bg); color: var(--fg); border: 1px solid var(--fg);
@@ -57,16 +37,6 @@ dialog pre { margin: 0; font: inherit; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .row, .nav { transition: background-color 60ms linear; }
-}
-
-/* Dropping a PDF anywhere on the window adds it: show a frame while dragging. */
-body.dropping::after {
-  content: "drop the PDF to add it";
-  position: fixed; inset: 10px; z-index: 10;
-  display: grid; place-items: center;
-  border: 1px dashed var(--accent); color: var(--accent);
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  font-size: 15px; letter-spacing: .08em; pointer-events: none;
 }
 
 /* The columns menu: a plain list of [x] toggles under its button. */
@@ -122,31 +92,11 @@ details.kept > summary { cursor: pointer; }
 .do-merge, .do-keep { color: var(--link); }
 .copy .path { overflow-wrap: anywhere; }
 .copy .acts { flex-wrap: nowrap; }
-.picker .pick { width: 100%; margin-top: 4px; font: inherit; color: var(--fg); background: transparent;
-                border: 0; border-bottom: 1px solid var(--line); outline: 0; padding: 2px 0; }
-.picker .pick:focus { border-bottom-color: var(--accent); }
-.picker .choice { color: var(--link); cursor: pointer; overflow-wrap: anywhere; }
-.picker .choice:hover > span, .picker .choice.new:hover { text-decoration: underline; }
-/* The choice Enter takes (moved with ↑/↓), and the "+" for a new folder inside one. */
-.picker .choice { display: flex; gap: 1ch; align-items: baseline; padding-left: 1ch; border-left: 2px solid transparent; }
-.picker .choice > span { flex: 1; }
-.picker .choice.at { border-left-color: var(--accent); background: var(--sel); }
-.picker .choice.new { color: var(--link); }
-.picker .choice .inside { visibility: hidden; padding: 0 .6ch; }
-/* The collection box (app.js openCollectionPicker): same look as the folder box. */
-.picker .opt { display: flex; gap: 1ch; align-items: baseline; padding-left: 1ch; cursor: pointer;
-               color: var(--link); border-left: 2px solid transparent; overflow-wrap: anywhere; }
-.picker .opt > span:first-child { flex: 1; }
-.picker .opt:hover > span:first-child, .picker .opt.new:hover { text-decoration: underline; }
-.picker .opt.at { border-left-color: var(--accent); background: var(--sel); }
-.picker .opt.new { color: var(--link); }
-.edit .tickline input { accent-color: var(--accent); margin: 0 1ch 0 0; }
 #detail .chips .tag { cursor: pointer; }
 /* A copy's marks (annotations.py): ⚑ when it has marks the library copy lacks. */
 .loc .marks { color: var(--dim); font-size: 12px; }
 .loc .marks.flagged { color: var(--warn); }
 .loc .marks .act { margin-left: 1ch; }
-.picker .choice:hover .inside, .picker .choice.at .inside { visibility: visible; }
 #detail code { color: var(--fg); }
 
 /* The AI's reason for ranking the selected paper (search answered by ask.py). */
@@ -161,11 +111,11 @@ details.kept > summary { cursor: pointer; }
 .setting .help, .setting .bad { grid-column: 2; margin: 2px 0 0; color: var(--dim); font-size: 12px; }
 .setting .bad, .bar .bad, #detail .bad { color: var(--bad); }
 .setting.has-bad .name { color: var(--bad); }
-.setting input, .setting select, #ob-ai, #ob-subject, #detail .adder input {
+.setting input, .setting select, #detail .adder input {
   font: inherit; color: var(--fg); background: none; min-width: 0; flex: 1 1 24ch;
   border: 0; border-bottom: 1px solid var(--line); padding: 1px 0; outline: 0; border-radius: 0;
 }
-.setting input:focus, .setting select:focus, #ob-ai:focus, #ob-subject:focus, #detail .adder input:focus { border-bottom-color: var(--accent); }
+.setting input:focus, .setting select:focus, #detail .adder input:focus { border-bottom-color: var(--accent); }
 .setting select { flex: 0 1 auto; max-width: 100%; }
 .setting input[type="checkbox"] { flex: none; accent-color: var(--accent); margin: 0 1ch 0 0; }
 .adder { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 2ch; width: 100%; }
@@ -179,71 +129,6 @@ details.kept > summary { cursor: pointer; }
   .setting .name { color: var(--dim); }
   .setting .help, .setting .bad { grid-column: 1; }
 }
-
-/* --- first run (app.js, onboarding): one question per screen, over the panes --- */
-#onboard { position: absolute; inset: 0; z-index: 5; background: var(--bg); overflow-y: auto; }
-.ob-page { max-width: 76ch; margin: 0 auto; padding: 28px 2ch 48px; }
-.ob-page h1 { font-size: 16px; font-weight: 700; margin: 8px 0 10px; }
-.ob-page p { margin: 0 0 10px; }
-.ob-page .where, .ob-page .badge { color: var(--dim); }
-.ob-page .bad { color: var(--bad); }
-.ob-page a { color: var(--link); }
-.ob-dots { color: var(--faint); letter-spacing: 0.4ch; font-size: 18px; line-height: 1; }
-.ob-dots .on { color: var(--accent); }
-.ob-choices { display: grid; gap: 3px; margin: 10px 0; }
-.ob-choices label { cursor: pointer; overflow-wrap: anywhere; }
-.ob-choices input, .ob-row input { accent-color: var(--accent); margin: 0 1ch 0 0; }
-.ob-tree { margin: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
-           padding: 4px 0; max-height: 52vh; overflow-y: auto; }
-.ob-row { display: flex; align-items: baseline; gap: 0.5ch; }
-.ob-row label { flex: 1; cursor: pointer; overflow-wrap: anywhere; }
-.ob-row .n { color: var(--dim); font-variant-numeric: tabular-nums; }
-.ob-row.dim label { color: var(--faint); }
-.ob-fold { width: 2ch; text-align: center; }
-.ob-sum { color: var(--accent); }
-.ob-nav { display: flex; gap: 3ch; margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
-.ob-nav .primary { font-weight: 700; }
-.ob-page .adder input { font: inherit; color: var(--fg); background: none; flex: 1 1 30ch; min-width: 0;
-  border: 0; border-bottom: 1px solid var(--line); padding: 1px 0; outline: 0; }
-.ob-page .adder input:focus { border-bottom-color: var(--accent); }
-.ob-bar { height: 3px; background: var(--line); margin: 6px 0 12px; }
-.ob-bar span { display: block; height: 100%; background: var(--ok); transition: width 0.4s; }
-.ob-list { padding-left: 2ch; margin: 6px 0; }
-.ob-list li { margin: 3px 0; }
-
-/* --- the folder watcher (app.js renderWatch) ---------------------------------------- */
-header { position: relative; }
-.watch { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.watch .dot { color: var(--ok); }
-.watch.off .dot { color: var(--faint); }
-.watch.busy { color: var(--accent); }
-.watch.busy .dot { color: var(--accent); }
-/* A thin bar along the header's bottom edge while a pass runs. Without a count
-   (indexing, filing) it is a moving stripe instead of a fill. */
-.watchbar { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; overflow: hidden; }
-.watchbar span { display: block; height: 100%; background: var(--ok); transition: width 0.6s; }
-.watchbar.unknown span { width: 30% !important; }
-@media (prefers-reduced-motion: no-preference) {
-  .watchbar.unknown span { animation: sweep 1.4s ease-in-out infinite; }
-}
-@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
-.watchpanel { width: min(76ch, calc(100vw - 4ch)); padding: 8px 2ch; cursor: default;
-              max-height: 70vh; overflow-y: auto; white-space: normal; }
-.watchpanel div { padding: 0; cursor: default; white-space: normal; }
-.watchpanel div:hover { background: none; }
-.watchpanel .label { margin-top: 10px; }
-.watchpanel .label:first-child { margin-top: 0; }
-.watchpanel .now { overflow-wrap: anywhere; }
-.watchpanel .path { color: var(--dim); overflow-wrap: anywhere; }
-.watchpanel .ob-bar { margin: 6px 0 4px; }
-.wlog { display: grid; grid-template-columns: 6ch 10ch minmax(0, 1fr); column-gap: 1ch; }
-.wlog > span { padding: 1px 0; overflow-wrap: anywhere; }
-.wlog .t { color: var(--faint); font-variant-numeric: tabular-nums; }
-.wlog .read { color: var(--ok); }
-.wlog .review { color: var(--warn); }
-.wlog .failed { color: var(--bad); }
-.wlog .skipped, .wlog .scan { color: var(--dim); }
-.wlog .sub { color: var(--dim); font-size: 12px; }
 
 /* --- context menus: same look as the columns menu, at the pointer --- */
 .ctx {
@@ -304,23 +189,12 @@ header { position: relative; }
   .sbrow > :nth-child(n+4) { display: none; }
 }
 
-/* --- published updates & batch import -------------------------------------------------- */
+/* --- published updates -------------------------------------------------- */
 .updgrid {
   display: grid; grid-template-columns: 7ch minmax(0, 1fr); gap: 2px 1ch;
   padding: 2px 2ch 4px 4ch; font-size: 12px;
 }
 .updpub { color: var(--ok); overflow-wrap: anywhere; }
-.impwrap { padding: 4px 2ch 3em 2ch; }
-.imp-area { min-height: 8lh; max-height: 32vh; font-size: 12px; }
-.imp-inline {
-  background: none; border: 0; border-bottom: 1px solid var(--line);
-  color: var(--fg); font: inherit; outline: 0; width: 18ch; padding: 0 2px;
-}
-.imp-inline:focus { border-bottom-color: var(--accent); }
-.imp-ok { color: var(--ok); }
-.imp-accent { color: var(--accent); }
-.imp-warn { color: var(--warn); }
-.imp-bad { color: var(--bad); }
 .danger-act { color: var(--bad); }
 
 /* --- the menu bar ------------------------------------------------------------------- */

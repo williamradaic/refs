@@ -48,9 +48,6 @@ footer { display: flex; justify-content: flex-start; align-items: center; gap: 1
 .keys { display: flex; align-items: center; gap: 16px; }
 .keys > span { display: inline-flex; align-items: center; gap: 4px; }
 footer .count { order: 9; margin-left: auto; color: var(--dim); }
-.message { color: var(--fg); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
-.message:empty, .notice:empty { display: none; }
-.notice { display: inline-flex; align-items: center; gap: 8px; color: var(--fg); }
 
 @media (prefers-reduced-motion: no-preference) {
   .btn, .icon-btn, .seg > button { transition: background-color 60ms linear; }

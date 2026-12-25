@@ -4,6 +4,7 @@
 
 import { esc, get, post, termRank } from "./api.js";
 import { ask, NOT_ANSWERING } from "./ask.js";
+import { APP } from "./brand.js";
 import { renderDetail } from "./detail.js";
 import { button, cancelButton, chooser, openForm } from "./forms.js";
 import { goTo } from "./go.js";
@@ -65,7 +66,7 @@ export async function openFolderPicker({ title, ok, hint, onPick }) {
     input, box: it.find(".choices"),
     rows: (typed) => folderRows(folders, pdfs, typed),
     empty: (typed) => (loading ? "Loading your folders …"
-      : typed.includes("/") ? "refs cannot make that folder: a name cannot have spaces or start with a dot."
+      : typed.includes("/") ? `${APP} cannot make that folder: a name cannot have spaces or start with a dot.`
       : "No folder has these words. For a new one, type its path with a /."),
   });
   // Double-click: this one. Tab: a new folder inside the one that is selected.
@@ -103,7 +104,7 @@ export async function fileTo(paths, folder, mode = "move", create = false) {
   const result = await post("/api/file-many", { paths, folder, mode, create });
   if (result.detail) return result.detail;
   const { done, refused } = result;
-  if (!done.length) return `Nothing was ${copy ? "copied" : "moved"}: ${refused[0]?.why ?? "refs does not say why"}.`;
+  if (!done.length) return `Nothing was ${copy ? "copied" : "moved"}: ${refused[0]?.why ?? `${APP} does not say why`}.`;
   // Papers in the selection that moved now live at their new path (a later copy needs it).
   if (!copy) {
     const moved = new Map(done.map((d) => [d.from, d.to]));

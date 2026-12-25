@@ -16,7 +16,7 @@ import { state } from "./state.js";
 
 const button = (what, label, main = false) => `<button type="button" class="btn${main ? " main" : ""}" data-empty="${what}">${label}</button>`;
 
-function screen({ title, text = "", buttons = "", says = "", drop = false }) {
+export function screen({ title, text = "", buttons = "", says = "", drop = false }) {
   return `<div class="empty-screen${drop ? " drop" : ""}"><div>${says ? helper(says) : ""}<h2>${esc(title)}</h2>${
     text ? `<p class="dim">${text}</p>` : ""}${buttons ? `<div class="buttons">${buttons}</div>` : ""}</div></div>`;
 }

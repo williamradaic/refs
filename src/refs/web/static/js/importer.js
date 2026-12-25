@@ -9,6 +9,7 @@ import { goTo } from "./go.js";
 import { say } from "./messages.js";
 import { state } from "./state.js";
 import { aiPerPdf } from "./activity.js";
+import { APP } from "./brand.js";
 import { count } from "./words.js";
 
 // Kept while the page is open, so a window closed by mistake loses nothing.
@@ -41,10 +42,9 @@ export async function openImportFile(file, project = "") {
 function paste(it) {
   it.fill({
     title: "Import a list", width: 640,
-    body: `<p>Paste a .bib or RIS file, one DOI or link per line, or a syllabus. refs checks it against your library first.</p>
+    body: `<p>Paste a .bib or RIS file, one DOI or link per line, or a syllabus. ${APP} checks it against your library first.</p>
       <textarea class="field" name="text" rows="9" autofocus spellcheck="false" aria-label="The list"></textarea>
-      <div class="labeled"><span>Into</span><div>${projectChips(list.into ? [list.into] : [])}</div></div>
-      <div class="ticks">
+      <div class="pair"><div class="stack"><span>Into</span><div>${projectChips(list.into ? [list.into] : [])}</div></div><div>
         <label class="check"><input type="checkbox" name="pdfs"${list.pdfs ? " checked" : ""}> Get open-access PDFs</label>
         <label class="check"><input type="checkbox" name="queue"${list.queue ? " checked" : ""}> Put them on the queue</label>
         <label class="check"><input type="checkbox" name="free"${list.free ? " checked" : ""}> <span>Read free-form text with the AI
@@ -81,7 +81,7 @@ function paste(it) {
       const found = await post("/api/import/preview", { text: list.text, use_llm: list.free, resolve_online: true });
       if (!it.el.open) return;                              // closed meanwhile
       if (found.detail || !found.items.length) {
-        it.fail(found.detail ?? `refs found no references in that text.${
+        it.fail(found.detail ?? `${APP} found no references in that text.${
           list.free ? "" : " For a syllabus, tick “Read free-form text with the AI”."}`);
       } else {
         list.found = found;
@@ -99,7 +99,7 @@ function paste(it) {
 // --- step 2: what was found --------------------------------------------------------------
 
 const usable = (entry) => entry.status !== "unresolved";
-const FOUND = { existing: ["In refs", "dim"], new_oa: ["Open PDF", "ok"], new_stub: ["No free PDF", "warn"], unresolved: ["Not found", "bad"] };
+const FOUND = { existing: [`In ${APP}`, "dim"], new_oa: ["Open PDF", "ok"], new_stub: ["No free PDF", "warn"], unresolved: ["Not found", "bad"] };
 
 function row(entry) {
   const [word, tone] = FOUND[entry.status] ?? [entry.status, "dim"];
@@ -114,7 +114,7 @@ function row(entry) {
 
 function check(it) {
   const { items, counts: c, trouble, unasked } = list.found, fresh = c.new_oa + c.new_stub;
-  const parts = [c.existing && `${c.existing} ${c.existing === 1 ? "is" : "are"} already in refs`,
+  const parts = [c.existing && `${c.existing} ${c.existing === 1 ? "is" : "are"} already in ${APP}`,
     fresh && `${fresh} ${fresh === 1 ? "is" : "are"} new`, c.unresolved && `${c.unresolved} ${c.unresolved === 1 ? "was" : "were"} not found`].filter(Boolean);
   const listed = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
   const starred = items.some((i) => i.note || i.checked === false);
@@ -124,7 +124,7 @@ function check(it) {
       ${trouble?.length ? `<p class="warn">${count(unasked, "entry", "entries")} could not be looked up: ${esc(trouble.join("; "))}.
         Import them as your file has them, or go back and check the list again later.</p>` : ""}
       <div class="entries">${items.map(row).join("")}</div>
-      <p class="dim">${list.into && c.existing ? `Papers already in refs are only added to ${esc(list.into)}. ` : c.existing ? "Papers already in refs stay as they are. " : ""}${
+      <p class="dim">${list.into && c.existing ? `Papers already in ${APP} are only added to ${esc(list.into)}. ` : c.existing ? `Papers already in ${APP} stay as they are. ` : ""}${
         c.new_stub ? "Papers without a free PDF are listed under “No PDF yet”. " : ""}${starred ? "Point at a * to see what to check." : ""}</p>`,
     lead: button("Back", { attrs: "data-back" }) + button("Choose none", { attrs: "data-all" }),
     foot: cancelButton + button("Import", { main: true, key: "⏎" }),
@@ -165,7 +165,7 @@ async function commit(it, chosen) {
   state.collectionList = null;
   const { created, tagged, oa_queued: pdfs } = answer;
   const said = [created && `Added ${count(created, "new paper")}${into ? ` to ${into}` : ""}.`,
-    tagged && (into ? `${count(tagged, "paper")} already in refs ${tagged === 1 ? "is" : "are"} in ${into} now.` : `${count(tagged, "paper")} ${tagged === 1 ? "was" : "were"} already in refs.`),
+    tagged && (into ? `${count(tagged, "paper")} already in ${APP} ${tagged === 1 ? "is" : "are"} in ${into} now.` : `${count(tagged, "paper")} ${tagged === 1 ? "was" : "were"} already in ${APP}.`),
     pdfs && `Getting ${count(pdfs, "open PDF")} …`].filter(Boolean).join(" ") || "Nothing new to import.";
   await goTo(into ? { collection: into } : {});
   say(said, 10000);

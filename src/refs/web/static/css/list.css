@@ -8,7 +8,6 @@
 .listbar h1 { margin: 0; font: 600 16px/24px var(--sans); }
 .listbar strong { font-weight: 600; }
 .listbar > .space { flex: 1; }
-.listbar .picker:not(:empty) { flex-basis: 100%; }
 .listbar .seg > button { flex: none; }
 
 /* --- rows --- */

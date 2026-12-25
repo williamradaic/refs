@@ -3,6 +3,7 @@
 
 import { post } from "./api.js";
 import { ask, askText } from "./ask.js";
+import { APP } from "./brand.js";
 import { search } from "./list.js";
 import { say, sayBad } from "./messages.js";
 import { loadSidebar, markSidebar } from "./sidebar.js";
@@ -30,7 +31,7 @@ export async function removePapers(items) {
   const back = one ? "If you drag the PDF back, its notes, projects and reading history come back too."
     : "If you drag them back, their notes, projects and reading history come back too.";
   if (!await ask({
-    title: one ? "Remove this paper from refs?" : `Remove ${papers.length} papers from refs?`,
+    title: one ? `Remove this paper from ${APP}?` : `Remove ${papers.length} papers from ${APP}?`,
     subject: one ? { title: one.title || one.citekey, sub: byline(one) } : null,
     body: !files ? `${one ? "It has" : "They have"} no PDF, so nothing goes to the Trash. Adding ${one ? "it" : "them"} again starts over.`
       : `${one && files === 1 ? "Its PDF moves" : one ? `Its ${files} PDFs move` : `Their ${count(files, "PDF")} ${files === 1 ? "moves" : "move"}`} to the Trash. ${back}`,
@@ -54,7 +55,7 @@ export async function trashCopy(path) {
   const others = (item?.locations ?? []).map((l) => l.path).filter((p) => p !== path);
   if (!await ask({
     title: "Move this copy to the Trash?", files: [path],
-    body: others.length ? `refs keeps the copy in ${others[0].slice(0, others[0].lastIndexOf("/"))}.` : "",
+    body: others.length ? `${APP} keeps the copy in ${others[0].slice(0, others[0].lastIndexOf("/"))}.` : "",
     ok: "Move to Trash", danger: true })) return;
   const answer = await post("/api/trash", { path });
   if (answer.detail) { sayBad(answer.detail); return; }
@@ -77,7 +78,7 @@ export async function mergePapers(keep, dropId) {
 // Highlights and comments made in another copy, drawn into the one refs keeps.
 export const askBringMarks = (path) => ask({
   title: "Bring in the marks from this copy?", files: [path],
-  body: "Its highlights and comments are added to the copy in your library. refs keeps that copy as it was, too. A mark deleted in one copy is not deleted in the other.",
+  body: `Its highlights and comments are added to the copy in your library. ${APP} keeps that copy as it was, too. A mark deleted in one copy is not deleted in the other.`,
   ok: "Bring them in" });
 
 // Reading PDFs again. Resolves to null (no), or { clear }: whether your own edits go.
@@ -98,7 +99,7 @@ export async function trashFromDownloads(names) {
   const one = names.length === 1;
   return ask({ title: one ? "Move this PDF from Downloads to the Trash?" : `Move ${names.length} PDFs from Downloads to the Trash?`,
     files: names.slice(0, 6).concat(names.length > 6 ? [`and ${names.length - 6} more`] : []),
-    body: `refs has the same ${one ? "file" : "files"}, so nothing is lost.`, ok: "Move to Trash", danger: true });
+    body: `${APP} has the same ${one ? "file" : "files"}, so nothing is lost.`, ok: "Move to Trash", danger: true });
 }
 
 // --- projects and courses ------------------------------------------------------------------

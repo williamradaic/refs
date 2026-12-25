@@ -5,9 +5,10 @@
 //   const name = await askText({ title: "Rename bets", label: "New name", value: "bets" });
 
 import { esc } from "./api.js";
+import { APP } from "./brand.js";
 import { button, cancelButton, openForm } from "./forms.js";
 
-export const NOT_ANSWERING = "refs is not answering. Nothing was changed.";
+export const NOT_ANSWERING = `${APP} is not answering. Nothing was changed.`;
 
 const paragraphs = (body) => [body].flat().filter(Boolean).map((text) => `<p>${esc(text)}</p>`).join("");
 
