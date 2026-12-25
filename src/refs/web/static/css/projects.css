@@ -1,1 +1,97 @@
-/* Projects and courses: colors, icons, their windows. */
+/* Projects and courses: their colors, and what shows them (js/projects.js).
+
+   A project keeps its color in every theme; only light and dark windows have
+   tones of their own. --pc is the color of an icon and of the progress bar,
+   --pct that of the title: the same, except that a light shade's title is
+   drawn darker in light windows, so it can be read. Both follow the page's
+   `color-scheme`. Names and order are COLORS in looks.py; tests/test_looks.py
+   checks them, and the contrast. */
+
+[class*="pc-"] {
+  --pc: light-dark(var(--pl), var(--pd));
+  --pct: light-dark(var(--pt, var(--pl)), var(--pd));
+}
+.pc-gray { --pc: var(--dim); --pct: var(--fg); }
+
+.pc-red-light { --pl: #ee644b; --pt: #cb442c; --pd: #fbb9ab; }
+.pc-red { --pl: #b9432e; --pd: #f28b78; }
+.pc-red-dark { --pl: #842514; --pd: #cc6452; }
+.pc-orange-light { --pl: #e37126; --pt: #ba5401; --pd: #fecdac; }
+.pc-orange { --pl: #b8560f; --pd: #ff9d52; }
+.pc-orange-dark { --pl: #833800; --pd: #ce6c02; }
+.pc-amber-light { --pl: #bb8723; --pt: #976900; --pd: #f4d59c; }
+.pc-amber { --pl: #96690a; --pd: #e2b14a; }
+.pc-amber-dark { --pl: #684700; --pd: #b18204; }
+.pc-lime-light { --pl: #809a2f; --pt: #637b00; --pd: #d1e4a4; }
+.pc-lime { --pl: #586d03; --pd: #acc85b; }
+.pc-lime-dark { --pl: #384700; --pd: #7e9919; }
+.pc-green-light { --pl: #679f45; --pt: #498025; --pd: #bdeeae; }
+.pc-green { --pl: #4a7a2c; --pd: #86d56c; }
+.pc-green-dark { --pl: #2c5311; --pd: #54a535; }
+.pc-teal-light { --pl: #30a099; --pt: #047f79; --pd: #9eeed4; }
+.pc-teal { --pl: #0d7a74; --pd: #39d7b0; }
+.pc-teal-dark { --pl: #00524d; --pd: #09a483; }
+.pc-cyan-light { --pl: #369cbb; --pt: #067d9a; --pd: #a4e9ea; }
+.pc-cyan { --pl: #006c86; --pd: #4fd0d3; }
+.pc-cyan-dark { --pl: #004557; --pd: #0b9fa2; }
+.pc-blue-light { --pl: #3394ed; --pt: #0275ca; --pd: #a2d9fa; }
+.pc-blue { --pl: #0065b0; --pd: #5cbcf0; }
+.pc-blue-dark { --pl: #004175; --pd: #178dc1; }
+.pc-indigo-light { --pl: #7e84fe; --pt: #6258fd; --pd: #c2ccfe; }
+.pc-indigo { --pl: #4434c4; --pd: #9aa8ff; }
+.pc-indigo-dark { --pl: #280e89; --pd: #707cd3; }
+.pc-violet-light { --pl: #a07cef; --pt: #835dcd; --pd: #ddd3ff; }
+.pc-violet { --pl: #6d4cad; --pd: #c1aaff; }
+.pc-violet-dark { --pl: #482c7a; --pd: #937ad0; }
+.pc-purple-light { --pl: #c170df; --pt: #9f4fbc; --pd: #dfc6fe; }
+.pc-purple { --pl: #8a45a3; --pd: #c79cf7; }
+.pc-purple-dark { --pl: #5f2673; --pd: #9b6eca; }
+.pc-magenta-light { --pl: #d669ba; --pt: #b44a9a; --pd: #ffc7ee; }
+.pc-magenta { --pl: #963a80; --pd: #f496da; }
+.pc-magenta-dark { --pl: #671c56; --pd: #c465ab; }
+.pc-pink-light { --pl: #ed5a9b; --pt: #ca387d; --pd: #feb7c3; }
+.pc-pink { --pl: #b83a74; --pd: #ff7f9b; }
+.pc-pink-dark { --pl: #841d4f; --pd: #d85676; }
+.pc-graphite-light { --pl: #969086; --pt: #787269; --pd: #ced5db; }
+.pc-graphite { --pl: #5f5a52; --pd: #aab6bf; }
+.pc-graphite-dark { --pl: #3b3731; --pd: #7c8891; }
+
+/* --- icons ------------------------------------------------------------------------------- */
+
+#project-icons { position: absolute; width: 0; height: 0; overflow: hidden; }
+.pi { flex: none; display: block; fill: var(--pc); }
+/* On the selected row, in the row's own text color. */
+:is(tr, .row, [role="option"], [role="row"]):is(.sel, .on, [aria-selected="true"]) .pi { fill: currentColor; }
+
+/* The "In" column. */
+.incell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.incell .inname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.incell .inmore { flex: none; display: flex; align-items: center; gap: 4px; }
+
+/* The title over a project's papers. */
+.ptitle { display: flex; align-items: center; gap: 12px; min-width: 0; margin: 0; color: var(--pct); font: 600 16px/24px var(--sans); }
+.ptitle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ptitle .picon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin: 0 0 0 -4px; padding: 0;
+  border: 0; border-radius: 5px; background: none; cursor: pointer; }
+.ptitle .picon:hover { background: var(--soft); }
+.pprog { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-left: 8px; color: var(--dim); font: 12px/16px var(--mono); }
+.pbar { width: 72px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--well); }
+.pbar i { display: block; height: 100%; background: var(--pc); }
+
+/* --- the picker -------------------------------------------------------------------------- */
+
+.lookpicker { position: fixed; inset: auto; box-sizing: border-box; width: 362px; margin: 0; padding: 12px; }
+.lookpicker .swatches { display: grid; grid-template-columns: repeat(14, 24px); margin-bottom: 12px; }
+.lookpicker .pickicons { display: grid; grid-template-columns: repeat(12, 28px); }
+.lookpicker :is(.swatch, .pickicon) { display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none;
+  box-shadow: none; cursor: pointer; }
+.lookpicker .swatch { width: 24px; height: 24px; }
+.lookpicker .swatch i { width: 16px; height: 16px; border-radius: 4px; background: var(--pc); }
+.lookpicker .pickicon { width: 28px; height: 32px; }
+.lookpicker .pickicon .pi { fill: var(--dim); }
+.lookpicker :is(.swatch, .pickicon):hover { background: var(--soft); }
+.lookpicker .swatch[aria-pressed="true"] { background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--pc); }
+.lookpicker .pickicon[aria-pressed="true"] { background: var(--side); }
+.lookpicker .pickicon[aria-pressed="true"] .pi { fill: var(--pc); }
+.lookpicker .pickfoot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.lookpicker .pickfoot[hidden] { display: none; }

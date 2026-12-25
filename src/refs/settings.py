@@ -524,7 +524,10 @@ def _applescript(text: str) -> str:
 
 def choose_folder(prompt: str, start: Path | None = None) -> Path | None:
     """The macOS folder dialog. The chosen folder, or None if cancelled."""
-    ask = f"choose folder with prompt {_applescript(prompt)}"
+    return _choose(f"choose folder with prompt {_applescript(prompt)}", start)
+
+
+def _choose(ask: str, start: Path | None) -> Path | None:
     if start is not None and start.is_dir():
         ask += f" default location (POSIX file {_applescript(str(start))})"
     # `activate` brings the dialog in front of the browser window.
@@ -532,6 +535,12 @@ def choose_folder(prompt: str, start: Path | None = None) -> Path | None:
                           capture_output=True, text=True, timeout=900)
     chosen = done.stdout.strip()
     return Path(chosen) if done.returncode == 0 and chosen else None
+
+
+def choose_bib(prompt: str, start: Path | None = None) -> Path | None:
+    """The macOS file dialog, for a .bib file. None if cancelled."""
+    ask = f"choose file with prompt {_applescript(prompt)} of type {{\"bib\"}}"
+    return _choose(ask, start)
 
 
 def annotation_authors(cfg: config.Config, conn) -> list[dict]:

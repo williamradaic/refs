@@ -48,7 +48,7 @@ Buttons and menu items start with a capital (“Copy citation”), and end with 
 | Triage, Downloads, Inbox | `triage.js`, `downloads.js`, `inbox.js`, `updates.js`, `css/triage.css` |
 | Menus, shortcuts, hidden sidebars, narrow windows | `menu.js`, `menus.js`, `shortcuts.js`, `panels.js`, `css/menus.css`, `shortcuts.css`, `panels.css` |
 | Settings | `settings.js`, `prefs.js`, `css/settings.css` |
-| Project colors and icons, their windows | `projects.js`, `css/projects.css` |
+| Project colors and icons, their windows | `projects.js`, `project_windows.js`, `project-icons.js`, `css/projects.css` |
 | Setup, dialogs, messages, Index | `brand.js`, `helper.js`, `ask.js`, `adding.js`, `pickers.js`, `activity.js`, `messages.js`, `empty.js`, `about.js`, `onboarding.js`, `importer.js`, `access.js`, `css/dialogs.css` |
 
 **Settings.** `openSettings("ai")` opens the window at a section (the ids are `SECTIONS` in `settings.py`) or at a setting's key. What shows how things look (`theme`, `mode`, `helper`, `cite_style`) is in config.toml like every other setting; the server writes it on `<html>` as `data-*`, so read it with `pref("mode")` and change it with `setPref("mode", "dark")` from `prefs.js`, which also announces it (`refs-pref` on `document`). A new setting is a `Field` in `settings.py`; the window draws it by its kind.
