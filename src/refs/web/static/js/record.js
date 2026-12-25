@@ -6,7 +6,7 @@ import { $, copyText, esc, post, say } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks } from "./appendices.js";
 import { batchAct, primaryPath } from "./batch.js";
 import { setCiteStyle } from "./cite.js";
-import { collect, cpick, createCollection, openCollectionPicker } from "./collections.js";
+import { collect, cpick, openCollectionPicker } from "./collections.js";
 import { renderDetail, showTab } from "./detail.js";
 import { openAppendixPicker, openMergePicker, openReadingLog, saveQueueNote } from "./detail_extras.js";
 import { openDialog } from "./dialog.js";
@@ -80,11 +80,6 @@ export async function changeWork(path, body, message, id = state.currentWork.id)
   loadSidebar();
   await search(id);
 }
-
-$("detail").addEventListener("submit", (event) => {
-  event.preventDefault();
-  if (event.target.id === "newcoll") createCollection(event.target);
-});
 
 $("detail").addEventListener("keydown", async (event) => {
   if (event.target.id === "utag-in" && event.key === "Enter" && state.currentWork) {
@@ -222,7 +217,6 @@ $("detail").addEventListener("click", async (event) => {
     markSidebar(); search();
   }
   else if (el.closest(".opt")) collect(cpick.ids, el.closest(".opt").dataset.coll);
-  else if (el.dataset.act === "cancel-new") renderDetail();
   else if (el.dataset.act === "edit") showEditor();
   else if (el.dataset.act === "reread") {
     const item = state.items[state.selected];

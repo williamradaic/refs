@@ -14,7 +14,7 @@ import { attachAppendix, detachAppendix, pullMarks, renameAppendix } from "./app
 import { batchAct, clearMarks, markRow, paintMarks } from "./batch.js";
 import { CITE_STYLES, citeStyle, copyCitations, preferredCitekey, retractedNote } from "./cite.js";
 import {
-  collect, deleteCollection, openCollectionPicker, openCollectionPlace, renameCollection, renderNewCollection,
+  collect, deleteCollection, openCollectionPicker, openCollectionPlace, renameCollection,
 } from "./collections.js";
 import {
   COLUMNS, applyLayout, layout, resetColumns, saveLayout, setSort, toggleColumn, visibleColumns,
@@ -25,12 +25,12 @@ import { openPicker } from "./folders.js";
 import { search, select } from "./list.js";
 import { SEP, closeMenu, dragFrom, menuOpen, menuOwner, openMenu, toggleMenu } from "./menu.js";
 import { panelShows, revealDetails, togglePanel } from "./panels.js";
-import { openPicker as openLook } from "./projects.js";
+import { openChooser, openPicker as openLook, openProject } from "./projects.js";
 import { changeWork, showEditor } from "./record.js";
 import { openFilters, openShortcuts } from "./shortcuts.js";
 import {
   SORTS, SORT_CHOICES, drawSidebar, foldSection, groupOrder, hideCollections, loadSidebar, markSidebar,
-  pinCollections, saveSide, sectionTitle, sectionTops, stepIn, topName, tucked,
+  pinCollections, saveSide, sectionTitle, sectionTops, stepIn, tucked,
 } from "./sidebar.js";
 import { state } from "./state.js";
 import { modCtx } from "./views.js";
@@ -183,10 +183,9 @@ function collectionMenu(el) {
   const byFolder = c.implicit && "its papers are in it because of their folder: rename or move the folder instead";
   return { title: `${name}, ${papers(c.works)}`, items: [
     top && { label: "Icon and color…", run: () => openLook(document.querySelector(`#side .nav[data-collection="${CSS.escape(name)}"]`) ?? $("list"), name) },
-    { label: "Edit details…", run: () => { revealDetails(); renderNewCollection(c.kind, "", c); } },
+    { label: "Edit details…", run: () => openProject({ name, edit: true }) },
     { label: "Rename…", off: byFolder, run: () => renameCollection(c) },
-    { label: "New part…", run: () => { revealDetails();
-      renderNewCollection(state.collectionInfo[topName(name)]?.kind ?? c.kind, name + "/"); } },
+    { label: "New part…", run: () => openProject({ name: name + "/" }) },
     SEP,
     { label: "Add a paper…", run: () => { showCollection(name); handleWorkspaceAction("add", state, modCtx); } },
     { label: "Import a list…", run: () => modCtx.openImport(name) },
@@ -235,7 +234,7 @@ function sectionMenu(el) {
   const away = kind ? sectionTops(kind).filter((c) => tucked(c, kind)).length : 0;
   const pinned = key === "pinned" ? Object.values(state.collectionInfo).filter((c) => c.pinned).map((c) => c.name) : [];
   return { title: sectionTitle(key), items: [
-    kind && { label: `New ${kind}…`, run: () => { revealDetails(); renderNewCollection(kind); } },
+    kind && { label: `New ${kind}…`, run: () => openProject({ kind }) },
     SEP,
     ...(SORT_CHOICES[key] ?? []).map((mode) => ({ label: SORT_NAMES[mode] ?? capital(SORTS[mode]), radio: true,
       on: state.side.sort[key] === mode, run: () => { state.side.sort[key] = mode; saveSide(); } })),
@@ -245,6 +244,7 @@ function sectionMenu(el) {
     key === "review" && { label: "Hide empty lists", on: Boolean(state.side.quiet), run: () => { state.side.quiet = !state.side.quiet; saveSide(); } },
     away && { label: `Show the ${away} hidden`, on: Boolean(state.showHidden[kind]),
       run: () => { state.showHidden[kind] = !state.showHidden[kind]; drawSidebar(); } },
+    kind && { label: "Choose which show…", run: () => openChooser(kind) },
     pinned.length && { label: "Unpin all", run: () => pinCollections(pinned, false) },
     SEP,
     { label: state.side.folded[key] ? "Unfold" : "Fold", run: () => foldSection(key) },

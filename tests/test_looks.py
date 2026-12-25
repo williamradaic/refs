@@ -2,6 +2,7 @@
 that nothing but you changes a project's color."""
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -191,3 +192,20 @@ def test_colors_can_be_seen_in_every_theme(panel, dark):
     for name, (icon, title, night) in _tones().items():
         assert _contrast(night if dark else icon, panel) >= 3, name
         assert _contrast(night if dark else title, panel) >= 4.5, name
+
+
+# --- Several changes at once ------------------------------------------------------------------
+
+def test_changes_made_at_the_same_moment_are_all_kept(lib):  # noqa: F811
+    names = [f"c{n}" for n in range(12)]
+    for name in names:
+        collection.register(lib.cfg, name)
+    # Each reads the registry, changes one entry and writes it whole, so without
+    # taking turns one would undo another. The page sends such changes in a row.
+    jobs = [lambda n=n: collection.set_hidden(lib.cfg, [n]) for n in names]
+    jobs += [lambda n=n: collection.pin(lib.cfg, [n]) for n in names]
+    with ThreadPoolExecutor(8) as pool:
+        for done in [pool.submit(job) for job in jobs]:
+            done.result()
+    entries = collection.load(lib.cfg)
+    assert all(entries[n].get("hidden") and entries[n].get("pinned") for n in names)
