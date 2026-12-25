@@ -1,95 +1,8 @@
-/* refs: a terminal-flavoured interface. One typeface, thin rules, no boxes
-   with shadows or rounded corners. Colour is used only to carry meaning, one
-   role per colour:
-     --accent (orange)  state: where you are, what is selected, the queue, focus, messages
-     --link   (blue)    every action you can click
-     --ok     (green)   read, done, healthy
-     --warn   (ochre)   worth a look, not wrong
-     --bad    (red)     wrong or missing
-   A record in good order ("verified") carries no colour at all.
-   --dim and --link pass 4.5:1 on --bg and --sel; --faint is for hints only. */
-
-:root {
-  --bg: #f5f3ec;
-  --panel: #f5f3ec;
-  --bar: #ebe7dc;      /* chrome: the top bar, the column headings, the bottom line */
-  --fg: #1e1d1a;
-  --dim: #655f54;
-  --faint: #8e887b;
-  --line: #d3cdbd;
-  --sel: #e5dfcd;
-  --accent: #9a4807;
-  --ok: #356b30;
-  --warn: #7d5a00;
-  --bad: #ab3324;
-  --link: #2b5a85;
+/* What is left of the look before the redesign. Each part goes when its new file covers it;
+   nothing new belongs here, and the file goes at the end. */
+:root, [data-theme] {
+  --bg: var(--panel); --bar: var(--ground); --faint: var(--dim); --accent: var(--fg); --link: var(--fg);
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #141311; --panel: #141311; --bar: #1b1a17; --fg: #dcd7ca; --dim: #9a9486; --faint: #6f6a60;
-    --line: #34312b; --sel: #28251f; --accent: #e3a750; --ok: #93c283; --warn: #d7c46a;
-    --bad: #e9806a; --link: #8db5d6;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #141311; --panel: #141311; --bar: #1b1a17; --fg: #dcd7ca; --dim: #9a9486; --faint: #6f6a60;
-  --line: #34312b; --sel: #28251f; --accent: #e3a750; --ok: #93c283; --warn: #d7c46a;
-  --bad: #e9806a; --link: #8db5d6;
-}
-
-* { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
-body {
-  background: var(--bg);
-  color: var(--fg);
-  font: 13px/1.6 "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  font-feature-settings: "calt" 0;          /* no ligatures: this is data, not code */
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-  overflow: hidden;
-}
-::selection { background: var(--accent); color: var(--bg); }
-
-/* --- top bar: brand, prompt, search ------------------------------------- */
-header {
-  display: flex; align-items: center; gap: 1ch;
-  padding: 7px 2ch;
-  border-bottom: 1px solid var(--line);
-  background: var(--bar);
-}
-.brand { font-weight: 700; letter-spacing: .04em; color: var(--fg); }
-.brand:hover { color: var(--link); }
-.prompt { color: var(--accent); font-weight: 700; }
-#q {
-  flex: 1; min-width: 0;
-  background: none; border: 0; outline: 0;
-  color: var(--fg); font: inherit; caret-color: var(--accent);
-}
-#q::placeholder { color: var(--faint); }
-.count { color: var(--dim); white-space: nowrap; }
-
-/* --- three panes ---------------------------------------------------------- */
-main {
-  position: relative;                         /* the first-run screens cover it */
-  display: grid;
-  /* side | divider | list | divider | detail. The two widths are set by
-     dragging the dividers and remembered. */
-  grid-template-columns: var(--side-w, 27ch) 7px minmax(0, 1fr) 7px var(--detail-w, 48ch);
-  min-height: 0;
-}
-/* A divider is a 7px grab area with a 1px line down its middle. */
-.split {
-  cursor: col-resize; overflow: visible !important;
-  background: linear-gradient(var(--line), var(--line)) center / 1px 100% no-repeat;
-}
-.split:hover, body.dragging .split:active {
-  background: linear-gradient(var(--accent), var(--accent)) center / 1px 100% no-repeat;
-}
-body.dragging { cursor: col-resize; user-select: none; }
-main > * { overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-#side { padding: 4px 0 16px; }
-#detail { padding: 10px 2ch 24px 1.5ch; }
-#list { outline: 0; }
 
 /* Section label: small capitals with a rule running to the edge, like a
    titled border in a terminal UI. */
@@ -246,24 +159,10 @@ textarea.note::placeholder { color: var(--faint); }
 .edit .acts { margin-top: 8px; }
 .st.imported { color: var(--dim); }
 
-/* --- bottom line --------------------------------------------------------------------- */
-footer {
-  display: flex; justify-content: space-between; gap: 2ch;
-  padding: 5px 2ch; border-top: 1px solid var(--line); background: var(--bar);
-  color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden;
-}
-kbd {
-  font: inherit; color: var(--fg);
-  border: 1px solid var(--line); padding: 0 .6ch; margin: 0 .3ch 0 1.2ch;
-}
-kbd:first-child { margin-left: 0; }
-.message { color: var(--accent); overflow: hidden; text-overflow: ellipsis; }
-
 dialog {
   background: var(--bg); color: var(--fg); border: 1px solid var(--fg);
   padding: 14px 3ch; font: inherit;
 }
-dialog::backdrop { background: color-mix(in srgb, var(--bg) 70%, transparent); }
 dialog pre { margin: 0; font: inherit; }
 
 /* Narrow windows: drop the detail pane's fixed width, then the sidebar. */
