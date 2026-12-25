@@ -6,6 +6,7 @@ import { $, copyText, esc, post, say } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks } from "./appendices.js";
 import { batchAct, primaryPath } from "./batch.js";
 import { setCiteStyle } from "./cite.js";
+import { openSettings } from "./settings.js";
 import { collect, cpick, createCollection, openCollectionPicker } from "./collections.js";
 import { renderDetail } from "./detail.js";
 import { openAppendixPicker, openMergePicker, saveQueueNote, showRereadForm } from "./detail_extras.js";
@@ -182,7 +183,7 @@ $("detail").addEventListener("click", async (event) => {
     const res = await post("/api/notes/open", { file: el.dataset.noteOpen });
     if (res.detail) say(res.detail, 9000);
   }
-  else if (el.dataset.noteSetup) $("side").querySelector('.nav[data-view="settings"]')?.click();
+  else if (el.dataset.noteSetup) openSettings("notes");
   else if (el.dataset.noteSync && state.currentWork) {
     await saveNote();
     const res = await post(`/api/work/${state.currentWork.id}/note/sync`, {});

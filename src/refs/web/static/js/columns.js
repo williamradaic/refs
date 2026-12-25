@@ -212,13 +212,16 @@ $("colmenu").addEventListener("click", (event) => {
   event.stopPropagation();                       // keep the menu open while toggling
   const id = event.target.closest("[data-col]")?.dataset.col;
   if (!id) return;
-  const shown = !layout.hidden.includes(id);
-  // Never hide the last visible column.
-  if (shown && visibleColumns().length === 1) return;
-  layout.hidden = shown ? [...layout.hidden, id] : layout.hidden.filter((x) => x !== id);
-  if (layout.sort && layout.hidden.includes(layout.sort.col)) { layout.sort = null; sortItems(); }
-  saveLayout(); applyLayout(); renderColumnMenu(); renderList();
+  showColumn(id, layout.hidden.includes(id));
+  renderColumnMenu();
 });
+export function showColumn(id, on) {
+  // Never hide the last visible column.
+  if (!on && visibleColumns().length === 1) return;
+  layout.hidden = on ? layout.hidden.filter((x) => x !== id) : [...new Set([...layout.hidden, id])];
+  if (layout.sort && layout.hidden.includes(layout.sort.col)) { layout.sort = null; sortItems(); }
+  saveLayout(); applyLayout(); renderList();
+}
 document.addEventListener("click", () => { $("colmenu").hidden = true; $("watchpanel").hidden = true; });
 
 // --- pane dividers -----------------------------------------------------------------

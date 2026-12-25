@@ -9,13 +9,15 @@ import { openCollectionPicker } from "./collections.js";
 import { detailDone, focusNote, showTab } from "./detail.js";
 import { openPicker } from "./folders.js";
 import { search, select } from "./list.js";
-import { isDark, openBar } from "./menubar.js";
+import { openBar } from "./menubar.js";
 import { rowMenuFromKeys } from "./menus.js";
 import { saveNote } from "./notes.js";
-import { loadSidebar, markSidebar } from "./sidebar.js";
+import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { TRIAGE_VIEWS, triageKey, undoBatch } from "./triage.js";
 import { REVIEW_VIEWS } from "./views.js";
+import { toggleMode } from "./prefs.js";
+import { openSettings } from "./settings.js";
 import { toggleWatchPanel } from "./watch.js";
 
 // --- the bottom line's keys ---------------------------------------------------------------
@@ -218,14 +220,13 @@ document.addEventListener("keydown", async (event) => {
     loadSidebar(); search();
   }
   else if (key === "t") {
-    document.documentElement.dataset.mode = isDark() ? "light" : "dark";
-    try { localStorage.setItem("refs-theme", document.documentElement.dataset.mode); } catch {}
+    toggleMode();
   }
   else if (key === "?") { $("helptext").textContent = HELP; $("help").showModal(); }
   else if (key === "w") toggleWatchPanel();
   else if (key === "Escape" && !$("watchpanel").hidden) toggleWatchPanel(false);
   else if (key === ",") {
-    state.context = null; state.tag = null; state.collection = null; state.view = "settings";
-    markSidebar(); search();
+    event.preventDefault();
+    openSettings();
   }
 });

@@ -8,7 +8,8 @@ import { wireImportEvents } from "./js/importer.js";
 import { search } from "./js/list.js";
 import { maybeOnboard } from "./js/onboarding.js";
 import { decodeHash } from "./js/router.js";
-import { wireSettingsEvents } from "./js/settings.js";
+import { takeOverOldChoices } from "./js/prefs.js";
+import { openSettings } from "./js/settings.js";
 import { loadSidebar, markSidebar } from "./js/sidebar.js";
 import { state } from "./js/state.js";
 import { modCtx } from "./js/views.js";
@@ -30,7 +31,6 @@ import "./js/menubar.js";
 import "./js/keys.js";
 import "./js/watch.js";
 
-wireSettingsEvents(modCtx);
 wireImportEvents(modCtx);
 
 // --- start & URL hash routing ------------------------------------------------------------
@@ -42,7 +42,10 @@ function applyHashRoute(hash = location.hash) {
   state.collectionFilter = route.collectionFilter || "all";
   state.tag = route.tag;
   state.context = route.context;
-  state.view = route.view || "all";
+  // Settings is a window over the page, not a view: older links still open it.
+  const asked = { settings: null, sidebar: "show" };
+  state.view = route.view in asked ? "all" : route.view || "all";
+  if (route.view in asked) openSettings(asked[route.view]);
   state.query = route.query || "";
   $("q").value = state.query;
   return route.workId;
@@ -56,10 +59,7 @@ window.addEventListener("hashchange", () => {
 
 // --- start --------------------------------------------------------------------------------
 
-try {
-  const saved = localStorage.getItem("refs-theme");
-  if (saved) document.documentElement.dataset.mode = saved;
-} catch {}
+takeOverOldChoices();
 // Links into the app: /?q=blp opens with that search, /?add=<link> opens the
 // add bar with the link filled in (Enter confirms). Used by the Raycast quicklinks.
 const params = new URLSearchParams(location.search);

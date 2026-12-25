@@ -399,7 +399,7 @@ def create_app(watch: bool = False) -> FastAPI:
         look = (f'data-theme="{cfg.theme}" data-mode="{cfg.mode}" '
                 f'data-helper="{"on" if cfg.helper else "off"}" data-cite-style="{cfg.cite_style}"')
         text = (STATIC / name).read_text(encoding="utf-8")
-        return HTMLResponse(text.replace('<html lang="en">', f'<html lang="en" {look}>', 1))
+        return HTMLResponse(re.sub(r'<html lang="en"[^>]*>', f'<html lang="en" {look}>', text, count=1))
 
     @app.get("/")
     def home() -> HTMLResponse:
@@ -1685,7 +1685,7 @@ def create_app(watch: bool = False) -> FastAPI:
         guard(x_refs)
         root = Path(library).expanduser().resolve() if library else cfg.dropbox_root
         start = cfg.notes_folder.parent if kind == "notes" and cfg.notes_folder \
-            else Path.home() if kind in {"notes", "library", "zotero"} else root
+            else Path.home() if kind in {"notes", "library", "zotero", "local"} else root
         chosen = settings.choose_folder(prompt, start)
         if chosen is None:
             return {"path": None}
@@ -1695,7 +1695,8 @@ def create_app(watch: bool = False) -> FastAPI:
                 return {"path": str(chosen.resolve().relative_to(root))}
             except ValueError:
                 return {"path": None, "error": f"{chosen} is not inside the library folder"}
-        return {"path": str(settings.notes_folder_in(chosen) if kind == "notes" else chosen)}
+        path = settings.notes_folder_in(chosen) if kind == "notes" else chosen
+        return {"path": str(path), "short": config.short_home(path)}
 
     # --- first run (onboarding.py); the answers are saved through /api/settings ------------
 

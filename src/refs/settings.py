@@ -309,7 +309,7 @@ def _inside(key: str, text: str, root: Path) -> str:
         try:
             text = str(full.relative_to(root))
         except ValueError:
-            raise SettingError(key, f"{_home(full)} is not inside the library folder ({_home(root)})") from None
+            raise SettingError(key, f"This folder is not inside the library folder, {_home(root)}. Choose one inside it.") from None
     text = text.strip("/")
     if text in {"", "."} or ".." in Path(text).parts:
         raise SettingError(key, f"{text!r} is not a folder inside the library folder")
@@ -380,9 +380,9 @@ def normalize(key: str, value, root: Path):
         try:
             number = float(value)
         except (TypeError, ValueError):
-            raise SettingError(key, "expected a number") from None
+            raise SettingError(key, "Give a number, like 5.") from None
         if number < 0:
-            raise SettingError(key, "expected a number of 0 or more")
+            raise SettingError(key, "Give a number, 0 or more.")
         return number
 
     if kind == "flag":
