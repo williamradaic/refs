@@ -244,7 +244,7 @@ function sectionMenu(el) {
     key === "review" && { label: "Hide empty lists", on: Boolean(state.side.quiet), run: () => { state.side.quiet = !state.side.quiet; saveSide(); } },
     away && { label: `Show the ${away} hidden`, on: Boolean(state.showHidden[kind]),
       run: () => { state.showHidden[kind] = !state.showHidden[kind]; drawSidebar(); } },
-    kind && { label: "Choose which show…", run: () => openChooser(kind) },
+    kind && { label: "Choose which show…", run: () => openChooser() },
     pinned.length && { label: "Unpin all", run: () => pinCollections(pinned, false) },
     SEP,
     { label: state.side.folded[key] ? "Unfold" : "Fold", run: () => foldSection(key) },
@@ -257,7 +257,7 @@ function sectionMenu(el) {
 const columnName = (id) => capital(COLUMNS[id].name ?? COLUMNS[id].label);
 // The menu stays open, to tick several.
 const columnItems = () => [
-  ...layout.order.filter((id) => id !== "mt").map((id) => {
+  ...layout.order.map((id) => {
     const on = !layout.hidden.includes(id);
     return { label: columnName(id), on, stay: true, off: on && visibleColumns().length === 1 && "the last one stays",
       run: () => toggleColumn(id) };
@@ -270,7 +270,7 @@ function columnMenu(el) {
     { label: "Sort down", on: sorted === "desc", radio: true, run: () => setSort({ col: id, dir: "desc" }) },
     { label: "Default order", on: !layout.sort, radio: true, run: () => setSort(null) },
     SEP,
-    id !== "mt" && { label: "Hide this column", off: visibleColumns().length === 1 && "the last one stays", run: () => toggleColumn(id) },
+    { label: "Hide this column", off: visibleColumns().length === 1 && "the last one stays", run: () => toggleColumn(id) },
     { label: "Columns", sub: columnItems },
     layout.widths[id] != null && { label: "Reset its width", run: () => { delete layout.widths[id]; saveLayout(); applyLayout(); } },
   ] };
@@ -445,7 +445,7 @@ const BAR = {
       queueItem("triage", "Everything", (p.review ?? 0) + (p.renames ?? 0) + (p.copies ?? 0)),
       SEP,
       queueItem("review", "Needs review", p.review), queueItem("unprocessed", "Not identified", p.unprocessed),
-      queueItem("copies", "Copies", p.copies), queueItem("renames", "New file names", p.renames),
+      queueItem("copies", "Copies", p.copies), queueItem("renames", "Renames", p.renames),
       queueItem("notices", "Retracted", p.notices), queueItem("updates", "Published since", p.updates),
       SEP,
       // "waiting": macOS is asking whether refs may open Downloads.

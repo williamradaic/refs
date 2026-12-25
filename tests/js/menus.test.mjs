@@ -60,3 +60,20 @@ test("hiding a panel beside the list is remembered; over the list it is only for
   assert.deepEqual(flipped("detail", "wide", { side: true, detail: false }, { side: false, detail: true }),
     { kept: { side: true, detail: false }, open });
 });
+
+test("the shortcuts window lists the keys the page knows, no more and no fewer", () => {
+  const source = readFileSync(new URL("keys.js", js), "utf8");
+  const known = new Set([...source.matchAll(/key === "([^"]+)"/g)].map((m) => m[1]));
+  for (const key of ["j", "k"]) if (source.includes(`${key}: `)) known.add(key);
+  const listed = new Set(SHORTCUTS.flatMap(([, rows]) => rows.flatMap(([keys]) => keys.split(" "))));
+  const names = { "⏎": "Enter", esc: "Escape", "⌘A": "a" };
+  for (const key of listed) {
+    if (["⌘", "⇧", "1–4"].includes(key)) continue;        // with a click; and a range
+    assert(known.has(names[key] ?? key), `${key} is listed, and does nothing`);
+  }
+  // o is the same as Enter, s and Enter save in a note.
+  for (const key of known) {
+    const shown = Object.entries(names).find(([k, name]) => name === key && k !== "⌘A")?.[0] ?? key;
+    assert(listed.has(shown) || ["o", "s"].includes(key), `${key} does something, and is not listed`);
+  }
+});

@@ -29,7 +29,6 @@ export const MORE_FILTERS = [
   ["project:thesis", "every project with that name"], ["topic:demand", "a topic folder"],
   ["kind:book", "books only"], ["has:appendix", "with an online appendix"], ["has:correction", "corrected since"],
 ];
-const MATCHES = [["=", "it has your words"], ["≈", "it is close in meaning"], ["✦", "the AI’s pick, with its reason"]];
 
 const kbd = (keys) => keys.split(" ").map((k) => `<kbd>${esc(k)}</kbd>`).join("");
 const keySection = ([title, rows]) => `<section><h3 class="heading">${esc(title)}</h3><dl class="keylist">${
@@ -62,9 +61,7 @@ export function openShortcuts() {
 export function openFilters() {
   openWindow("Search filters",
     `<p class="keynote">Type them in the search field, alone or with words. Click one to start from it.</p>
-    <div class="filtercolumns">${filterSection("Everyday", FILTERS)}<div>${filterSection("More", MORE_FILTERS)}<section>
-    <h3 class="heading">How a paper matched</h3><dl class="filterlist">${MATCHES.map(([sign, what]) =>
-      `<dt class="sign">${sign}</dt><dd>${esc(what)}</dd>`).join("")}</dl></section></div></div>`);
+    <div class="filtercolumns">${filterSection("Everyday", FILTERS)}${filterSection("More", MORE_FILTERS)}</div>`);
 }
 
 export const shortcutsOpen = () => Boolean(box);
