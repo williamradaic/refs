@@ -14,7 +14,6 @@ import { listToken, renderList, search, sortItems } from "./list.js";
 import { openPopup } from "./menus.js";
 import { pushHash } from "./router.js";
 import { loadSidebar, markSidebar } from "./sidebar.js";
-import { showSidebarPage } from "./sidebar_page.js";
 import { state } from "./state.js";
 import {
   safeCopies, showTriage, triageAcceptTicked, triageChoose, triageRename, triageRows, triageSkip, undoBatch,
@@ -44,7 +43,6 @@ export const REVIEW_VIEWS = {
   inbox: showInbox,
   updates: (token) => showUpdates(token, modCtx),
   import: (token) => showImport(token, modCtx),
-  sidebar: showSidebarPage,
 };
 
 $("list").addEventListener("change", (event) => {
