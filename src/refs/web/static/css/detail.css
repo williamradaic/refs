@@ -27,7 +27,7 @@
 .heading .plus { width: 20px; height: 20px; margin: -2px -4px -2px auto; border-radius: 4px; }
 
 /* --- facts --- a name, then what it is */
-.facts { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.facts { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .facts dt { color: var(--dim); }
 .facts dd { margin: 0; font: 12px/20px var(--mono); }
 .facts dt.mono { font: 12px/20px var(--mono); }
