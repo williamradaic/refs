@@ -992,9 +992,11 @@ def create_app(watch: bool = False) -> FastAPI:
 
     @app.post("/api/collections/rename")
     def collections_rename(old: str = Body(embed=True), new: str = Body(embed=True),
+                           order: int | None = Body(default=None, embed=True),
                            x_refs: str | None = Header(default=None)) -> dict:
         """`refs collection rename` on the page: the collection, its parts and
-        every paper's membership. Papers in it by their folder stay as they are."""
+        every paper's membership. Papers in it by their folder stay as they are.
+        A name in another project moves it there, to the place `order` if given."""
         guard(x_refs)
         try:
             old, new = existing(old), collection.clean_name(new)
@@ -1004,7 +1006,7 @@ def create_app(watch: bool = False) -> FastAPI:
                 if any(collection.matches(c["name"], new) for c in collection.listing(cfg, conn)):
                     raise collection.Invalid(f"#{new} exists already")
             with db() as conn:
-                count = collection.rename(cfg, old, new, conn)
+                count = collection.rename(cfg, old, new, conn, order)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
         with db() as conn:

@@ -35,7 +35,7 @@ import { changeWork, showEditor } from "./record.js";
 import { COLUMN_NAMES, openSettings } from "./settings.js";
 import { openFilters, openShortcuts } from "./shortcuts.js";
 import {
-  SORTS, SORT_CHOICES, drawSidebar, foldSection, groupOrder, hideCollections, loadSidebar, markSidebar,
+  SORTS, SORT_CHOICES, drawSidebar, foldParts, foldSection, groupOrder, hideCollections, loadSidebar, markSidebar,
   pinCollections, saveSide, sectionTitle, sectionTops, stepIn, tucked,
 } from "./sidebar.js";
 import { state } from "./state.js";
@@ -178,7 +178,7 @@ const fileSafe = (name) => name.replace(/[^\w.-]+/g, "-");
 function collectionMenu(el) {
   const name = el.dataset.collection, c = state.collectionInfo?.[name];
   if (!c) return null;
-  const top = !name.includes("/");
+  const top = !name.includes("/"), parts = Object.keys(state.collectionInfo).some((n) => n.startsWith(`${name}/`));
   // Moving: among the pins when opened on a pin, else among the projects.
   const group = el.dataset.drag ?? (top ? "project" : null);
   const shown = group ? groupOrder(group).filter((n) => group === "pinned" || state.showHidden
@@ -210,6 +210,7 @@ function collectionMenu(el) {
       { label: "To the top", off: at <= 0, run: () => stepIn(group, name, "top") },
     ] },
     { label: c.hidden ? "Show in the sidebar" : "Hide from the sidebar", run: () => hideCollections([name], !c.hidden) },
+    parts && { label: state.side.closed[name] ? "Unfold" : "Fold", run: () => foldParts(name) },
     SEP,
     { label: "Delete…", danger: true, off: byFolder, run: () => deleteProject(c) },
   ] };

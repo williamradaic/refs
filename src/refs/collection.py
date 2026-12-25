@@ -289,11 +289,14 @@ def change(cfg: Config, work_ids: list[str], name: str, *, add: bool = True) -> 
 
 
 @_in_turn
-def rename(cfg: Config, old: str, new: str, conn: sqlite3.Connection | None = None) -> int:
+def rename(cfg: Config, old: str, new: str, conn: sqlite3.Connection | None = None,
+           order: int | None = None) -> int:
     """Rename a collection (and its sub-collections) everywhere. Returns works changed.
 
     Only explicit memberships follow; a folder-derived collection is renamed by
     renaming its folder. With `conn`, every project keeps the look it had.
+    A name in another project ("220a" -> "coursework/220a") moves it there. Its
+    place was one among its old siblings, so it is forgotten, or becomes `order`.
     """
     from . import works
 
@@ -313,6 +316,10 @@ def rename(cfg: Config, old: str, new: str, conn: sqlite3.Connection | None = No
                 count += 1
     registry = load(cfg)
     moved = {renamed(n): entry for n, entry in registry.items() if matches(n, old)}
+    if new in moved and parent(new) != parent(old):
+        moved[new] = {k: v for k, v in moved[new].items() if k != "order"}
+        if order is not None:
+            moved[new]["order"] = order
     if moved:
         registry = {n: e for n, e in registry.items() if not matches(n, old)} | moved
         save(cfg, registry)

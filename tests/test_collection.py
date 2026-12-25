@@ -257,6 +257,34 @@ def test_arrange_orders_projects_and_registers_folder_born_ones(lib):
     assert all(r["order"] is None for r in collection.listing(lib.cfg, lib.conn))
 
 
+def test_moving_into_a_project_and_back(lib):
+    from fastapi.testclient import TestClient
+
+    from refs.web.app import create_app
+
+    client = TestClient(create_app(), headers={"X-Refs": "1"})
+    move = lambda old, new, **more: client.post("/api/collections/rename", json={"old": old, "new": new, **more})   # noqa: E731
+    now = lambda: {r["name"]: r for r in collection.listing(lib.cfg, lib.conn)}   # noqa: E731
+    collection.change(lib.cfg, [lib.work[SALIENCE]], "thesis/lit")
+    collection.register(lib.cfg, "coursework")
+    collection.arrange(lib.cfg, ["coursework", "bets", "thesis"], lib.conn)
+    before = now()["thesis"]
+    assert move("thesis", "coursework/thesis").json()["name"] == "coursework/thesis"
+    rows = now()
+    # Its parts and papers go along; its place among the projects does not.
+    assert rows["coursework/thesis/lit"]["works"] == rows["coursework"]["works"] == 1
+    assert "thesis" not in rows and rows["coursework/thesis"]["order"] is None
+    assert rows["coursework/thesis"]["color"] == rows["coursework"]["color"]
+    # Undone: the same place and look as before.
+    assert move("coursework/thesis", "thesis", order=before["order"]).status_code == 200
+    after = now()
+    assert {k: after["thesis"][k] for k in ("order", "icon", "color")} == {k: before[k] for k in ("order", "icon", "color")}
+    assert "coursework" in after                       # empty, and still there
+    # A new name in the same place keeps the place.
+    move("thesis", "job-market")
+    assert now()["job-market"]["order"] == before["order"]
+
+
 def test_hidden_collections_keep_their_papers_and_details(lib):
     collection.register(lib.cfg, "220a", folder="phd/coursework/2026-fall/220a")
     assert collection.set_hidden(lib.cfg, ["220a"], True, lib.conn) == ["220a"]

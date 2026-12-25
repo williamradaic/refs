@@ -7,7 +7,7 @@ import { openDialog } from "./dialog.js";
 import { search } from "./list.js";
 import { showCollection } from "./menus.js";
 import { closePicker, drawLook, lookOf, openPicker, projectIcon } from "./projects.js";
-import { byPlace, hideCollections, loadSidebar, pinCollections, topName } from "./sidebar.js";
+import { byPlace, foldsFollow, hideCollections, loadSidebar, pinCollections, topName } from "./sidebar.js";
 import { state } from "./state.js";
 
 const all = () => Object.values(state.collectionInfo ?? {});
@@ -133,6 +133,7 @@ export async function openProject({ name = "", edit = false } = {}) {
         const moved = await post("/api/collections/rename", { old: name, new: clean });
         if (moved.detail) { loadSidebar(); bad(sentence(moved.detail)); return false; }
         saved = moved.name;
+        foldsFollow(name, saved);
       }
       const unwatched = answer.entry.folder && !answer.watched ? ` ${APP} does not watch its folder.` : "";
       say(`${edit ? "Saved" : "Made"} ${saved}.${unwatched}`, 8000);

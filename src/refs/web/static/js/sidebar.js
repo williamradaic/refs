@@ -6,6 +6,7 @@ import { ICONS, MARKS } from "./icons.js";
 import { drawKeys } from "./keys.js";
 import { search } from "./list.js";
 import { openProject, projectIcon, repaintLooks } from "./projects.js";
+import { moveProject } from "./questions.js";
 import { openSettings } from "./settings.js";
 import { state } from "./state.js";
 
@@ -30,7 +31,7 @@ export const SORTS = { custom: "in my order", az: "A to Z", newest: "newest firs
   recent: "by last addition", size: "by number of papers" };
 export const SORT_CHOICES = { pinned: ["custom", "az", "newest", "recent", "size"],
   project: ["custom", "az", "newest", "recent", "size"] };
-const SIDE_DEFAULT = { sort: { pinned: "custom", project: "custom" }, folded: {}, hidden: [], empty: {}, quiet: true, v: 2 };
+const SIDE_DEFAULT = { sort: { pinned: "custom", project: "custom" }, folded: {}, closed: {}, hidden: [], empty: {}, quiet: true, v: 2 };
 // Sections that cannot be hidden: the way to everything else, and to settings.
 export const KEEP_SECTIONS = new Set(["library", "refs"]);
 
@@ -167,18 +168,22 @@ function projectSection(list) {
   const parts = {};                                   // parent name -> its parts
   for (const c of list) if (c.name.includes("/")) (parts[c.name.slice(0, c.name.lastIndexOf("/"))] ??= []).push(c);
   const open = state.showHidden;
-  const withParts = (c) => [c, ...(parts[c.name] ?? []).sort(byPlace).filter((p) => open || !tucked(p)).flatMap(withParts)];
+  const partsOf = (c) => (parts[c.name] ?? []).sort(byPlace).filter((p) => open || !tucked(p));
+  const withParts = (c) => [c, ...(state.side.closed[c.name] ? [] : partsOf(c).flatMap(withParts))];
   const entry = (c, top) => {
     const depth = c.name.split("/").length - 1;
     const label = c.name.split("/").pop();
     const away = tucked(top) || tucked(c);
     const about = [c.shared ? "shared with coauthors" : "", c.implicit ? "from its folder" : "",
                    c.folder ? `folder ${c.folder}` : "", c.pinned ? "pinned" : "", away ? "hidden" : ""].filter(Boolean).join(" · ");
-    // A top-level project can be dragged to another place among the projects.
-    const drag = c === top ? ` draggable="true" data-drag="project"` : "";
-    const hint = drag ? ". Drag to move, right-click for more" : ". Right-click for more";
+    // Dragged between two projects, it goes there; onto one, it becomes a part of it.
+    const drag = ` draggable="true" ${c === top ? `data-drag="project"` : `data-part="1"`}`;
+    const hint = ". Drag to move, or onto a project to put it in there. Right-click for more";
+    const closed = Boolean(state.side.closed[c.name]), does = `${closed ? "Show" : "Hide"} the parts of ${esc(c.name)}`;
+    const twist = partsOf(c).length ? `<button type="button" class="twist" tabindex="-1" data-twist="${esc(c.name)}"
+      aria-expanded="${!closed}" aria-label="${does}" title="${does}">${closed ? ICONS.right : ICONS.down}</button>` : "";
     return `<div class="nav${away ? " hid" : ""}" data-collection="${esc(c.name)}"${drag} title="#${esc(c.name)}${about && `: ${esc(about)}`}${hint}"
-      ${depth ? `style="padding-left:${8 + 22 * depth}px"` : ""}>${depth ? "" : `<i class="ni">${projectIcon(c.name)}</i>`}<span>${esc(label)}</span><span class="n">${c.works}</span></div>`;
+      ${depth ? `style="padding-left:${8 + 22 * depth}px"` : ""}>${depth ? "" : `<i class="ni">${projectIcon(c.name)}</i>`}<span>${esc(label)}</span>${twist}<span class="n">${c.works}</span></div>`;
   };
   let html = sectionTops(list).filter((top) => open || !tucked(top))
     .flatMap((top) => withParts(top).map((c) => entry(c, top))).join("");
@@ -191,9 +196,25 @@ function projectSection(list) {
 }
 export const byPlace = (a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.name.localeCompare(b.name);
 
+// Fold a project's parts away under it, or show them again (in this browser).
+export function foldParts(name, closed = !state.side.closed[name]) {
+  if (closed) state.side.closed[name] = true;
+  else delete state.side.closed[name];
+  saveSide();
+}
+// A project has a new name: it and its parts stay folded as they were.
+export function foldsFollow(old, name) {
+  state.side.closed = Object.fromEntries(Object.keys(state.side.closed)
+    .map((n) => [n === old || n.startsWith(`${old}/`) ? name + n.slice(old.length) : n, true]));
+}
+// The folded project that hides `name`: the outermost one it is in.
+const foldedOver = (name) => name?.split("/").map((_, at, all) => all.slice(0, at).join("/"))
+  .find((n) => n && state.side.closed[n]);
+
 export function markSidebar() {
+  const over = foldedOver(state.collection);          // marked in place of a part you cannot see
   for (const el of $("side").querySelectorAll(".nav")) {
-    const on = el.dataset.collection ? el.dataset.collection === state.collection
+    const on = el.dataset.collection ? [state.collection, over].includes(el.dataset.collection)
       : el.dataset.context ? el.dataset.context === state.context
       : el.dataset.tag ? el.dataset.tag === state.tag
       : !state.context && !state.tag && !state.collection && el.dataset.view === state.view;
@@ -205,6 +226,8 @@ export function markSidebar() {
 $("side").addEventListener("click", (event) => {
   const plus = event.target.closest("button[data-newcoll]");
   if (plus) { openProject(); return; }
+  const twist = event.target.closest("[data-twist]");
+  if (twist) { foldParts(twist.dataset.twist); return; }
   const heading = event.target.closest(".label[data-section]");
   if (heading) { foldSection(heading.dataset.section); return; }
   const el = event.target.closest(".nav");
@@ -229,38 +252,58 @@ $("side").addEventListener("click", (event) => {
 // (collections.json, in the library), so they sync to your other Macs; none
 // of it touches a paper or a folder.
 
-let sideDrag = null;                // { name, group } while a project or pin is dragged
-const clearDrop = () => $("side").querySelectorAll(".drop-before, .drop-after, .dragged")
-  .forEach((el) => el.classList.remove("drop-before", "drop-after", "dragged"));
+let sideDrag = null;                // { name, group } while a project, part or pin is dragged
+const DROPS = ["drop-before", "drop-after", "drop-into"];
+const clearDrop = (...more) => $("side").querySelectorAll([...DROPS, ...more].map((c) => `.${c}`).join())
+  .forEach((el) => el.classList.remove(...DROPS, ...more));
 $("side").addEventListener("dragstart", (event) => {
-  const el = event.target.closest?.(".nav[data-drag]");
+  const el = event.target.closest?.(".nav[data-drag], .nav[data-part]");
   if (!el) return;
-  sideDrag = { name: el.dataset.collection, group: el.dataset.drag };
+  sideDrag = { name: el.dataset.collection, group: el.dataset.drag ?? "project" };
   event.dataTransfer.effectAllowed = "move";
   event.dataTransfer.setData("text/x-refs-collection", sideDrag.name);   // not "Files": the drop-a-PDF code ignores it
   el.classList.add("dragged");
 });
-// A drop target: another entry of the same group (a project among projects, a pin among pins).
-const dropTarget = (event) => {
-  const el = event.target.closest?.(".nav[data-drag]");
-  return el && sideDrag && el.dataset.drag === sideDrag.group && el.dataset.collection !== sideDrag.name ? el : null;
-};
+
+// Where a drop here would put what is dragged: { el, how, name }, with `how`
+// before or after the project (or pin) `name`, or into it. Null where it can't go.
+function dropTarget(event) {
+  const el = event.target.closest?.(".nav[data-collection]");
+  if (!el || !sideDrag || (el.dataset.drag === "pinned") !== (sideDrag.group === "pinned")
+    || el.dataset.collection === sideDrag.name) return null;
+  const box = el.getBoundingClientRect(), at = (event.clientY - box.top) / box.height;
+  const name = el.dataset.collection, dragged = sideDrag.name;
+  const beside = (how, target) => (target === dragged ? null : { el, how, name: target });
+  if (sideDrag.group === "pinned") return beside(at < 0.5 ? "before" : "after", name);
+  // The edges of a project's row are the places next to it. Under one that shows
+  // its parts, the place after it is below the last of them.
+  const more = Boolean(el.nextElementSibling?.dataset.part);
+  if (el.dataset.drag && at < 0.3) return beside("before", name);
+  if (!more && at > 0.7) return beside("after", topName(name));
+  // Onto a project: into it. Onto a part: into the project it is in, next to it.
+  const into = el.dataset.part ? name.slice(0, name.lastIndexOf("/")) : name;
+  const there = dragged.slice(0, Math.max(0, dragged.lastIndexOf("/")));
+  if (into === there || into === dragged || into.startsWith(`${dragged}/`)) return null;
+  return { el: $("side").querySelector(`.nav[data-collection="${CSS.escape(into)}"]:not([data-drag="pinned"])`), how: "into", name: into };
+}
 $("side").addEventListener("dragover", (event) => {
   if (!sideDrag) return;
-  $("side").querySelectorAll(".drop-before, .drop-after").forEach((x) => x.classList.remove("drop-before", "drop-after"));
-  const el = dropTarget(event);
-  if (!el) return;
+  clearDrop();
+  const target = dropTarget(event);
+  if (!target) return;
   event.preventDefault();
-  const box = el.getBoundingClientRect();
-  el.classList.add(event.clientY < box.top + box.height / 2 ? "drop-before" : "drop-after");
+  target.el.classList.add(`drop-${target.how}`);
 });
 $("side").addEventListener("drop", (event) => {
-  const el = dropTarget(event);
-  if (!el) return;
+  const target = dropTarget(event);
+  if (!target) return;
   event.preventDefault();
-  placeIn(sideDrag.group, sideDrag.name, el.dataset.collection, el.classList.contains("drop-after"));
+  const { name, group } = sideDrag, after = target.how === "after";
+  if (target.how === "into") moveProject(name, target.name);
+  else if (group === "project" && name.includes("/")) moveProject(name, null, (now) => placeIn(group, now, target.name, after));
+  else placeIn(group, name, target.name, after);
 });
-$("side").addEventListener("dragend", () => { sideDrag = null; clearDrop(); });
+$("side").addEventListener("dragend", () => { sideDrag = null; clearDrop("dragged"); });
 
 // Put a project (or pin) just before, or after, another one. The section
 // switches to "my order", starting from the order it showed.
