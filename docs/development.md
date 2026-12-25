@@ -56,6 +56,7 @@ select the view). Never capture your real library for them.
 | `onboarding.py` | first run: library candidates, the folder survey, private-folder and term-rule suggestions |
 | `contexts.py` | folders → course or project (`Layout`: own rules, a preset, a generic rule per watched folder) |
 | `collection.py` | collections (courses, projects): the registry, memberships on works, the collections folders stand for |
+| `looks.py` | the icon and color of each collection: the choices, and what one gets without a choice |
 | `librarybib.py` | `library.bib`, every work with its PDF and collections, rewritten by the watcher's process |
 | `library.py` | the library folder: which copy is the library's, placing a PDF there under its canonical name (journaled) |
 | `shared.py` | collections shared with coauthors: copies in their folders, recorded copies, `collect` (memberships + copies + index) |

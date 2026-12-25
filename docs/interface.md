@@ -48,7 +48,7 @@ Buttons and menu items start with a capital (“Copy citation”), and end with 
 | Triage, Downloads, Inbox | `triage.js`, `downloads.js`, `inbox.js`, `updates.js`, `css/triage.css` |
 | Menus, shortcuts, hidden sidebars, narrow windows | `menu.js`, `menus.js`, `shortcuts.js`, `panels.js`, `css/menus.css`, `shortcuts.css`, `panels.css` |
 | Settings | `settings.js`, `prefs.js`, `css/settings.css` |
-| Project colors and icons, their windows | `projects.js`, `css/projects.css` |
+| Project colors and icons, their windows | `projects.js`, `project_windows.js`, `project-icons.js`, `css/projects.css` |
 | Setup, dialogs, messages, Index | `brand.js`, `helper.js`, `ask.js`, `adding.js`, `pickers.js`, `activity.js`, `messages.js`, `empty.js`, `about.js`, `onboarding.js`, `importer.js`, `access.js`, `css/dialogs.css` |
 
 Style sheets load in the order of `index.html`: tokens, `legacy.css`, controls, then one per part. `legacy.css` is what is left of the earlier look; when a part is redone, its rules there go.
