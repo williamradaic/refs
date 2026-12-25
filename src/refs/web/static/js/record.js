@@ -5,7 +5,6 @@ import { follow } from "./adding.js";
 import { $, copyText, esc, post, say, sayBad } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks } from "./appendices.js";
 import { batchAct, primaryPath } from "./batch.js";
-import { setCiteStyle } from "./cite.js";
 import { openSettings } from "./settings.js";
 import { renderDetail, showTab } from "./detail.js";
 import { openAppendixPicker, openMergePicker, openReadingLog, saveQueueNote } from "./detail_extras.js";
@@ -224,7 +223,6 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.act === "notices-seen") changeWork("notices/seen", {}, "marked as seen; the paper stays flagged");
   else if (el.dataset.act === "confirm") changeWork("confirm", {}, "accepted as is");
   else if (el.dataset.act === "revert") changeWork("edit", { fields: {} }, "back to the automatic record");
-  else if (el.dataset.citeStyle) setCiteStyle(el.dataset.citeStyle);
   else if (el.dataset.act === "copy-link" && state.currentWork) {
     copyText(workLink(state.currentWork.id, state.collection), "Copied the link to this paper.");
   }

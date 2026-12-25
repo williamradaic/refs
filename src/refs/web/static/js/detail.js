@@ -2,7 +2,7 @@
 
 import { $, clock, esc, get, proxyUrl, shortDay } from "./api.js";
 import { APP } from "./brand.js";
-import { CITE_STYLES, appendBibTarget, citeStyle, preferredCitekey } from "./cite.js";
+import { appendBibTarget, citeTitle, preferredCitekey } from "./cite.js";
 import { collectionsHtml } from "./collections.js";
 import { appendicesHtml, highlightsHtml, queueHtml, readingHtml, readingLogHtml, tagsHtml } from "./detail_extras.js";
 import { noteConflict, noteHtml, noteSaved } from "./notes.js";
@@ -91,7 +91,7 @@ async function drawDetail() {
   const open = firstPath ? `<a class="btn${deciding ? "" : " main"}" href="/file?path=${encodeURIComponent(firstPath)}" target="_blank">Open PDF${deciding ? "" : " <kbd>⏎</kbd>"}</a>`
     : proxied ? `<a class="btn" href="${esc(proxyUrl(state.proxy, proxied))}" target="_blank" rel="noreferrer">Get it at the library</a>`
     : `<span class="dim nopdf">No PDF yet</span>`;
-  const copying = [citations && `<button data-act="cite" title="Copy the citation, ready to paste (c). Style: ${CITE_STYLES[citeStyle]}">Citation</button>`,
+  const copying = [citations && `<button data-act="cite" title="${citeTitle()}">Citation</button>`,
     bibtex && `<button data-act="bibtex" title="Copy the BibTeX entry (b)">BibTeX</button>`,
     item.citekey && `<button data-act="citekey" title="Copy ${esc(preferredCitekey(item).key)} (y)">Key</button>`].filter(Boolean).join("");
   head += `<div class="openline">${open}${copying ? `<span class="space"></span><span class="dim" id="copylabel">Copy</span>
@@ -148,7 +148,7 @@ async function drawDetail() {
   if (work) tab[3] = highlightsHtml(hlItems, noteData?.available)
     || `<p class="dim">No highlights or comments in ${item.locations.length ? "the PDF" : "a PDF"} yet. Mark it in Preview or any reader, and they show here.</p>`;
 
-  // 4 record: everything refs holds about it, the ways to change it, and the finished reference.
+  // 4 record: everything refs holds about it, the ways to change it, and its BibTeX.
   const at = (iso, t) => day(iso) + (t != null && iso ? ` <span class="dim">${clock(t)}</span>` : "");
   html = row("Citekey", esc(item.citekey ?? ""));
   for (const [key, file] of Object.entries(work?.bib_keys ?? {})) {
@@ -171,11 +171,6 @@ async function drawDetail() {
   tab[4] = section("Record", `<dl class="facts">${html}</dl>${change}`);
   tab[4] += section("Notices", paperNotices.map((n) => `<p>${esc(sentence(noticeText(n)))}${n.doi
     ? `, <a href="https://doi.org/${esc(n.doi)}" target="_blank" rel="noreferrer">${esc(n.doi)}</a>` : ""}</p>`).join(""));
-  if (citations) {
-    tab[4] += section("Citation", `<div class="seg" role="group" aria-label="Citation style">${Object.entries(CITE_STYLES).map(([style, label]) =>
-      `<button data-cite-style="${style}" aria-pressed="${style === citeStyle}">${label}</button>`).join("")}</div>
-      <div id="citation" class="citation">${citations[citeStyle].html}</div>`);
-  }
   if (bibtex) {
     const target = appendBibTarget(item);
     tab[4] += section("BibTeX", `<pre class="bib">${esc(bibtex)}</pre>${target
