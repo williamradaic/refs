@@ -81,6 +81,7 @@ export async function search(keepId = null, ask = "off") {
   const main = state.view === "all" && !state.collection && !state.context && !state.tag;
   state.unidentified = main ? data.unidentified ?? null : null;
   state.asked = Boolean(data.asked);      // the AI chose this order: keep it unsorted
+  state.searchError = data.error ?? "";
   if (data.error) sayBad(data.error);
   else if (data.message) say(sentence(data.message), 9000);
   else if (ask !== "off") say("");

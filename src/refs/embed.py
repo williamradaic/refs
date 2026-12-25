@@ -296,6 +296,11 @@ def _matrix(conn: sqlite3.Connection) -> tuple[str, list[str], "np.ndarray", "np
             starts.append(idx)
             last_unit = u
         blobs.append(bytes(row["vector"]))
+    if len({len(blob) for blob in blobs}) > 1:
+        # Made by two different models, which cannot be compared: search by words
+        # until the index is made again, rather than fail.
+        print("refs: searching by words only, the search index mixes two models", file=sys.stderr)
+        unique_units, starts, blobs = [], [], []
     if blobs:
         n = len(blobs)
         matrix = np.frombuffer(b"".join(blobs), dtype=np.float32).reshape(n, -1)

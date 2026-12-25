@@ -44,7 +44,7 @@
 .hint { margin-left: 8px; font-weight: 400; color: var(--dim); }
 
 /* --- column heads --- the lines between them mark where a column can be dragged */
-.head { position: static; height: 28px; background: var(--headbg); border-bottom: 1px solid var(--line); user-select: none; }
+.head { position: static; height: 28px; background: var(--headbg); border-bottom: 1px solid var(--line); -webkit-user-select: none; user-select: none; }
 .hc { position: relative; display: block; height: 27px; padding: 0 8px; overflow: hidden; white-space: nowrap; color: var(--dim);
       font: 500 10.5px/27px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
 .hc:hover, .hc.sorted { color: var(--fg); }

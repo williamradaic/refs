@@ -117,7 +117,7 @@ html[data-helper="off"] .helper { display: none; }
 .blocked.waiting { border-color: var(--edge); }
 .blocked p { margin: 0; text-wrap: pretty; }
 .blocked b.mono { font-weight: 600; }
-.blocked .program { overflow-wrap: anywhere; user-select: all; }
+.blocked .program { overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
 .blocked .buttons { margin-top: 0; }
 #list > .blocked { margin: 12px; }
 
