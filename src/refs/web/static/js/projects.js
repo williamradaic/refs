@@ -6,10 +6,7 @@
 // Making and editing a project, and choosing which show: project_windows.js.
 
 import { esc, post, say } from "./api.js";
-import { renderDetail } from "./detail.js";
-import { renderList } from "./list.js";
 import { ICONS } from "./project-icons.js";
-import { drawSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 
 const HUES = ["Red", "Orange", "Amber", "Lime", "Green", "Teal", "Cyan", "Blue",
@@ -23,9 +20,10 @@ const MANY = 4;            // more icons than this after the first name become "
 
 export const projectInfo = (name) => state.collectionInfo?.[name] ?? {};
 const topOf = (name) => name.split("/")[0];
-// Before the sidebar has loaded, and for a name nothing knows: the gray cap.
+// A name nothing knows gets the gray cap. Before the sidebar has loaded nothing
+// is known, so its place stays empty until repaintLooks().
 export const lookOf = (name) => state.collectionInfo?.[name] ?? state.collectionInfo?.[topOf(name)]
-  ?? { icon: "graduation-cap", color: "gray" };
+  ?? { icon: state.collectionInfo ? "graduation-cap" : "", color: "gray" };
 
 // --- icons ---------------------------------------------------------------------------------
 
@@ -41,14 +39,25 @@ function sprite() {
   document.body.append(box);
 }
 
-export function drawLook({ icon, color }, size = 14) {
+export function drawLook({ icon, color }, size = 14, name = "") {
   sprite();
-  return `<svg class="pi pc-${esc(color)}" width="${size}" height="${size}" aria-hidden="true">` +
+  return `<svg class="pi pc-${esc(color)}"${name && ` data-look-of="${esc(name)}"`} width="${size}" height="${size}" aria-hidden="true">` +
     `<use href="#pi-${esc(icon)}${size >= 20 ? "-l" : ""}"/></svg>`;
 }
 
 // A project's icon in its color, a course's gray cap; a part has its project's.
-export const projectIcon = (name, size = 14) => drawLook(lookOf(name), size);
+export const projectIcon = (name, size = 14) => drawLook(lookOf(name), size, name);
+
+// Give everything on the page the look its project has now: after a change, and
+// when the sidebar's details arrive later than the list that shows them.
+export function repaintLooks() {
+  for (const el of document.querySelectorAll("[data-look-of]")) {
+    const { icon, color } = lookOf(el.dataset.lookOf);
+    el.classList.remove(...[...el.classList].filter((c) => c.startsWith("pc-")));
+    el.classList.add(`pc-${color}`);
+    el.querySelector(":scope > use")?.setAttribute("href", `#pi-${icon}${el.getAttribute("width") >= 20 ? "-l" : ""}`);
+  }
+}
 
 // What the "In" column says: the first project or course, then an icon for
 // each of the others. All the names are on hover. `names` as the server sends
@@ -74,9 +83,9 @@ export function projectChip(name) {
 // nothing else does. The icon is a button that opens the picker.
 export function projectTitle(name, { read = 0, total = 0 } = {}) {
   const look = lookOf(name), of = `${read} of ${total} read`;
-  return `<h1 class="ptitle pc-${esc(look.color)}"><button class="picon" type="button" data-project-look="${esc(topOf(name))}"
-      aria-label="Icon and color of ${esc(topOf(name))}" title="Icon and color">${drawLook(look, 20)}</button><span>${esc(name)}</span></h1>` +
-    (total ? `<span class="pprog pc-${esc(look.color)}"><span class="pbar" role="img" aria-label="${of}"><i style="width: ${
+  return `<h1 class="ptitle pc-${esc(look.color)}" data-look-of="${esc(name)}"><button class="picon" type="button" data-project-look="${esc(topOf(name))}"
+      aria-label="Icon and color of ${esc(topOf(name))}" title="Icon and color">${drawLook(look, 20, name)}</button><span>${esc(name)}</span></h1>` +
+    (total ? `<span class="pprog pc-${esc(look.color)}" data-look-of="${esc(name)}"><span class="pbar" role="img" aria-label="${of}"><i style="width: ${
       Math.round(100 * read / total)}%"></i></span>${of}</span>` : "");
 }
 
@@ -169,6 +178,7 @@ export function openPicker(anchor, name, use = null) {
 }
 
 // Show the new look everywhere at once, and tell the server.
+let line = Promise.resolve(), clicks = 0;
 async function saveLook(name, change) {
   const c = state.collectionInfo?.[name];
   const before = c && { ...c };
@@ -176,7 +186,10 @@ async function saveLook(name, change) {
     Object.assign(c, change, change.icon ? { icon_chosen: true } : {}, change.color ? { color_chosen: true } : {});
     repaint(name, before);
   }
-  const answer = await post("/api/collections/look", { name, ...change });
+  // One after another: only the answer to the last click counts.
+  const mine = ++clicks;
+  const answer = await (line = line.then(() => post("/api/collections/look", { name, ...change })));
+  if (mine !== clicks) return;
   if (answer.detail) {
     if (c) { const tried = { ...c }; Object.assign(c, before); repaint(name, tried); }
     say(answer.detail, 8000);
@@ -198,7 +211,7 @@ function repaint(name, was) {
   for (const part of Object.values(state.collectionInfo)) {
     if (part.name.startsWith(name + "/")) Object.assign(part, { icon: c.icon, color: c.color });
   }
-  drawSidebar();
-  renderList();
-  if (!document.querySelector("#detail :is(input, textarea):focus")) renderDetail();   // never under a note being written
+  repaintLooks();
 }
+
+export { openChooser, openProject } from "./project_windows.js";

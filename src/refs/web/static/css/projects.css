@@ -95,3 +95,48 @@
 .lookpicker .pickicon[aria-pressed="true"] .pi { fill: var(--pc); }
 .lookpicker .pickfoot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .lookpicker .pickfoot[hidden] { display: none; }
+
+/* --- a new project, or its details ----------------------------------------------------------- */
+
+.pfield { display: grid; gap: 4px; }
+.pfield > :is(label, span) { font-weight: 500; }
+.pfield .seg { justify-self: start; }
+.pfield .seg > button { min-width: 80px; }
+.pfieldrow { display: flex; align-items: center; gap: 8px; }
+.pfield .field[readonly] { background: var(--soft); }
+.dialog .small { margin: 0; font-size: 12px; line-height: 16px; text-wrap: pretty; }
+.dialog [data-bad] { color: var(--bad); }
+.lookbutton { display: grid; place-items: center; flex: none; box-sizing: border-box; width: 28px; height: 28px; padding: 0; }
+.lookstill { display: grid; place-items: center; flex: none; width: 28px; height: 28px; }
+[data-with-folder] { display: grid; margin: -4px 0; }
+[data-with-folder][hidden] { display: none; }
+
+/* --- which ones the sidebar shows --------------------------------------------------------------- */
+
+.choosebar { display: flex; align-items: center; gap: 8px; }
+.choosebar .choosefind { flex: 1; min-width: 80px; }
+.choosebulk { display: flex; gap: 8px; }
+.choosebox { height: min(420px, calc(100vh - 300px)); overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.choosebox > .small { padding: 12px; }
+.choose { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.choose th { position: sticky; top: 0; z-index: 1; height: 28px; box-sizing: border-box; padding: 0 8px; border-bottom: 1px solid var(--line);
+  background: var(--soft); color: var(--dim); text-align: left; font: 500 10.5px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.choose td { height: 26px; padding: 0 8px; }
+.choose :is(th, td) { box-sizing: border-box; }
+.choose tr > :nth-child(1) { width: 34px; padding: 0 8px 0 12px; }
+.choose tr > :nth-child(2) { padding-left: 0; }
+.choose tr > :nth-child(3) { width: 72px; text-align: right; }
+.choose tr > :nth-child(4) { width: 112px; }
+.choose tr > :nth-child(5) { width: 76px; text-align: right; }
+.choose td:nth-child(n + 3) { color: var(--dim); font: 12px/16px var(--mono); white-space: nowrap; }
+.choose input[type="checkbox"] { display: block; width: 14px; height: 14px; margin: 0; accent-color: var(--ink); }
+.choose label { display: flex; align-items: center; gap: 8px; line-height: 26px; cursor: pointer; }
+.choose label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.choose tbody tr:hover { background: var(--soft); }
+.choose tr.off label { color: var(--dim); }
+.choose .pin { padding: 0 6px; height: 20px; border: 0; border-radius: 4px; background: none; color: var(--dim);
+  font: 500 12px/16px var(--sans); cursor: pointer; opacity: 0; }
+.choose tr:hover .pin, .choose .pin:focus-visible, .choose .pin[aria-pressed="true"] { opacity: 1; }
+.choose .pin:hover { background: var(--side); color: var(--fg); }
+.choose .pin[aria-pressed="true"] { color: var(--fg); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

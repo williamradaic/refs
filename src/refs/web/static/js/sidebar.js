@@ -5,7 +5,7 @@ import { renderNewCollection } from "./collections.js";
 import { ICONS, MARKS } from "./icons.js";
 import { drawKeys } from "./keys.js";
 import { search } from "./list.js";
-import { projectIcon } from "./projects.js";
+import { projectIcon, repaintLooks } from "./projects.js";
 import { drawSidebarPage } from "./sidebar_page.js";
 import { state } from "./state.js";
 
@@ -18,6 +18,7 @@ export async function loadSidebar() {
   clearTimeout(sidebarAgain);
   if (state.sidebar.presets.downloads === "waiting") sidebarAgain = setTimeout(loadSidebar, 5000);
   drawSidebar();
+  repaintLooks();
 }
 
 // --- sidebar preferences ---------------------------------------------------------------
