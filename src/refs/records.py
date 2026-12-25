@@ -89,8 +89,8 @@ def write_json(path: Path, data: dict) -> None:
     """Write a JSON file in one step, so a reader never sees half a file."""
     existing = read_json(path)
     if existing is not None and int(existing.get("schema", 0)) > SCHEMA:
-        raise NewerData(f"{path.name} was written by a newer version of refs (data version "
-                        f"{existing['schema']}, this one knows {SCHEMA}). Update refs with "
+        raise NewerData(f"{path.name} was written by a newer version (data version "
+                        f"{existing['schema']}, this one knows {SCHEMA}). Update with "
                         "`uv tool upgrade refs`; nothing was overwritten.")
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps({**data, "schema": SCHEMA}, indent=1, ensure_ascii=False)

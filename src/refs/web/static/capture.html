@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>refs</title>
+  <title>Lampion</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/controls.css">
@@ -11,7 +11,7 @@
 </head>
 <body class="page small">
   <main class="card">
-    <div class="top"><span class="brand" data-app></span><span class="space"></span><a class="link" href="/" target="refs-main">Open <span data-app></span></a></div>
+    <div class="top"><span class="brand" data-wordmark></span><span class="space"></span><a class="link" href="/" target="refs-main">Open <span data-app></span></a></div>
     <h1 id="title">Add a paper</h1>
     <p class="mono dim cut" id="from"></p>
     <div class="state" id="state" role="status"><p id="words">Getting the PDF from the browser …</p><div class="progress busy" id="bar"><span></span></div></div>
@@ -35,8 +35,10 @@
     //   2. Direct raw upload from the bookmarklet (/api/capture-upload) — works under COOP
     //   3. Multipart <form> redirect (/capture-form -> /capture?cid=...) — works under both
     import { APP } from "/static/js/brand.js";
+    import { placeWordmark } from "/static/js/logo.js";
 
     for (const el of document.querySelectorAll("[data-app]")) el.textContent = APP;
+    placeWordmark(20);
     document.title = `${APP}: add a paper`;
     const $ = (id) => document.getElementById(id);
     const params = new URLSearchParams(location.search);

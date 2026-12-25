@@ -1,0 +1,25 @@
+// The app's wordmark and icon. The wordmark is the name in JetBrains Mono Bold,
+// drawn as outlines, with the icon's flame for the dot of the i. The flame takes
+// the theme's color, the letters the color of the text around them.
+
+import { APP } from "./brand.js";
+
+const LETTERS = "M362 0Q280 0 230.5 -49Q181 -98 181 -178V-617H0V-730H306V-181Q306 -150 323.5 -131.5Q341 -113 371 -113H532V0ZM764 10Q680 10 631.5 -37.5Q583 -85 583 -162Q583 -242 638 -289.5Q693 -337 789 -337H923V-376Q923 -459 826 -459Q782 -459 756 -442Q730 -425 727 -394H607Q611 -468 669.5 -514Q728 -560 827 -560Q932 -560 990 -511Q1048 -462 1048 -373V0H926V-103Q919 -50 876 -20Q833 10 764 10ZM804 -92Q859 -92 891 -119Q923 -146 923 -191V-256H795Q754 -256 730 -233Q706 -210 706 -174Q706 -137 731.5 -114.5Q757 -92 804 -92ZM1148 0V-550H1252V-470H1255Q1258 -510 1283 -535Q1308 -560 1346 -560Q1383 -560 1409 -536.5Q1435 -513 1444 -473Q1448 -513 1473.5 -536.5Q1499 -560 1538 -560Q1588 -560 1621 -520.5Q1654 -481 1654 -419V0H1544V-410Q1544 -437 1531.5 -452.5Q1519 -468 1496 -468Q1451 -468 1451 -410V0H1351V-410Q1351 -437 1339.5 -452.5Q1328 -468 1306 -468Q1258 -468 1258 -410V0ZM1756 180V-550H1878V-449Q1893 -501 1932 -530.5Q1971 -560 2029 -560Q2082 -560 2122.5 -534Q2163 -508 2185.5 -460.5Q2208 -413 2208 -350V-201Q2208 -106 2159 -48Q2110 10 2029 10Q1971 10 1931.5 -20Q1892 -50 1877 -104L1881 26V180ZM1982 -98Q2030 -98 2056.5 -124Q2083 -150 2083 -204V-346Q2083 -400 2056.5 -426Q2030 -452 1982 -452Q1934 -452 1907.5 -423Q1881 -394 1881 -341V-209Q1881 -156 1907.5 -127Q1934 -98 1982 -98ZM2313 0V-113H2501V-437H2333V-550H2626V-113H2795V0ZM3097 9Q2991 9 2929 -50.5Q2867 -110 2867 -211V-339Q2867 -441 2929 -500Q2991 -559 3097 -559Q3203 -559 3265 -500Q3327 -441 3327 -339V-211Q3327 -110 3265 -50.5Q3203 9 3097 9ZM3097 -100Q3147 -100 3174.5 -127.5Q3202 -155 3202 -207V-343Q3202 -395 3174.5 -422.5Q3147 -450 3097 -450Q3047 -450 3019.5 -422.5Q2992 -395 2992 -343V-207Q2992 -155 3019.5 -127.5Q3047 -100 3097 -100ZM3448 0V-550H3570V-447Q3580 -499 3619 -529.5Q3658 -560 3718 -560Q3799 -560 3847.5 -506Q3896 -452 3896 -361V0H3771V-346Q3771 -397 3744.5 -424.5Q3718 -452 3673 -452Q3626 -452 3599.5 -424Q3573 -396 3573 -344V0Z";
+const FLAME = "M99 190C61 190 36 165 36 128C36 84 74 60 98 38C110 27 117 17 116 5C142 20 152 46 141 70C134 85 120 90 118 100C146 104 164 122 164 146C164 172 138 190 99 190Z";
+
+// `height` is from the top of the l to the foot of the p, in pixels.
+export function wordmark(height) {
+  return `<svg class="wordmark" role="img" aria-label="${APP}" viewBox="0 -870 3896 1070" height="${height}" width="${(height * 3896 / 1070).toFixed(1)}">
+    <path fill="currentColor" d="${LETTERS}"/><path class="flame" transform="translate(2412.0 -873.1) scale(1.4162)" d="${FLAME}"/></svg>`;
+}
+
+// The icon, light or dark with the page. Decoration: the name is always beside it.
+export function appIcon(size) {
+  return ["light", "dark"].map((mode) =>
+    `<img class="app-icon on-${mode}" src="/static/icons/app-${mode}.svg" width="${size}" height="${size}" alt="">`).join("");
+}
+
+// The wordmark in the pages' own top corners.
+export function placeWordmark(height, root = document) {
+  for (const el of root.querySelectorAll("[data-wordmark]")) el.innerHTML = wordmark(height);
+}

@@ -115,3 +115,14 @@ dialog.dialog::backdrop { background: var(--veil); }
 .dialog-title { margin: 0; font: 600 16px/24px var(--sans); }
 .dialog-foot { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); flex: none; }
 .dialog-foot > .space { flex: 1; }
+
+/* --- the app's wordmark and icon --- js/logo.js. The icon has a light and a dark drawing. */
+.wordmark { display: block; flex: none; overflow: visible; }
+.wordmark .flame { fill: var(--ink); }
+.app-icon { display: block; flex: none; }
+.app-icon.on-dark, [data-mode="dark"] .app-icon.on-light { display: none; }
+[data-mode="dark"] .app-icon.on-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  html:not([data-mode="light"]) .app-icon.on-light { display: none; }
+  html:not([data-mode="light"]) .app-icon.on-dark { display: block; }
+}

@@ -2,6 +2,7 @@
 
 import { rereadPdfs } from "./actions.js";
 import { $, esc, get, post, say, sayBad, shortDay } from "./api.js";
+import { APP } from "./brand.js";
 import { screen } from "./empty.js";
 import { showTab } from "./detail.js";
 import { authorsShort, barHtml, listToken, search, select } from "./list.js";
@@ -32,7 +33,7 @@ export const triageRows = () => (TRIAGE_VIEWS.has(state.view) ? state.items : []
 export const TRIAGE_VIEWS = new Set(["triage", "review", "renames", "copies"]);
 const EMPTY = {
   all: { title: "Nothing to decide", text: "Records to check, extra copies and files to rename show up here." },
-  review: { title: "Every record checks out", text: "One that refs is not sure of shows up here." },
+  review: { title: "Every record checks out", text: `One that ${APP} is not sure of shows up here.` },
   copies: { title: "No extra copies", text: "Papers stored more than once show up here." },
   rename: { title: "Every file is well named", text: "Files that could use a better name show up here." },
 };
@@ -176,7 +177,7 @@ export function drawTriagePanel(r) {
   let found;
   if (r.tkind === "rename") {
     found = `<dl class="facts"><dt>Now</dt><dd>${esc(r.sub)}</dd><dt>Becomes</dt><dd>${esc(r.new_name)}</dd><dt>Folder</dt><dd>${esc(r.folder)}</dd></dl>`
-      + (state.triage?.protected ? `<p class="dim">${count(state.triage.protected, "more file sits", "more files sit")} in folders refs never renames.</p>` : "");
+      + (state.triage?.protected ? `<p class="dim">${count(state.triage.protected, "more file sits", "more files sit")} in folders ${APP} never renames.</p>` : "");
   } else {
     const copies = r.advice?.copies?.length ? r.advice.copies : r.locations;
     found = copies.map((copy) => copyCard(r, copy)).join("") + (r.advice?.rename_to
@@ -185,7 +186,7 @@ export function drawTriagePanel(r) {
   const n = r.locations.length;
   $("detail").innerHTML = `<div class="tripanel">${place(r)}<h1>${esc(r.title ?? r.sub)}</h1><p>${esc(who(r))}</p>${
     r.tkind === "copies" ? `<p class="dim">${NUMBERS[n] ?? n} copies${r.advice?.summary ? `. ${esc(r.advice.summary)}` : ""}</p>` : ""}
-    <section><h2 class="heading">What refs found</h2>${found}</section>${triageChoicesHtml(r)}</div>`;
+    <section><h2 class="heading">What ${APP} found</h2>${found}</section>${triageChoicesHtml(r)}</div>`;
   $("detail").dataset.bibtex = "";
 }
 

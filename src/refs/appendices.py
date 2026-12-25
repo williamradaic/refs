@@ -218,7 +218,7 @@ def link(cfg: Config, conn: sqlite3.Connection, work_id: str, file_hash: str, *,
     all_works = works.load_all(cfg)
     target = all_works.get(work_id)
     if target is None:
-        raise Refused("that paper is no longer in refs")
+        raise Refused("that paper is no longer in the library")
     chain = _versions(conn, file_hash)
     source = next((w for w in all_works.values()
                    if any(h in w["files"] or h in (w.get("appendices") or {}) for h in chain)), None)
@@ -275,7 +275,7 @@ def link_work(cfg: Config, conn: sqlite3.Connection, work_id: str, other_id: str
         raise Refused("a paper cannot be its own appendix")
     other = works.load_one(cfg, other_id)
     if other is None or not other.get("files"):
-        raise Refused("that paper is no longer in refs" if other is None else "that one has no PDF to attach")
+        raise Refused("that paper is no longer in the library" if other is None else "that one has no PDF to attach")
     if other.get("appendices"):
         raise Refused(f"@{other['citekey']} has appendices of its own; take those off first")
     result = {}
@@ -298,7 +298,7 @@ def unlink(cfg: Config, conn: sqlite3.Connection, work_id: str, file_hash: str) 
 
     work = works.load_one(cfg, work_id)
     if work is None:
-        raise Refused("that paper is no longer in refs")
+        raise Refused("that paper is no longer in the library")
     held = work.get("appendices") or {}
     chain = [h for h in _versions(conn, file_hash) if h in held]
     if not chain:

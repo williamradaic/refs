@@ -8,6 +8,7 @@ import { $, aiNote, esc, get, post } from "./api.js";
 import { APP } from "./brand.js";
 import { button } from "./forms.js";
 import { helper } from "./helper.js";
+import { wordmark } from "./logo.js";
 import { say, sayBad, sayBusy } from "./messages.js";
 import { count, sentence } from "./words.js";
 
@@ -271,7 +272,7 @@ function draw() {
   if (!box) return;
   const name = stepName(), all = questions(), at = all.indexOf(name) + 1;
   const { title, body, says = "", next = "Continue", ready = true, extra = "" } = SCREENS[name]();
-  const html = `<div class="top"><b class="brand">${APP}</b><span class="space"></span>${at ? `<span class="dashes" aria-hidden="true">${
+  const html = `<div class="top"><b class="brand">${wordmark(20)}</b><span class="space"></span>${at ? `<span class="dashes" aria-hidden="true">${
       all.map((_, i) => `<i${i < at ? ` class="on"` : ""}></i>`).join("")}</span><span class="mono dim">${at} of ${all.length}</span>` : ""}</div>
     <div class="step"><h1 tabindex="-1">${title}</h1>${says ? helper(says) : ""}${body}</div>
     <div class="foot">${at ? `<button type="button" class="btn back" data-back>Back</button>` : ""}<span class="space"></span>${extra}

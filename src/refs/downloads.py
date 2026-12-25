@@ -375,7 +375,7 @@ def destination(cfg: Config, folder_rel: str | None) -> tuple[str, Path]:
         raise Refused("not a folder in the library")
     in_dump = rel.startswith(cfg.dump.strip("/") + "/")
     if not in_dump and not cfg.is_watched(rel):
-        raise Refused("that folder is outside the folders refs scans")
+        raise Refused("that folder is outside the watched folders")
     if reason := organize._folder_allowed(cfg, rel):
         raise Refused(f"cannot put PDFs in that folder: {reason}")
     path = cfg.absolute(rel)
@@ -496,7 +496,7 @@ def trash_known(cfg: Config, conn: sqlite3.Connection, names: list[str]) -> dict
     for name, source, file_hash in hashed:
         path = known_by_hash.get(file_hash)
         if path is None:
-            refused.append((name, "refs does not have this file; it stays"))
+            refused.append((name, "not in the library, so it stays"))
             continue
         try:
             rename.to_trash(source)

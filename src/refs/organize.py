@@ -44,7 +44,7 @@ def _review(cfg: Config) -> dict:
 def _hash_of(conn: sqlite3.Connection, rel: str) -> str:
     row = conn.execute("SELECT hash FROM paths WHERE path=?", (rel,)).fetchone()
     if row is None:
-        raise Refused("refs does not know that file (rescan with R?)")
+        raise Refused("that file is not in the index (rescan with R?)")
     return row["hash"]
 
 
@@ -129,9 +129,9 @@ def trash(cfg: Config, conn: sqlite3.Connection, rel: str, *, other_version_ok: 
             # An appendix is not another version of the paper, nor the other way round.
             "AND (f.appendix IS NULL) = (SELECT appendix IS NULL FROM files WHERE hash=?)", (rel, file_hash, file_hash)).fetchone()[0]
     if others == 0:
-        raise Refused("this is the only copy; refs never trashes the last one")
+        raise Refused("this is the only copy, and the last one is never trashed")
     if reason := rename.blocked_reason(cfg, rel):
-        raise Refused(f"refs leaves this file alone: {reason}")
+        raise Refused(f"this file is left alone: {reason}")
     return rename.to_trash(cfg.absolute(rel))
 
 
@@ -141,7 +141,7 @@ def _folder_allowed(cfg: Config, folder: str, no_rename_lower: frozenset[str] | 
                     git_cache: dict[str, bool] | None = None) -> str | None:
     """Why `folder` cannot receive a filed PDF, or None if it can."""
     if folder == cfg.state_dir or folder.startswith(cfg.state_dir + "/"):
-        return "that is refs' own folder"
+        return "that folder holds the library's own records"
     return rename._folder_blocked(cfg, folder, no_rename_lower, git_cache)
 
 
@@ -179,7 +179,7 @@ def _target(cfg: Config, conn: sqlite3.Connection, rel: str, folder: str) -> tup
     """Check that `rel` may be filed into `folder`. Returns (hash, source, target)."""
     file_hash = _hash_of(conn, rel)
     if not cfg.is_watched(folder):
-        raise Refused("that folder is outside the folders refs scans")
+        raise Refused("that folder is outside the watched folders")
     if reason := _folder_allowed(cfg, folder):
         raise Refused(f"cannot file into that folder: {reason}")
     target_dir = cfg.absolute(folder)
@@ -196,7 +196,7 @@ def move(cfg: Config, conn: sqlite3.Connection, rel: str, folder: str) -> str:
     """Move one PDF into `folder` (Dropbox-relative). Returns its new path."""
     folder = folder.strip("/")
     if reason := rename.blocked_reason(cfg, rel):
-        raise Refused(f"refs leaves this file alone: {reason}")
+        raise Refused(f"this file is left alone: {reason}")
     file_hash, source, target = _target(cfg, conn, rel, folder)
     os.rename(source, target)
     new_rel = f"{folder}/{source.name}"
@@ -240,7 +240,7 @@ def make_folder(cfg: Config, folder: str, *, anywhere: bool = False) -> str:
         raise Refused("folder names cannot contain \\, : or control characters")
     clean = "/".join(parts)
     if not anywhere and not any(clean.startswith(root + "/") for root in cfg.watched):
-        raise Refused("new folders go inside one of the folders refs scans")
+        raise Refused("new folders go inside one of the watched folders")
     if reason := _folder_allowed(cfg, clean):
         raise Refused(f"cannot create a folder there: {reason}")
     target = cfg.absolute(clean)
@@ -271,7 +271,7 @@ def file_many(cfg: Config, conn: sqlite3.Connection, paths: list[str], folder: s
     # Validate destination folder once instead of per file.
     dest_err: str | None = None
     if not cfg.is_watched(folder):
-        dest_err = "that folder is outside the folders refs scans"
+        dest_err = "that folder is outside the watched folders"
     elif reason := _folder_allowed(cfg, folder, no_rename_lower, git_cache):
         dest_err = f"cannot file into that folder: {reason}"
     else:
@@ -295,13 +295,13 @@ def file_many(cfg: Config, conn: sqlite3.Connection, paths: list[str], folder: s
         try:
             file_hash = hash_by_path.get(rel)
             if file_hash is None:
-                raise Refused("refs does not know that file (rescan with R?)")
+                raise Refused("that file is not in the index (rescan with R?)")
             if mode == "move":
                 parent_rel = rel.rpartition("/")[0] or "."
                 if parent_rel not in blocked_cache:
                     blocked_cache[parent_rel] = rename._folder_blocked(cfg, parent_rel, no_rename_lower, git_cache)
                 if reason := blocked_cache[parent_rel]:
-                    raise Refused(f"refs leaves this file alone: {reason}")
+                    raise Refused(f"this file is left alone: {reason}")
             source = cfg.absolute(rel)
             target = target_dir / source.name
             if target.exists():

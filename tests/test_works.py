@@ -232,7 +232,7 @@ def test_a_newer_refs_file_is_never_overwritten(tmp_path):
     from refs import records
     path = tmp_path / "w1.json"
     path.write_text('{"id": "w1", "schema": 99, "new_field": 1}')
-    with pytest.raises(records.NewerData, match="newer version of refs"):
+    with pytest.raises(records.NewerData, match="newer version"):
         records.write_json(path, {"id": "w1"})
     assert '"new_field": 1' in path.read_text()
 

@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import cite, config, notes, providers, subjects
+from .brand import APP
 
 HEADER = """\
 # refs settings. Only the keys set here override the defaults in
@@ -53,15 +54,15 @@ SECTIONS = [
     Section("show", "General", "Sidebar and list", "What the main window shows. Changes show right away."),
     Section("folders", "Library", "Folders", "Where your papers live."),
     Section("organize", "Library", "Courses and projects", "How folders become courses and projects."),
-    Section("subjects", "Library", "Fields and methods", "The words refs may tag papers with."),
+    Section("subjects", "Library", "Fields and methods", f"The words {APP} may tag papers with."),
     Section("notes", "Library", "Notes and citations", "Reading notes, highlights, and how papers are cited."),
-    Section("privacy", "Library", "Privacy", "What refs may read, and what may leave this Mac."),
+    Section("privacy", "Library", "Privacy", f"What {APP} may read, and what may leave this Mac."),
     Section("ai", "Reading and search", "AI service",
             "Reads new PDFs and helps with unsure searches, on your own key."),
     Section("search", "Reading and search", "Search",
             "Search runs on this Mac. The AI steps in only when it is unsure."),
     Section("sources", "Reading and search", "Paper sources",
-            "Where refs looks papers up, and how it gets past paywalls."),
+            f"Where {APP} looks papers up, and how it gets past paywalls."),
     Section("file", "Advanced", "Settings file", "Everything here is also a text file you can edit."),
 ]
 
@@ -89,16 +90,16 @@ FIELDS = [
     Field("theme", "look", "Palette", kind="choice", choices=list(config.THEMES), labels=config.THEMES,
           help="Projects keep their own colors in all of them."),
     Field("helper", "look", "Helper", kind="flag",
-          help="On empty screens, in setup, during long reads and in About. Never while you work."),
+          help="On empty screens, in setup and during long reads. Never while you work."),
 
     Field("dropbox_root", "folders", "Library folder", kind="library",
-          help="The folder refs indexes, usually your Dropbox. Every folder below is inside it."),
+          help=f"The folder {APP} indexes, usually your Dropbox. Every folder below is inside it."),
     Field("roots", "folders", "Watched folders", kind="folders", placeholder="Add a folder",
           help="Scanned for PDFs, with everything inside them."),
     Field("inboxes", "folders", "Inbox folders", kind="folders", placeholder="Add a folder",
           help="Listed but not indexed. The Inbox view shows the papers in them that your library lacks."),
     Field("dump", "folders", "Quick-add folder", kind="folder",
-          help="Where added papers go, and the one folder refs renames freely. Created if it does not exist."),
+          help=f"Where added papers go, and the one folder {APP} renames freely. Created if it does not exist."),
     Field("downloads_folder", "folders", "Downloads folder", kind="local", placeholder="~/Downloads",
           help="Where your browser saves PDFs. Nothing there is sent anywhere until you take it in. "
                "Empty turns the Downloads view off."),
@@ -128,7 +129,7 @@ FIELDS = [
     Field("cite_style", "notes", "Citation style", kind="choice", choices=list(cite.STYLES), labels=cite.STYLES,
           help="What c copies. The menus have the other two."),
     Field("bib_files", "notes", "Project .bib files", kind="globs", placeholder="Add a path or pattern",
-          help="refs learns the keys your projects use. It only reads these files. ~/research/*/main.bib is a "
+          help=f"{APP} learns the keys your projects use. It only reads these files. ~/research/*/main.bib is a "
                "pattern on this Mac; a path without ~ or / is inside the library folder."),
 
     Field("exclude_paths", "privacy", "Left out entirely", kind="folders", placeholder="Add a folder",

@@ -9,6 +9,7 @@ import { projectChip } from "./projects.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { aiCost } from "./activity.js";
+import { APP } from "./brand.js";
 
 // --- the inbox (inbox.py) ----------------------------------------------------------------
 // Papers outside the library folder that it lacks: in inbox folders (course
@@ -35,7 +36,7 @@ export async function showInbox(token) {
     + tickAll(waiting.length) + takeButton(`data-inbox="take"`))}</div>`;
   if (!shown.length) {
     html += screen(data.inboxes.length ? { title: "The inbox is empty", text: "Papers in your inbox folders that the library lacks show up here." }
-      : { title: "No inbox folders yet", text: "refs can look for papers in course folders, or where a course site syncs to.",
+      : { title: "No inbox folders yet", text: `${APP} can look for papers in course folders, or where a course site syncs to.`,
         buttons: `<button class="btn" data-open-settings="folders">Choose folders…</button>` });
   }
   let folder = null;
@@ -64,7 +65,7 @@ function drawInboxDetail() {
       <input class="field" name="inboxinto" aria-label="More projects or courses to put them in" value="${esc(state.inboxInto ?? "")}"
         placeholder="Projects or courses: #bets" spellcheck="false" autocomplete="off"></section>
     <p class="dim">A PDF is moved into the library and named like the others. From a folder shared with coauthors, or kept by
-      another tool, it is copied, so the original stays. One that refs never read is read first (${aiCost()}).
+      another tool, it is copied, so the original stays. One that ${APP} never read is read first (${aiCost()}).
       <kbd>u</kbd> undoes.</p></div>`;
   $("detail").querySelector("input[name=inboxinto]").addEventListener("input", (event) => {
     state.inboxInto = event.target.value;

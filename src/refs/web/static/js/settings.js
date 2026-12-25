@@ -6,7 +6,7 @@
 // changes", because it can start a scan, and is checked as a whole.
 
 import { $, aiNote, clock, esc, get, post, say } from "./api.js";
-import { HELPER } from "./brand.js";
+import { APP, HELPER } from "./brand.js";
 import { COLUMNS, layout, showColumn } from "./columns.js";
 import { openDialog } from "./dialog.js";
 import { pref, setPref } from "./prefs.js";
@@ -64,7 +64,7 @@ export async function openSettings(section = null) {
   const dialog = box() ?? makeWindow();
   if (!dialog.open) dialog.showModal();
   if (!st.data) dialog.innerHTML = `<div class="set-wait" role="status">Reading the settings…</div>`;
-  const fresh = await get("/api/settings").catch(() => ({ error: "refs is not answering." }));
+  const fresh = await get("/api/settings").catch(() => ({ error: `${APP} is not answering.` }));
   if (!dialog.open) return;
   st.data = fresh;
   st.newKey = false;
@@ -124,7 +124,7 @@ async function save() {
       headers: { "Content-Type": "application/json", "X-Refs": "1" }, body: JSON.stringify({ changes: st.draft }) });
     ok = response.ok;
     answer = await response.json();
-  } catch { answer = { error: "refs is not answering." }; }
+  } catch { answer = { error: `${APP} is not answering.` }; }
   st.saving = false;
   if (!ok) {
     st.error = { key: answer.key ?? null, message: answer.error ?? "The change could not be saved." };
@@ -171,7 +171,7 @@ function draw() {
       <button class="set-esc" data-set="close" aria-label="Close settings">esc</button>
       <header class="set-head"><h1>${esc(section.title)}</h1><p>${esc(section.intro)}</p></header>
       <div class="set-body" id="set-body" tabindex="-1" data-section="${section.id}">
-        ${data.not_set_up && section.id === "folders" ? `<p class="set-warn">refs is not set up yet: choose the folders that hold your papers.</p>` : ""}
+        ${data.not_set_up && section.id === "folders" ? `<p class="set-warn">${APP} is not set up yet: choose the folders that hold your papers.</p>` : ""}
         ${section.id === "subjects" ? subjectRow() : ""}${section.id === "sources" ? openalexRow() : ""}${rows}
       </div>
       <div class="set-foot" id="set-foot" hidden></div>
@@ -292,7 +292,7 @@ const SIDE = [["library", "Library"], ["review", "Triage"], ["pinned", "Pinned"]
   ["project", "Projects"], ["course", "Courses"], ["fields", "Fields"]];
 export const COLUMN_NAMES = { rd: "Reading status", st: "Record status", nt: "Notes and highlights", authors: "Authors", year: "Year",
   title: "Title", abbr: "Journal", venue: "Journal, full name", in: "In", read_at: "Last read", added: "Added",
-  in_refs: "Added to refs", modified: "Modified" };
+  in_refs: `Added to ${APP}`, modified: "Modified" };
 
 function showOrHide(kind, id, on) {
   const side = state.side;
@@ -357,7 +357,7 @@ function keyRow() {
   return row("API key", `<div class="set-line"><input class="field" type="password" id="set-key" data-secret="ai" aria-labelledby="set-l-ai_key"
       placeholder="${ai.key_prefix ? `${esc(ai.key_prefix)}…` : "Paste the key"}" autocomplete="off" spellcheck="false">
       <button class="btn" data-set="savekey">Check and save</button>${stored ? `<button class="btn plain" data-set="oldkey">Cancel</button>` : ""}</div>
-      ${stored || error ? "" : `<p class="set-warn">No key yet. refs identifies only PDFs that print a DOI, arXiv or NBER number.</p>`}`,
+      ${stored || error ? "" : `<p class="set-warn">No key yet. ${APP} identifies only PDFs that print a DOI, arXiv or NBER number.</p>`}`,
     { key: "ai_key", help: get_, error });
 }
 
@@ -367,8 +367,8 @@ function modelRow(f, named, options) {
   // The price that came with the settings is that of the saved model.
   const known = (typed || ai.default_model) === ai.model;
   const cost = !known ? "" : ai.listed ? each
-    : ai.provider === "openrouter" ? "OpenRouter reports its cost after each call; until then refs assumes the highest price"
-      : `refs does not know its price and counts it as ${each}, so the monthly limits stop early`;
+    : ai.provider === "openrouter" ? `OpenRouter reports its cost after each call; until then ${APP} assumes the highest price`
+      : `${APP} does not know its price and counts it as ${each}, so the monthly limits stop early`;
   const help = typed ? `${cost ? `${cost[0].toUpperCase()}${cost.slice(1)}. ` : ""}${f.help}`
     : `Empty means ${ai.default_model}${cost ? `, ${cost}` : ""}. ${f.help}`;
   return row(f.label, `<input class="field" type="text" data-set-key="ai_model" list="set-models" value="${esc(typed)}"
@@ -384,7 +384,7 @@ async function saveKey() {
   button.textContent = "Checking…";
   let answer;
   try { answer = await post("/api/settings/key", { key, provider: ai.provider }); }
-  catch { answer = { error: "refs is not answering." }; }
+  catch { answer = { error: `${APP} is not answering.` }; }
   if (answer.key) {
     ai.key = answer.key;
     st.newKey = false;
@@ -413,7 +413,7 @@ function openalexRow() {
 async function saveOpenalex(key) {
   let answer;
   try { answer = await post("/api/settings/openalex-key", { key }); }
-  catch { answer = { error: "refs is not answering." }; }
+  catch { answer = { error: `${APP} is not answering.` }; }
   if (answer.openalex) {
     st.data.openalex = answer.openalex;
     if (st.error?.key === "openalex") st.error = null;
@@ -470,7 +470,7 @@ const ACTIONS = {
 async function chooseFolder(f) {
   const answer = await post("/api/settings/folder", { prompt: `${f.label}:`, kind: DIALOG[f.kind],
     ...(f.key !== "dropbox_root" && "dropbox_root" in st.draft ? { library: st.draft.dropbox_root } : {}) })
-    .catch(() => ({ error: "refs is not answering." }));
+    .catch(() => ({ error: `${APP} is not answering.` }));
   if (answer.error) st.error = { key: f.key, message: answer.error };
   else if (!answer.path) return;                                    // cancelled
   else if (f.kind === "folders") put(f.key, [...value(f.key).filter((v) => v !== answer.path), answer.path]);

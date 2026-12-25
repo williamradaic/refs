@@ -75,7 +75,7 @@ export async function showDownloads(token) {
   else if (!data.blocked) html += screen({ title: "No new papers in Downloads", text: "Papers you download show up here, ready to take in." });
   if (state.dlOthers && others.length) html += pickTopic("Other PDFs", others.length) + others.map((i) => line(i)).join("");
   if (had.length) {
-    html += pickTopic("Already in refs", had.length, `<button class="link" data-dl-trash="*">Trash ${had.length === 1 ? "it" : `all ${had.length}`}</button>`)
+    html += pickTopic(`Already in ${APP}`, had.length, `<button class="link" data-dl-trash="*">Trash ${had.length === 1 ? "it" : `all ${had.length}`}</button>`)
       + had.map((i) => line(i, `<button class="link" data-dl-trash="${esc(i.name)}" title="Move this copy in Downloads to the Trash">Trash</button>`)).join("");
   }
   $("list").innerHTML = html;
@@ -85,7 +85,7 @@ export async function showDownloads(token) {
 function drawDownloadsDetail() {
   const data = state.dl, copy = state.dlMode === "copy";
   $("detail").innerHTML = `<div class="takein"><h1>Take in from Downloads</h1>
-    <p>PDFs saved in ${esc(data.where)}, newest first. Tick the ones to bring into refs. Each is then read like any new paper (${aiCost()} a PDF).</p>
+    <p>PDFs saved in ${esc(data.where)}, newest first. Tick the ones to bring into ${APP}. Each is then read like any new paper (${aiCost()} a PDF).</p>
     <section><h2 class="heading">Into</h2>
       <dl class="facts"><dt>Folder</dt><dd>${esc(data.dump)} <button class="link" data-dl="folder">Another…</button></dd></dl>
       <input class="field" name="dlinto" aria-label="Projects or courses to put them in" value="${esc(state.dlInto ?? "")}"
@@ -124,7 +124,7 @@ export async function takeDownloads(where) {
   if (where === "folder") {
     const copy = state.dlMode === "copy";
     openFolderPicker({ title: `${copy ? "Copy" : "Move"} ${names.length === 1 ? "this PDF" : `${names.length} PDFs`} to folder`,
-      ok: copy ? "Copy" : "Move", hint: copy ? "Downloads keeps its own copy." : "refs then reads each one like any new paper.",
+      ok: copy ? "Copy" : "Move", hint: copy ? "Downloads keeps its own copy." : `${APP} then reads each one like any new paper.`,
       onPick: ({ folder, create }) => { sendDownloads(names, folder, create); } });
     return;
   }

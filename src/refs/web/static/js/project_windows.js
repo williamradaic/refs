@@ -2,6 +2,7 @@
 // which ones the sidebar shows.
 
 import { esc, get, post, say, termRank } from "./api.js";
+import { APP } from "./brand.js";
 import { openDialog } from "./dialog.js";
 import { search } from "./list.js";
 import { showCollection } from "./menus.js";
@@ -61,7 +62,7 @@ export async function openProject({ kind = "project", name = "", edit = false } 
       <label class="check"><input type="checkbox" name="shared"${old?.shared ? " checked" : ""}> <span>The folder is shared with coauthors</span></label>
     </div>
     ${field("bib_file", ".bib file, optional", { value: old?.bib_file, hint: `~/research/${example}/refs.bib`, choose: "bib",
-      help: "refs learns your citation keys there. It adds to it only when you ask." })}
+      help: `${APP} learns your citation keys there. It adds to it only when you ask.` })}
     <p class="bad" role="alert" data-bad hidden></p>`;
 
   return new Promise((done) => {
@@ -148,7 +149,7 @@ export async function openProject({ kind = "project", name = "", edit = false } 
         if (moved.detail) { loadSidebar(); bad(sentence(moved.detail)); return false; }
         saved = moved.name;
       }
-      const unwatched = answer.entry.folder && !answer.watched ? " refs does not watch its folder." : "";
+      const unwatched = answer.entry.folder && !answer.watched ? ` ${APP} does not watch its folder.` : "";
       say(`${edit ? "Saved" : "Made"} ${saved}.${unwatched}`, 8000);
       state.collectionList = null;
       const here = state.collection;               // is this one, or a part of it, in the list now?

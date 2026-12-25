@@ -35,6 +35,7 @@ from typing import Callable
 
 from . import access, budget, index, ingest, librarybib, notes, notices, providers, zotero
 from . import scan as scanner
+from .brand import APP
 from .config import Config
 
 # Act once no change has been reported for this long (a copy of many files, or
@@ -311,7 +312,7 @@ class Watcher:
                 self.run_pass()
             except Exception:
                 _log("pass failed:\n" + traceback.format_exc())
-                self._tell("refs: watcher error", "A pass failed; details in ~/Library/Logs/refs.log.")
+                self._tell(f"{APP}: watcher error", "A pass failed; details in ~/Library/Logs/refs.log.")
 
     def run_pass(self) -> list[ingest.Ingested]:
         """One scan-and-ingest pass. Public so it can be run directly (and tested)."""
@@ -477,14 +478,14 @@ class Watcher:
         for item in results:
             failed = any("failed" in issue or "could not open" in issue for issue in item.issues)
             if item.processed_now and ingest.in_dump(self.cfg, item.rel):
-                title = "refs: needs review" if item.read["status"] == "needs-review" or failed else "refs: added"
+                title = f"{APP}: needs review" if item.read["status"] == "needs-review" or failed else f"{APP}: added"
                 self._tell(title, ingest.headline(item))
             elif failed:
-                self._tell("refs: could not read a PDF", f"{item.rel}: {item.issues[0]}")
+                self._tell(f"{APP}: could not read a PDF", f"{item.rel}: {item.issues[0]}")
         if any(item.looked_up for item in results) and not self._warned_no_key:
             self._warned_no_key = True
-            self._tell("refs: some PDFs are not identified",
-                       "They print no DOI, arXiv or NBER number refs could use. With an API key, "
+            self._tell(f"{APP}: some PDFs are not identified",
+                       f"They print no DOI, arXiv or NBER number {APP} could use. With an API key, "
                        f"{providers.of(self.cfg).provider.name} can read them.")
         new = {b["path"] for b in self.blocked} - self._told_blocked
         self._told_blocked = {b["path"] for b in self.blocked}
@@ -492,9 +493,9 @@ class Watcher:
             for b in self.blocked:
                 _log(f"cannot read {b['path']}: {b['why']}")
             self.generation += 1                # the page shows it at once
-            self._tell("refs cannot read a folder",
+            self._tell(f"{APP} cannot read a folder",
                        f"{sorted(new)[0]}" + (f" and {len(new) - 1} more" if len(new) > 1 else "")
-                       + ". Open refs to see how to allow it.")
+                       + f". Open {APP} to see how to allow it.")
 
     def _noticed(self, result: dict) -> None:
         """Crossref lists notices refs did not know of: the page reloads its
@@ -508,7 +509,7 @@ class Watcher:
         what = "retracted" if notice["kind"] == "retracted" else "under an expression of concern"
         self.last_message = (f"@{work['citekey']} is {what}" if len(serious) == 1
                              else f"{len(serious)} papers are retracted or under an expression of concern")
-        self._tell("refs: retracted paper" if notice["kind"] == "retracted" else "refs: expression of concern",
+        self._tell(f"{APP}: retracted paper" if notice["kind"] == "retracted" else f"{APP}: expression of concern",
                    f"{work['meta'].get('title')}" + (f" and {len(serious) - 1} more" if len(serious) > 1 else ""))
 
     @staticmethod

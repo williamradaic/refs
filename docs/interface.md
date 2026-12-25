@@ -44,9 +44,21 @@ Spacing is 4, 8, 12, 16 or 24px. Rows are 24px, buttons 26px, fields 28px. Shado
 
 Buttons and menu items start with a capital (“Copy citation”), and end with … when they ask something before acting. Escape everything that comes from a paper with `esc()`.
 
-## The app's name and its helper: `js/brand.js`
+## The app's name, logo and helper
 
-Both names may change, so both are written there and nowhere else: use `APP` and `HELPER.name` in sentences. (Not yet covered: the brand in `index.html`, and sentences the server writes.) `js/helper.js` draws the helper and its balloon. It shows only in setup, on empty screens, during long reads and in About, never over something you are doing, and `data-helper="off"` hides it, so never let it be the only one to say something.
+The window calls the app Lampion, a name on trial; everything technical (the command, the package, settings, files, `X-Refs`, `refs.localhost`, ids and events in the page) is still `refs`. In sentences use `APP` and `HELPER.name` from `js/brand.js`, never the names themselves; a test looks for them. To change the name or the art again:
+
+| What | Where |
+|---|---|
+| The name | `js/brand.js`; `brand.py`, for notifications and what the server says to the page; `<title>` in the three HTML files. A test compares them |
+| The helper's name and words | `js/brand.js` |
+| The wordmark | `js/logo.js`. `placeWordmark()` puts it in every `[data-wordmark]` |
+| The icon | `icons/app-light.svg` and `app-dark.svg` (About), `favicon.svg` (the drawing for 16px) |
+| The helper's drawing | `js/helper.js`: `draw()`, with the same five moods |
+
+The `refs` command shares many of the server's messages, so those say no name at all ("the file is left alone"), and `brand.APP` is only for what the page or a notification says.
+
+The wordmark's flame and the helper take the theme's color (`--ink`, with `--onink` for the face). The icon keeps its orange, and has a light and a dark drawing. The helper shows only in setup, on empty screens and during long reads, never over something you are doing, and `data-helper="off"` hides it, so never let it be the only one to say something.
 
 ## Menus, keys and hidden panels
 
@@ -67,7 +79,7 @@ A new key goes in `js/keys.js` and in `SHORTCUTS` in `js/shortcuts.js`; a test c
 | Menus, shortcuts, hidden sidebars, narrow windows | `menu.js`, `menus.js`, `shortcuts.js`, `panels.js`, `css/menus.css`, `shortcuts.css`, `panels.css` |
 | Settings | `settings.js`, `prefs.js`, `css/settings.css` |
 | Project colors and icons, their windows | `projects.js`, `project_windows.js`, `project-icons.js`, `css/projects.css` |
-| Setup, dialogs, messages, the helper | `brand.js`, `helper.js`, `forms.js`, `ask.js`, `questions.js`, `adding.js`, `importer.js`, `pickers.js`, `activity.js`, `access.js`, `messages.js`, `empty.js`, `about.js`, `onboarding.js`, `words.js`, `css/dialogs.css` |
+| Setup, dialogs, messages, the helper | `brand.js`, `logo.js`, `helper.js`, `forms.js`, `ask.js`, `questions.js`, `adding.js`, `importer.js`, `pickers.js`, `activity.js`, `access.js`, `messages.js`, `empty.js`, `about.js`, `onboarding.js`, `words.js`, `css/dialogs.css` |
 | Bookmarklet pages | `bookmarklet.html`, `capture.html`, `css/pages.css` |
 
 **Settings.** `openSettings("ai")` opens the window at a section (the ids are `SECTIONS` in `settings.py`) or at a setting's key. What shows how things look (`theme`, `mode`, `helper`, `cite_style`) is in config.toml like every other setting; the server writes it on `<html>` as `data-*`, so read it with `pref("mode")` and change it with `setPref("mode", "dark")` from `prefs.js`, which also announces it (`refs-pref` on `document`). A new setting is a `Field` in `settings.py`; the window draws it by its kind.

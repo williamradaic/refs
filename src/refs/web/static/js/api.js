@@ -1,5 +1,6 @@
 // Shared DOM, HTTP, formatting and clipboard helpers for refs.
 
+import { APP } from "./brand.js";
 import { say, sayBad } from "./messages.js";
 
 export { say, sayBad };    // most files get it from here, with the rest
@@ -106,5 +107,5 @@ export function saveText(text, filename, type, count) {
 // What to know about an AI service before sending it your papers.
 export const aiNote = (provider) => ({
   google: `<p class="where">On Google's free tier, Google may use what it is sent to improve its products. With billing on, it does not.</p>`,
-  openrouter: `<p class="where">refs asks OpenRouter to use only hosts that do not keep what they are sent.</p>`,
+  openrouter: `<p class="where">${APP} asks OpenRouter to use only hosts that do not keep what they are sent.</p>`,
 }[provider] ?? "");

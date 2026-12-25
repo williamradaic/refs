@@ -197,7 +197,7 @@ def test_registries_out_of_reach_are_asked_again(mac, monkeypatch):
         raise httpx.ConnectError("offline")
     monkeypatch.setattr(resolve, "by_ids", down)
     watcher = Watcher(setup(mac), notifier=None)
-    assert all("try again" in r.skipped for r in watcher.run_pass()) and len(calls) == 1
+    assert all("tried again" in r.skipped for r in watcher.run_pass()) and len(calls) == 1
     monkeypatch.setattr(resolve, "by_ids", good)
     assert all(r.processed_now for r in watcher.run_pass())
 
@@ -265,7 +265,7 @@ def test_a_refused_folder_is_said_and_forgets_nothing(mac, refuse):
     watcher.run_pass()
     status = watcher.status()
     assert status["blocked"] == [{"path": "Papers", "by": "macos", "why": "Operation not permitted"}]
-    assert told.count("refs cannot read a folder") == 1          # once, not at every pass
+    assert told.count("Lampion cannot read a folder") == 1          # once, not at every pass
     with index.connect(watcher.cfg) as conn:
         assert conn.execute("SELECT COUNT(*) FROM paths").fetchone()[0] == 2     # not "deleted"
     refuse.clear()

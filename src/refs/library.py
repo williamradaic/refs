@@ -83,7 +83,7 @@ def place(cfg: Config, conn: sqlite3.Connection, rel: str, work: dict | None, *,
     row = conn.execute("SELECT hash FROM paths WHERE path=?", (rel,)).fetchone()
     file_hash = row["hash"] if row else None
     if mode == "move" and (reason := rename.blocked_reason(cfg, rel)):
-        raise Refused(f"refs does not move this file ({reason}); copy it instead")
+        raise Refused(f"this file is not to be moved ({reason}); copy it instead")
     source = cfg.absolute(rel)
     if not source.is_file():
         raise Refused("the file is no longer there")
