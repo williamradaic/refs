@@ -23,8 +23,8 @@ from pathlib import Path
 
 from . import pdf
 
+# How much each says when two disagree (a merge, your marks, a logged reading).
 RANK = {"unread": 0, "reading": 1, "skimmed": 2, "read": 3}
-ORDER = ("unread", "reading", "skimmed", "read")
 
 # The rule (calibrated on the library in November 2026: papers you read have
 # your marks on 15-40 pages; skimmed ones on 1-5).
@@ -168,7 +168,8 @@ def apply_detection(work: dict, evidence: tuple[int, int, int] | None) -> bool:
 
 def set_status(work: dict, status: str, *, context: str | None = None, note: str | None = None) -> None:
     """Your own choice of read status. Reading a paper takes it off the queue
-    and logs a reading entry for `skimmed` and `read`."""
+    and logs a reading entry for `skimmed` and `read`. Changing it again the same
+    day replaces that entry, so stepping through them leaves only the last."""
     if status not in RANK:
         raise ValueError(f"read status must be one of {', '.join(RANK)}, not {status!r}")
     user = work["user"]
@@ -178,8 +179,13 @@ def set_status(work: dict, status: str, *, context: str | None = None, note: str
     if status == "read":
         for k in ("queued", "queue_note", "queue_for", "queue_priority"):
             user.pop(k, None)
+    reads = user.get("reads") or []
+    if reads and reads[-1].get("auto") and reads[-1].get("at") == stamp[:10] and not reads[-1].get("note"):
+        user["reads"] = reads[:-1]
     if status in {"skimmed", "read"}:
-        log_read(work, status, context=context, note=note, at=stamp[:10])
+        entry = log_read(work, status, context=context, note=note, at=stamp[:10])
+        if user["reads"][-1] is entry:
+            entry["auto"] = True
 
 
 def log_read(work: dict, status: str = "read", *, context: str | None = None,

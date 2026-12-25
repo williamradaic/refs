@@ -1,6 +1,6 @@
 // Editing a paper's record, and the clicks of the details panel.
 
-import { act, identify, rereadPdfs, setRead } from "./actions.js";
+import { act, identify, rereadPdfs } from "./actions.js";
 import { follow } from "./adding.js";
 import { $, copyText, esc, post, say, sayBad } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks } from "./appendices.js";
@@ -125,9 +125,6 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.fileto) openMoveTo([el.dataset.fileto]);
   else if (el.dataset.copyto) openMoveTo([el.dataset.copyto], "copy");
   else if (el.dataset.batch) batchAct(el.dataset.batch);
-  else if (el.dataset.setread && state.items[state.selected]) {
-    setRead(state.items[state.selected], el.dataset.setread);
-  }
   else if (event.target.dataset.qpin && state.currentWork) {
     const item = state.items[state.selected];
     const next = item?.queue_priority === "next" ? "" : "next";

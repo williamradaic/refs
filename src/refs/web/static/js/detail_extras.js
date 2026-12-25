@@ -3,15 +3,25 @@
 
 import { esc, get, post, say, sayBad } from "./api.js";
 import { openDialog } from "./dialog.js";
-import { ICONS } from "./icons.js";
+import { ICONS, MARKS } from "./icons.js";
 import { state } from "./state.js";
 
-export const READ_ORDER = ["unread", "reading", "skimmed", "read"];
+// From nothing to all of it, so the marks fill up along the way.
+export const READ_ORDER = ["unread", "skimmed", "reading", "read"];
 
-export function readingHtml(item) {
-  const now = item.read_status ?? "unread";
-  return `<div class="seg" role="group" aria-label="Reading status">${READ_ORDER.map((st) =>
-    `<button data-setread="${st}" aria-pressed="${now === st}">${st[0].toUpperCase() + st.slice(1)}</button>`).join("")}</div>`;
+// The line above the title: the paper's mark in the list, in words, and what is known about it.
+// The button opens a menu (POPUPS.reading in menus.js).
+export function readingHtml(item, work) {
+  const status = item.read_status ?? "unread", shown = item.queued ? "queued" : status;
+  const name = shown[0].toUpperCase() + shown.slice(1);
+  return `<div class="readline"><button class="readbtn" data-popup="reading" aria-haspopup="menu" aria-expanded="false" aria-label="Reading status: ${name}"
+    title="Change the reading status (r)">${MARKS[shown]}${name}${ICONS.down}</button><span class="dim">${esc(readingFact(item, work, status))}</span></div>`;
+}
+function readingFact(item, work, status) {
+  if (item.queued) return status === "unread" ? "" : status;
+  const marks = work.read_auto;
+  if (marks?.status === status) return `your marks on ${marks.pages} page${marks.pages === 1 ? "" : "s"}`;
+  return ["skimmed", "read"].includes(status) && item.read_at ? `on ${shortLog(item.read_at.slice(0, 10))}` : "";
 }
 
 // On the queue: why, and whether it comes first.

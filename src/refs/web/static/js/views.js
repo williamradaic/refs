@@ -56,6 +56,8 @@ $("list").addEventListener("click", (event) => reviewClick(event));
 // The triage panel (in the details) has buttons of the list's kinds; they are
 // handled here, before the details' own handlers.
 $("detail").addEventListener("click", (event) => {
+  const popup = event.target.closest("[data-popup]");
+  if (popup) { openPopup(popup.dataset.popup, popup); return; }
   if (!event.target.closest(".tripanel button, [data-tri-option], [data-tri-skip]")) return;
   event.stopPropagation();
   reviewClick(event);

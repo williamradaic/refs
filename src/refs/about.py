@@ -12,7 +12,7 @@ import sqlite3
 from . import __version__, reading, works
 from .config import Config
 
-ORDER = ("unread", "queued", "reading", "skimmed", "read")
+ORDER = ("unread", "queued", "skimmed", "reading", "read")
 
 
 def numbers(cfg: Config, conn: sqlite3.Connection) -> dict:

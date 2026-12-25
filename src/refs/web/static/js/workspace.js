@@ -10,7 +10,7 @@ import { count } from "./words.js";
 
 // What a project's list can show. The first four always; the others when there is something in them.
 const FILTERS = [["all", "All"], ["queued", "Queued"], ["unread", "Unread"], ["read", "Read"],
-  ["reading", "Reading"], ["skimmed", "Skimmed"], ["wanted", "No PDF"]];
+  ["skimmed", "Skimmed"], ["reading", "Reading"], ["wanted", "No PDF"]];
 
 export function filterCollectionItems(items, filter) {
   if (!filter || filter === "all") return items;
