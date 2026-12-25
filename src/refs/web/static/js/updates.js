@@ -22,10 +22,10 @@ function renderUpdates(data, ctx) {
     data.items.length ? data.items.map((item) => updateHtml(item, ctx.state.proxy)).join("")
       : `<div class="empty">${data.checked_at || !n ? "None of your working papers has come out in a journal since."
         : "Check whether your working papers have come out in a journal since."}</div>`}`;
-  $("detail").innerHTML = `<h1>Published since</h1>
+  $("detail").innerHTML = `<div class="takein"><h1>Published since</h1>
     <p>refs looks up your working papers and drafts, and NBER, arXiv and SSRN papers, in Crossref and OpenAlex.</p>
     <p class="dim">Accept changes the journal, year, volume, pages and DOI. The citekey, projects, reading log, note and PDF stay,
-      and the working paper's own record is kept.</p>`;
+      and the working paper's own record is kept.</p></div>`;
 }
 
 function updateHtml(item, proxy) {
