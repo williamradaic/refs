@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .. import (about, access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads,
+from .. import (about, access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads, folderimport,
                 highlights, inbox, index, ingest, keys, library, looks, notes, notices, onboarding, organize, providers, reading, records, rename, resolve,
                 ris, settings, shared, subjects, updates, venues, works, zotero)
 from .. import ask as asking
@@ -147,7 +147,7 @@ def create_app(watch: bool = False) -> FastAPI:
                 options += [flag, str(hints[key])]
         if hints and (hints.get("doi") or hints.get("pdf_url")):
             options.append("--no-page")
-        for name in collections or []:                # courses and projects to put it in
+        for name in collections or []:                # projects to put it in
             options += ["--to", name]
         if appendix_of:                               # a work id: file it as that paper's appendix
             options = ["--appendix-of", appendix_of]
@@ -464,11 +464,13 @@ def create_app(watch: bool = False) -> FastAPI:
         user = lambda i: (all_works.get(i["work_id"] or "") or {}).get("user", {})  # noqa: E731
         words, forced = asking.strip_force(q.split())
         terms, filters = _split_query(words)
-        papers_only = not {"kind", "status"} & set(filters) and view != "unprocessed"
+        papers_only = not {"kind", "status"} & set(filters) and view not in {"unprocessed", "aside"}
         if view == "review":
             filters["status"] = "needs-review"
         if view == "unprocessed":                  # PDFs on disk that were never read
             filters["status"] = "unprocessed"
+        if view == "aside":                        # read, and not a paper
+            filters["kind"] = "other"
         mode = "off" if ask == "off" else ("force" if forced else "auto")
         # The model ranks only what the view shows.
         if view in reading.RANK:                   # unread, reading, read
@@ -478,6 +480,8 @@ def create_app(watch: bool = False) -> FastAPI:
             known = notices.load(cfg)
             keep = lambda i: i["work_id"] in all_works and bool(  # noqa: E731
                 notices.unseen(all_works[i["work_id"]], known))
+        elif view == "aside":
+            keep = lambda i: bool(i["status"]) and not i["work_id"]  # noqa: E731
         elif view == "queue":
             keep = lambda i: bool(user(i).get("queued"))  # noqa: E731
         else:
@@ -517,28 +521,8 @@ def create_app(watch: bool = False) -> FastAPI:
                 "key": settings.api_key_status(cfg) != "missing",
                 "dollars": budget.estimate(cfg, len(left)), "watching": watcher is not None}
 
-    def inbox_waiting(conn, all_works: dict | None = None) -> int | None:
-        if not cfg.inboxes and not shared.folders(cfg):
-            return None
-        count, unseen = inbox.waiting(cfg, conn, all_works=all_works)
-        if unseen:
-            warm_inbox()
-        return count
-
-    inbox_warming = threading.Lock()
-
-    def warm_inbox() -> None:
-        """Judge the inbox folders' new PDFs in the background, one pass at a time."""
-        if not inbox_warming.acquire(blocking=False):
-            return
-
-        def run() -> None:
-            try:
-                with closing(index.connect(cfg)) as conn:
-                    inbox.listing(cfg, conn)
-            finally:
-                inbox_warming.release()
-        threading.Thread(target=run, daemon=True).start()
+    def inbox_waiting(conn) -> int | None:
+        return inbox.waiting(cfg, conn) if shared.folders(cfg) else None
 
     def downloads_waiting(conn) -> int | str | None:
         where = downloads.folder(cfg)
@@ -553,7 +537,7 @@ def create_app(watch: bool = False) -> FastAPI:
 
     @app.get("/api/sidebar")
     def sidebar() -> dict:
-        """Counts for the left pane: presets, then works per course and project."""
+        """Counts for the left pane: presets, then works per project."""
         with db() as conn:
             all_works = works.load_all_readonly(cfg)
             everything = index.search(conn, [], {}, limit=None)   # read once: renames and copies reuse it
@@ -577,15 +561,11 @@ def create_app(watch: bool = False) -> FastAPI:
                     status_val = reading.effective(work_rec)[0]
                     if status_val in read_counts:
                         read_counts[status_val] += 1
-            # Each context's area and term, so the page groups without parsing keys.
-            about = {row["context"]: {"area": row["area"], "term": row["term"]} for row in conn.execute(
-                "SELECT context, MIN(area) AS area, MIN(term) AS term FROM paths GROUP BY context")}
+            # Each context's area, so the page groups without parsing keys.
+            areas = dict(conn.execute("SELECT context, MIN(area) FROM paths GROUP BY context").fetchall())
 
             def stands_for(key: str) -> str | None:
-                info = about.get(key) or {}
-                found = collection.implicit(contexts_mod.Context(key, info.get("area") or "", info.get("term"),
-                                                                 slug_of.get(key)))
-                return found[0] if found else None
+                return collection.implicit(contexts_mod.Context(key, areas.get(key) or "", slug_of.get(key)))
 
             return {
                 "presets": {
@@ -603,22 +583,24 @@ def create_app(watch: bool = False) -> FastAPI:
                     # (None = no Downloads folder: the entry is hidden;
                     # "waiting" = macOS has not let refs open it yet, nor refused).
                     "downloads": downloads_waiting(conn),
-                    # Papers in inbox and shared folders the library lacks (None:
-                    # neither kind of folder is set, so the entry is hidden).
-                    "inbox": inbox_waiting(conn, all_works),
+                    # Papers coauthors added to shared folders, which the library
+                    # lacks (None: nothing is shared, so the entry is hidden).
+                    "inbox": inbox_waiting(conn),
                     "notices": sum(bool(notices.unseen(w, known_notices)) for w in all_works.values()),
                     "updates": len(updates.load(cfg, all_works=all_works)["items"]),
+                    # PDFs that were read and are no paper (view "aside").
+                    "aside": conn.execute(
+                        "SELECT COUNT(*) FROM files WHERE kind = 'other' AND status IS NOT NULL AND work_id IS NULL "
+                        "AND appendix IS NULL AND hash IN (SELECT hash FROM paths)").fetchone()[0],
                     "unprocessed": conn.execute(
                         "SELECT COUNT(*) FROM files WHERE status IS NULL "
                         "AND hash IN (SELECT hash FROM paths)").fetchone()[0],
                 },
                 # Folders; `collection` names the collection a folder stands for
-                # (listed under courses and projects instead).
-                "contexts": [{"key": key, "count": len(ids), **about.get(key, {}), "collection": stands_for(key)}
+                # (listed under projects instead).
+                "contexts": [{"key": key, "count": len(ids), "area": areas.get(key), "collection": stands_for(key)}
                              for key, ids in sorted(contexts.items())],
                 "collections": collection.listing(cfg, conn, all_works),
-                # Areas the sidebar lists by name, in order (others go under "Other").
-                "areas": contexts_mod.layout_for(cfg).areas,
                 "fields": sorted(fields.items(), key=lambda kv: -kv[1])[:12],
                 # The quick-add folder's name, for the page's hints ("save it into …").
                 "dump": cfg.dump,
@@ -902,8 +884,7 @@ def create_app(watch: bool = False) -> FastAPI:
         return {"name": collection.clean_name(name), "papers": count}
 
     @app.post("/api/collections/new")
-    def collections_new(name: str = Body(embed=True), kind: str = Body(default="project", embed=True),
-                        term: str | None = Body(default=None, embed=True),
+    def collections_new(name: str = Body(embed=True),
                         folder: str | None = Body(default=None, embed=True),
                         shared: bool = Body(default=False, embed=True),
                         bib_file: str | None = Body(default=None, embed=True),
@@ -921,8 +902,6 @@ def create_app(watch: bool = False) -> FastAPI:
             raise HTTPException(400, "say which folder to make")
         try:
             name = collection.clean_name(name)
-            if term and not contexts_mod.term_of(term):
-                raise collection.Invalid(f"{term!r} is not a term (say 2026-fall)")
             if make_folder:
                 # The same checks as a new folder from "file to…": inside the
                 # watched folders, a place refs may write. Made before the
@@ -930,8 +909,8 @@ def create_app(watch: bool = False) -> FastAPI:
                 folder = organize.make_folder(cfg, folder, anywhere=shared)
             with db() as conn:                 # the others keep their colors
                 collection.settle_looks(cfg, conn)
-            entry = collection.register(cfg, name, kind=kind, term=term or "", folder=folder,
-                                        shared=shared, bib_file=(bib_file or "").strip(),
+            entry = collection.register(cfg, name, folder=folder, shared=shared,
+                                        bib_file=(bib_file or "").strip(),
                                         icon=icon, color=color)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
@@ -943,13 +922,13 @@ def create_app(watch: bool = False) -> FastAPI:
         return {"name": name, "entry": entry, "watched": watched}
 
     @app.get("/api/collections/default-look")
-    def collections_default_look(name: str = "", kind: str = "project") -> dict:
-        """The icon and color a new project or course would get, for the
-        window that makes one."""
+    def collections_default_look(name: str = "") -> dict:
+        """The icon and color a new project would get, for the window
+        that makes one."""
         with db() as conn:
             rows = [c | {"icon": c["icon_chosen"] and c["icon"], "color": c["color_chosen"] and c["color"]}
                     for c in collection.listing(cfg, conn)]
-        new = {"name": name.replace("/", "-") or "new", "kind": kind, "created_at": None}
+        new = {"name": name.replace("/", "-") or "new", "created_at": None}
         icon, color = looks.deal([c for c in rows if c["name"] != new["name"]] + [new])[new["name"]]
         return {"icon": icon, "color": color}
 
@@ -957,7 +936,7 @@ def create_app(watch: bool = False) -> FastAPI:
     def collections_look(name: str = Body(embed=True), icon: str | None = Body(default=None, embed=True),
                          color: str | None = Body(default=None, embed=True),
                          x_refs: str | None = Header(default=None)) -> dict:
-        """Give a project or course an icon, a color, or both (looks.py).
+        """Give a project an icon, a color, or both (looks.py).
         "" goes back to the default; one left out stays as it is."""
         guard(x_refs)
         try:
@@ -2099,39 +2078,70 @@ def create_app(watch: bool = False) -> FastAPI:
 
     @app.get("/api/inbox")
     def inbox_list() -> dict:
-        """Papers in inbox folders (course folders) and shared folders that the
-        library lacks, each with the collection it would go in (inbox.py)."""
+        """Papers coauthors added to shared folders, each with its project (inbox.py)."""
         with db() as conn:
             return inbox.listing(cfg, conn)
 
     @app.post("/api/inbox/take")
-    def inbox_take(choices: list[dict] = Body(embed=True), extra: list[str] = Body(default=[], embed=True),
+    def inbox_take(paths: list[str] = Body(embed=True), extra: list[str] = Body(default=[], embed=True),
                    x_refs: str | None = Header(default=None)) -> dict:
-        """Bring inbox PDFs into the library: moved, or copied from shared and
-        managed folders, under their canonical names (journaled; undo with u).
-        A known paper goes straight into its collections (`choices[].collections`
-        plus `extra`); a PDF never read is read as a new one, then filed."""
+        """Copy coauthors' PDFs into the library, under their canonical names
+        (journaled; undo with u). A known paper goes straight into its project
+        and the `extra` ones; a PDF never read is read as a new one, then filed."""
         guard(x_refs)
-        with ingest.exclusive(cfg), db() as conn:              # the watcher must not read them half-moved
-            result = inbox.take(cfg, conn, choices)
+        with ingest.exclusive(cfg), db() as conn:              # the watcher must not read them half-copied
+            result = inbox.take(cfg, conn, paths)
             if result["taken"]:
                 scanner.scan(cfg, conn)
         jobs_started, unread = [], {}
         with db() as conn:
-            for _, new_rel, work_id, names in result["taken"]:
-                names = list(dict.fromkeys([*names, *extra]))
+            for _, new_rel, work_id, name in result["taken"]:
+                names = list(dict.fromkeys([name, *extra]))
                 if work_id:
                     shared.collect(cfg, conn, [work_id], names)
                 else:                                # read it first; `refs add --to` files it
                     unread.setdefault(tuple(names), []).append(str(cfg.absolute(new_rel)))
-        for names, paths in unread.items():
-            label = Path(paths[0]).name if len(paths) == 1 else f"{len(paths)} PDFs from the inbox"
-            jobs_started.append(start_add(paths, label, collections=list(names))["job"])
+        for names, new in unread.items():
+            label = Path(new[0]).name if len(new) == 1 else f"{len(new)} PDFs from coauthors"
+            jobs_started.append(start_add(new, label, collections=list(names))["job"])
         if result["taken"]:
             library_changed()
-        return {"taken": [{"from": a, "to": b, "work_id": w, "collections": n} for a, b, w, n in result["taken"]],
+        return {"taken": [{"from": a, "to": b, "work_id": w, "collection": n} for a, b, w, n in result["taken"]],
                 "refused": [{"path": p, "why": why} for p, why in result["refused"]],
                 "jobs": jobs_started}
+
+    @app.post("/api/folder-import")
+    def folder_import(folder: str = Body(embed=True), x_refs: str | None = Header(default=None)) -> dict:
+        """The PDFs in any folder on this Mac, and which look like papers
+        (folderimport.py). While `unseen` is not 0, ask again for the rest."""
+        guard(x_refs)
+        try:
+            with db() as conn:
+                found = folderimport.listing(cfg, conn, folder)
+        except organize.Refused as error:
+            raise refused(error)
+        return found | {"where": config.short_home(found["folder"]), "dump": cfg.dump}
+
+    @app.post("/api/folder-import/take")
+    def folder_import_take(folder: str = Body(embed=True), paths: list[str] = Body(embed=True),
+                           queue: bool = Body(default=False, embed=True),
+                           collections: list[str] = Body(default=[], embed=True),
+                           x_refs: str | None = Header(default=None)) -> dict:
+        """Copy the ticked PDFs into the library folder and read them, as one job.
+        The folder they are in is not changed."""
+        guard(x_refs)
+        with ingest.exclusive(cfg), db() as conn:              # the watcher must not read them half-copied
+            try:
+                result = folderimport.take(cfg, conn, folder, paths)
+            except organize.Refused as error:
+                raise refused(error)
+        taken, job = result["taken"], None
+        if taken:
+            label = Path(taken[0]).name if len(taken) == 1 else f"{len(taken)} PDFs from {Path(folder).name}"
+            job = start_add([str(cfg.absolute(rel)) for rel in taken], label, queue, collections=collections)["job"]
+        collect_known([rel for _, rel in result["known"] if rel], collections)
+        return {"taken": taken, "known": len(result["known"]), "job": job,
+                "refused": [{"name": Path(path).name, "why": why} for path, why in result["refused"]]}
 
     @app.post("/api/identify")
     def identify(path: str = Body(embed=True), x_refs: str | None = Header(default=None)) -> dict:

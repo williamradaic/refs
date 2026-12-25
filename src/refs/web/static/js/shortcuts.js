@@ -10,7 +10,7 @@ export const SHORTCUTS = [
   ["Open", [["⏎", "the PDF"], ["p", "in Preview"], ["f", "in Finder"], ["A", "its appendix"]]],
   ["Read", [["q", "queue"], ["Q", "queue, with a reason"], ["r", "next reading status"], ["n", "write a note"], ["1–4", "the tabs"]]],
   ["Copy", [["c", "citation"], ["b", "BibTeX"], ["y", "key"]]],
-  ["Organize", [["#", "add to a project or course"], ["F", "move to folder"], ["C", "copy to folder"],
+  ["Organize", [["#", "add to a project"], ["F", "move to folder"], ["C", "copy to folder"],
     ["u", "undo the last move"]]],
   ["Select", [["x", "this paper"], ["⌘A", "every paper"], ["⌘", "with a click: one more"], ["⇧", "with a click: a range"]]],
   ["Window", [["[ ]", "the library, the details"], ["a", "add a paper"], [".", "the paper’s menu"], ["F10", "the menu bar"],
@@ -20,13 +20,12 @@ export const SHORTCUTS = [
 
 // The everyday filters, shown with the keys; then the rest, in their own window.
 export const FILTERS = [
-  ["#220a", "a project or course"], ["author:smith", "an author"], ["year:2019", "a year"],
+  ["#bets", "a project"], ["author:smith", "an author"], ["year:2019", "a year"],
   ["tag:theory", "a field or method"], ["read:unread", "a reading status"], ["queued:yes", "on the queue"],
   ["status:needs-review", "to check"], ["has:retraction", "retracted"],
 ];
 export const MORE_FILTERS = [
-  ["#219a/public-economics", "one part of it"], ["course:101", "every course with that name"],
-  ["project:thesis", "every project with that name"], ["topic:demand", "a topic folder"],
+  ["#thesis/lit", "one part of a project"], ["project:lit", "every project or part with that name"], ["topic:demand", "a topic folder"],
   ["kind:book", "books only"], ["kind:other", "PDFs that are not papers"], ["has:appendix", "with an online appendix"], ["has:correction", "corrected since"],
 ];
 

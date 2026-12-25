@@ -1,4 +1,4 @@
-"""Icons and colors of projects and courses: the defaults, the choices, and
+"""Icons and colors of projects: the defaults, the choices, and
 that nothing but you changes a project's color."""
 
 import re
@@ -16,8 +16,8 @@ STATIC = Path(looks.__file__).parent / "web/static"
 H = {"X-Refs": "1"}
 
 
-def row(name, kind="project", at=0, **chosen):
-    return {"name": name, "kind": kind, "created_at": at, **chosen}
+def row(name, at=0, **chosen):
+    return {"name": name, "created_at": at, **chosen}
 
 
 def shown(lib):  # noqa: F811
@@ -36,11 +36,10 @@ def test_projects_are_dealt_different_hues_in_the_order_they_were_made():
     assert {n: more[n] for n in names} == dealt
 
 
-def test_a_course_is_a_gray_cap_and_a_part_looks_like_its_parent():
-    dealt = looks.deal([row("220a", "course"), row("219a", "course", color="teal"), row("219a/tax", "course"),
+def test_a_part_looks_like_its_project():
+    dealt = looks.deal([row("219a", icon="graduation-cap", color="gray"), row("219a/tax"),
                         row("bets", color="pink-dark", icon="cat"), row("bets/lit")])
-    assert dealt["220a"] == ("graduation-cap", "gray")
-    assert dealt["219a"] == dealt["219a/tax"] == ("graduation-cap", "teal")
+    assert dealt["219a"] == dealt["219a/tax"] == ("graduation-cap", "gray")
     assert dealt["bets"] == dealt["bets/lit"] == ("cat", "pink-dark")
 
 
@@ -66,12 +65,12 @@ def test_every_dealt_and_suggested_look_exists():
 # --- Choosing, and what may not change --------------------------------------------------------
 
 def test_choosing_a_look_and_going_back_to_the_default(lib):  # noqa: F811
-    assert collection.set_look(lib.cfg, "220a", lib.conn, color="teal") == ("graduation-cap", "teal")
-    entry = collection.load(lib.cfg)["220a"]                   # registered as its folder says
-    assert entry["kind"] == "course" and entry["term"] == "2026-fall"
+    icon, color = shown(lib)["220a"]
+    assert collection.set_look(lib.cfg, "220a", lib.conn, color="teal") == (icon, "teal")
+    assert "220a" in collection.load(lib.cfg)                  # registered
     assert collection.set_look(lib.cfg, "220a", lib.conn, icon="cat") == ("cat", "teal")
-    assert collection.set_look(lib.cfg, "220a", lib.conn, icon="", color="") == ("graduation-cap", "gray")
-    assert not {"icon", "color"} & set(collection.load(lib.cfg)["220a"])
+    collection.set_look(lib.cfg, "220a", lib.conn, icon="", color="")
+    assert shown(lib)["220a"] == (icon, color)
     for wrong in ({"icon": "unicorn"}, {"color": "beige"}):
         with pytest.raises(collection.Invalid):
             collection.set_look(lib.cfg, "220a", lib.conn, **wrong)
@@ -115,8 +114,7 @@ def test_the_page_can_set_a_look(lib):  # noqa: F811
     rows = {c["name"]: c for c in client.get("/api/sidebar").json()["collections"]}
     assert (rows["bets"]["icon"], rows["bets"]["color"], rows["bets"]["color_chosen"]) \
         == ("rocket", "violet-light", True)
-    assert (rows["220a"]["icon"], rows["220a"]["color"], rows["220a"]["color_chosen"]) \
-        == ("graduation-cap", "gray", False)
+    assert rows["220a"]["icon"] != "rocket"
     for wrong in ({"name": "nope", "color": "red"}, {"name": "bets", "color": "beige"}):
         assert client.post("/api/collections/look", json=wrong, headers=H).status_code == 400
     # A new project comes with its look, and saving details later keeps it.
@@ -131,11 +129,10 @@ def test_the_page_can_set_a_look(lib):  # noqa: F811
 def test_the_window_shows_the_look_a_new_project_would_get(lib):  # noqa: F811
     client = TestClient(create_app())
     ask = lambda **q: client.get("/api/collections/default-look", params=q).json()       # noqa: E731
-    assert ask(kind="course") == {"icon": "graduation-cap", "color": "gray"}
-    assert ask(name="housing") == {"icon": "house", "color": "amber"}                    # bets has red
+    assert ask(name="housing") == {"icon": "house", "color": "cyan"}                     # bets has red, 220a amber
     made = client.post("/api/collections/new", json={"name": "housing"}, headers=H).json()["name"]
-    assert shown(lib)[made] == ("house", "amber")                                        # and it is what it gets
-    assert client.get("/api/collections/default-look").json()["color"] == "cyan"         # nothing typed yet
+    assert shown(lib)[made] == ("house", "cyan")                                         # and it is what it gets
+    assert client.get("/api/collections/default-look").json()["color"] not in {"red", "amber", "cyan"}
 
 
 def test_choosing_a_bib_file_on_the_page(lib, monkeypatch, tmp_path):  # noqa: F811

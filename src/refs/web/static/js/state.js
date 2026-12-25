@@ -2,9 +2,9 @@
 
 export const state = {
   query: "",          // what is typed in the search bar
-  view: "all",        // sidebar preset: all | queue | unread | reading | skimmed | read | review | wanted | notices | updates | import | renames | copies | downloads | inbox
-  context: null,      // selected folder key, e.g. "referee/econometrica"
-  collection: null,   // selected collection (course or project), e.g. "220a" or "219a/public-economics"
+  view: "all",        // sidebar preset: all | queue | unread | reading | skimmed | read | review | wanted | notices | updates | import | renames | copies | downloads | inbox | folder | aside
+  context: null,      // selected folder key, e.g. "Research"
+  collection: null,   // selected project (or part of one), e.g. "bets" or "thesis/lit"
   collectionFilter: "all", // per-collection filter pill: all | queued | unread | reading | skimmed | read | wanted
   collectionAll: null,     // full unfiltered items in the current collection (for workspace pill counts)
   tag: null,          // selected field tag

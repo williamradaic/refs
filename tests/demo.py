@@ -16,7 +16,7 @@ EMPTY, SETUP = "--empty" in sys.argv, "--setup" in sys.argv
 assert "refs-demo" in str(ROOT), "the folder's name must have refs-demo in it: it is emptied"
 shutil.rmtree(ROOT, ignore_errors=True)
 box = ROOT / "Dropbox"
-for d in ("refs-library", "course-site", ):
+for d in ("refs-library", "Coursework", "Shared with Jane/lit"):
     (box / d).mkdir(parents=True)
 (ROOT / "home/Downloads").mkdir(parents=True)
 (ROOT / "notes").mkdir()
@@ -25,7 +25,6 @@ os.environ.update(HOME=str(ROOT / "home"), REFS_DROPBOX_ROOT=str(box), REFS_INDE
 if not SETUP:
     (ROOT / "config.toml").write_text(f'''roots = ["refs-library"]
 dump = "refs-library"
-inboxes = ["course-site"]
 notes_folder = "{ROOT / 'notes'}"
 downloads_folder = "{ROOT / 'home/Downloads'}"
 annotation_authors = ["Me", ""]
@@ -45,7 +44,7 @@ os.environ.update(PYTHONPATH=os.pathsep.join([str(ROOT / "python"), TESTS]), PYT
 import hashlib
 import conftest, pdfs, uvicorn
 from fastapi.testclient import TestClient
-from refs import config, embed, index, keys, notices, scan, storage, works
+from refs import collection, config, embed, index, keys, notices, scan, storage, works
 embed.set_encoder(conftest.fake_encoder)
 keys.get_api_key = lambda *a, **k: None
 keys.get_openalex_key = lambda *a, **k: None
@@ -149,9 +148,23 @@ if not SETUP:
                            "boarding-pass.pdf": "Boarding pass GRU SFO"}.items():
             (ROOT / "home/Downloads" / name).write_bytes(pdfs.make([text] * (12 if "Abstract" in text else 1)))
         shutil.copy(first, ROOT / "home/Downloads/spence1973.pdf")
-        for name, title in {"week3-reading.pdf": "Mental Accounting Matters\nRichard Thaler", "week4.pdf": "Time Discounting\nShane Frederick"}.items():
-            (box / "course-site/219a").mkdir(exist_ok=True)
-            (box / "course-site/219a" / name).write_bytes(pdfs.make([title + "\nAbstract. " + "We review. " * 80] * 8))
+        # A folder to import: papers and what is not one, in folders of their own.
+        for rel, title in {"Fall 2025/readings/week3.pdf": "Mental Accounting Matters\nRichard Thaler",
+                           "Fall 2025/readings/week4.pdf": "Time Discounting\nShane Frederick",
+                           "Spring 2026/laibson.pdf": "Hyperbolic Discounting and Pensions\nDavid Laibson"}.items():
+            (box / "Coursework" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (box / "Coursework" / rel).write_bytes(pdfs.make([title + "\nAbstract. " + "We review what is known. " * 60 + "\nReferences\nJEL D91"] * 12))
+        (box / "Coursework/Spring 2026/enrollment.pdf").write_bytes(pdfs.make(["Enrollment form. Account number 12. Payment due."]))
+        shutil.copy(first, box / "Coursework/Spring 2026/spence.pdf")
+        # Two papers a coauthor put in a shared folder.
+        for name, title in {"handel-2015-information-frictions.pdf": "Information Frictions and Adverse Selection\nBen Handel",
+                            "chetty-2014-active-passive.pdf": "Active vs. Passive Decisions\nRaj Chetty"}.items():
+            (box / "Shared with Jane/lit" / name).write_bytes(pdfs.make([title + "\nAbstract. " + "We study choices. " * 60] * 9))
+        # Read, and not a paper.
+        form = box / "refs-library/lease.pdf"
+        form.write_bytes(pdfs.make(["Lease agreement. Date of birth. Amount due."]))
+        (cfg.absolute(cfg.state_dir) / "reads" / f"{hashlib.sha256(form.read_bytes()).hexdigest()}.json").write_text(json.dumps(
+            {"status": "classified", "issues": [], "registry": None, "reading": {"kind": "other", "title": "Lease agreement", "authors": []}}))
         for st, title, colls, day, path in made:
             t = datetime.datetime.fromisoformat(f"2026-{day}T10:00:00").timestamp()
             os.utime(path, (t, t))
@@ -160,10 +173,12 @@ if not SETUP:
         hdr = {"X-Refs": "1"}
         c = TestClient(create_app(watch=False))
         ids = {w["meta"]["title"]: i for i, w in works.load_all(cfg).items()}
-        for name, kind, term in [("household-debt", "project", None), ("defaults", "project", None), ("two-sided", "project", None),
-                                 ("220a", "course", "2026-fall"), ("219a", "course", "2026-fall"), ("240b", "course", "2026-spring")]:
-            r = c.post("/api/collections/new", json={"name": name, "kind": kind, "term": term}, headers=hdr)
+        for name in ("household-debt", "defaults", "two-sided", "220a", "219a", "240b"):
+            r = c.post("/api/collections/new", json={"name": name}, headers=hdr)
             if r.status_code != 200: print("collection", name, r.status_code, r.text[:200])
+        collection.register(cfg, "defaults", folder="Shared with Jane/lit", shared=True)
+        cfg = config.load()                               # the shared folder is watched from now on
+        scan.scan(cfg, conn)
         missing = [t for _, t, *_ in made if t not in ids]
         if missing: print("not indexed:", missing[:3], list(ids)[:3])
         by = {}

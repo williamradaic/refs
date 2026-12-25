@@ -1,8 +1,8 @@
-"""Phase 2 of the research-first plan: shared collections and their copies, the
-library folder, the inbox, collections on add, and marks across copies.
+"""Shared collections and their copies, the library folder, what coauthors add,
+collections on add, and marks across copies.
 
 The same fake Dropbox as test_organize: BLP in the quick-add (library) folder,
-verified, plus a shared project folder and a course folder.
+verified, plus a shared project folder and one more project folder.
 """
 
 import json
@@ -10,7 +10,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from refs import (annotations, collection, config, downloads, inbox, index, library, organize, pdf, reading,
+from refs import (annotations, collection, config, inbox, index, library, organize, pdf, reading,
                   rename, scan, shared, storage, works)
 from refs.web.app import create_app
 
@@ -61,30 +61,25 @@ def lib(tmp_path, monkeypatch):
 
 
 def share_bets(lib):
-    collection.register(lib.cfg, "bets", kind="project", folder=SHARED, shared=True)
+    collection.register(lib.cfg, "bets", folder=SHARED, shared=True)
     return lib.reload()
 
 
-# --- Settings: shared folders are watched, inbox folders are not indexed -----------------
+# --- Shared folders are watched -----------------------------------------------------------
 
-def test_shared_folders_are_watched_and_inboxes_are_not(lib, tmp_path, monkeypatch):
+def test_shared_folders_are_watched(lib):
     outside = "Shared with Jane/bets"
     (lib.root / outside).mkdir(parents=True)
     (lib.root / outside / "a.pdf").write_bytes(b"%PDF a")
     collection.register(lib.cfg, "bets", folder=outside, shared=True)
-    (tmp_path / "config.toml").write_text('inboxes = ["phd/coursework"]\n')
-    monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
     cfg = config.load()
     assert cfg.shared_folders == [outside] and outside in cfg.watched
     assert cfg.shared_collections == {outside: "bets"}
     # A PDF in the shared folder belongs to the project.
     ctx = __import__("refs").contexts.layout_for(cfg).derive(f"{outside}/a.pdf")
-    assert collection.implicit(ctx) == ("bets", "project", None)
+    assert collection.implicit(ctx) == "bets"
     assert cfg.is_watched(f"{outside}/a.pdf") and not cfg.is_watched("elsewhere/x.pdf")
-    (lib.root / COURSE / "slides.pdf").write_bytes(b"%PDF slides")
-    walked = {f.rel for f in storage.walk_pdfs(cfg)}
-    assert f"{outside}/a.pdf" in walked
-    assert not any(rel.startswith("phd/coursework/") for rel in walked)
+    assert f"{outside}/a.pdf" in {f.rel for f in storage.walk_pdfs(cfg)}
 
 
 # --- Shared collections: copies for coauthors -----------------------------------------------
@@ -119,7 +114,7 @@ def test_adding_to_a_shared_collection_copies_the_library_file(lib):
 def test_new_shared_project_on_the_page_makes_its_folder_and_is_watched(lib):
     client = TestClient(create_app())
     answer = client.post("/api/collections/new", json={
-        "name": "itau", "kind": "project", "folder": "Shared/itau/lit", "shared": True, "make_folder": True},
+        "name": "itau", "folder": "Shared/itau/lit", "shared": True, "make_folder": True},
         headers=H).json()
     assert answer["watched"] and (lib.root / "Shared/itau/lit").is_dir()
     assert "Shared/itau/lit" in config.load().watched
@@ -152,44 +147,49 @@ def test_place_copies_out_of_a_managed_folder(lib):
     assert new == "papers-dump/reading.pdf" and (lib.root / sync / "reading.pdf").is_file()
 
 
-# --- The inbox --------------------------------------------------------------------------------
+# --- What coauthors add -----------------------------------------------------------------------
 
-def test_inbox_offers_course_papers_with_their_course_and_takes_them(lib, tmp_path, monkeypatch):
-    (tmp_path / "config.toml").write_text('inboxes = ["phd/coursework"]\n')
-    monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
-    lib.reload()
-    (lib.root / COURSE / "nevo-2001.pdf").write_bytes(pdf_bytes("Measuring market power"))
-    (lib.root / COURSE / "receipt.pdf").write_bytes(pdf_bytes("Amount due"))
-    verdicts = {"nevo-2001.pdf": downloads.Verdict("paper", "an abstract"),
-                "receipt.pdf": downloads.Verdict("other", "amount due")}
-    monkeypatch.setattr(downloads, "judge", lambda path: verdicts[path.name])
-    lib.rescan()                                   # the inbox is not indexed
-    assert lib.conn.execute("SELECT COUNT(*) FROM paths WHERE path LIKE 'phd/coursework/%'").fetchone()[0] == 0
-
-    assert inbox.waiting(lib.cfg, lib.conn) == (0, 2)        # nothing judged yet, nothing read
-    [item] = inbox.listing(lib.cfg, lib.conn)["items"]
-    assert item["name"] == "nevo-2001.pdf" and item["suggested"] == "220a/demand-estimation-ii"
-    assert item["mode"] == "move" and not item["in_library"]
-    assert inbox.waiting(lib.cfg, lib.conn) == (1, 0)
-
-    result = inbox.take(lib.cfg, lib.conn, [{"path": item["path"], "collections": [item["suggested"]]}])
-    [(source, new, work_id, names)] = result["taken"]
-    assert new == "papers-dump/nevo-2001.pdf" and work_id is None and names == ["220a/demand-estimation-ii"]
-    assert (lib.root / new).is_file() and not (lib.root / source).exists()
-
-
-def test_inbox_offers_a_coauthors_pdf_from_the_shared_folder(lib):
+def janes_paper(lib, content=b""):
+    """A PDF a coauthor put in the shared folder, indexed."""
     share_bets(lib)
+    rel = f"{SHARED}/new-from-jane.pdf"
     (lib.root / SHARED).mkdir(parents=True, exist_ok=True)
-    (lib.root / SHARED / "new-from-jane.pdf").write_bytes(pdf_bytes("Jane's find"))
+    (lib.root / rel).write_bytes(content or pdf_bytes("Jane's find"))
     lib.rescan()
-    lib.conn.execute("UPDATE files SET kind='paper' WHERE hash IN (SELECT hash FROM paths WHERE path LIKE ?)",
-                     (SHARED + "/%",))
+    return rel
+
+
+def test_a_coauthors_pdf_is_offered_and_copied(lib):
+    rel = janes_paper(lib)
+    looks_like_a_paper = ("UPDATE files SET kind='paper' WHERE hash IN (SELECT hash FROM paths WHERE path=?)", (rel,))
+    lib.conn.execute(*looks_like_a_paper)
+    assert inbox.waiting(lib.cfg, lib.conn) == 1
     [item] = inbox.listing(lib.cfg, lib.conn)["items"]
-    assert (item["source"], item["suggested"], item["mode"]) == ("shared", "bets", "copy")
-    result = inbox.take(lib.cfg, lib.conn, [{"path": item["path"], "collections": ["bets"]}])
-    [(_, new, _, _)] = result["taken"]
-    assert (lib.root / new).is_file() and (lib.root / item["path"]).is_file()   # Jane keeps hers
+    assert (item["path"], item["collection"], item["in_library"]) == (rel, "bets", False)
+    result = inbox.take(lib.cfg, lib.conn, [rel, "phd/research/bets/other.pdf"])
+    [(_, new, work_id, name)] = result["taken"]
+    assert work_id is None and name == "bets" and len(result["refused"]) == 1
+    assert (lib.root / new).is_file() and (lib.root / rel).is_file()                 # Jane keeps hers
+    lib.rescan()
+    lib.conn.execute(*looks_like_a_paper)
+    assert inbox.waiting(lib.cfg, lib.conn) == 0
+    assert [i["in_library"] for i in inbox.listing(lib.cfg, lib.conn)["items"]] == [True]
+
+
+def test_taking_a_known_paper_through_the_page_files_it(lib):
+    rel = janes_paper(lib, (lib.root / LIBRARY_BLP).read_bytes() + b"\n%v2")
+    file_hash = lib.conn.execute("SELECT hash FROM paths WHERE path=?", (rel,)).fetchone()[0]
+    write_read(lib.cfg, file_hash, rel)
+    (lib.root / LIBRARY_BLP).unlink()                       # the library lacks it now
+    lib.rescan()
+    client = TestClient(create_app())
+    assert client.get("/api/sidebar").json()["presets"]["inbox"] == 1
+    [item] = client.get("/api/inbox").json()["items"]
+    assert item["work_id"] == lib.work
+    answer = client.post("/api/inbox/take", json={"paths": [rel], "extra": ["thesis"]}, headers=H).json()
+    [taken] = answer["taken"]
+    assert taken["to"] == f"papers-dump/{CANONICAL}" and answer["jobs"] == []
+    assert works.load_all(lib.cfg)[lib.work]["user"]["collections"] == ["bets", "thesis"]
 
 
 # --- Collections on add -------------------------------------------------------------------------
@@ -287,26 +287,3 @@ def test_pull_refuses_different_versions_and_strangers(lib):
         annotations.pull(lib.cfg, lib.conn, lib.work, f"{SHARED}/blp.pdf", now=later)
     with pytest.raises(annotations.Refused, match="not another copy"):
         annotations.pull(lib.cfg, lib.conn, lib.work, "phd/elsewhere.pdf", now=later)
-
-
-def test_inbox_take_through_the_page_files_a_known_paper(lib, tmp_path, monkeypatch):
-    # A course copy refs read while the folder was still indexed: after the
-    # switch it is only listed, and taking it in files it into its course.
-    (lib.root / COURSE / "blp-course.pdf").write_bytes((lib.root / LIBRARY_BLP).read_bytes() + b"\n%v2")
-    lib.rescan()
-    course_hash = lib.conn.execute("SELECT hash FROM paths WHERE path=?", (f"{COURSE}/blp-course.pdf",)).fetchone()[0]
-    write_read(lib.cfg, course_hash, f"{COURSE}/blp-course.pdf")
-    lib.rescan()
-    (lib.root / LIBRARY_BLP).unlink()                       # the library lacks it now
-    (tmp_path / "config.toml").write_text('inboxes = ["phd/coursework"]\n')
-    monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
-    lib.reload().rescan()
-    client = TestClient(create_app())
-    [item] = client.get("/api/inbox").json()["items"]
-    assert item["work_id"] == lib.work and item["why"] == "read before"
-    answer = client.post("/api/inbox/take", json={"choices": [{"path": item["path"],
-                                                               "collections": [item["suggested"]]}],
-                                                  "extra": ["thesis"]}, headers=H).json()
-    [taken] = answer["taken"]
-    assert taken["to"] == f"papers-dump/{CANONICAL}" and answer["jobs"] == []
-    assert works.load_all(lib.cfg)[lib.work]["user"]["collections"] == ["220a/demand-estimation-ii", "thesis"]

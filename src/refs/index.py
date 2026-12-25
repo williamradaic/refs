@@ -75,9 +75,8 @@ CREATE TABLE IF NOT EXISTS paths (
     birthtime   REAL,
     size        INTEGER,
     last_seen   TEXT,
-    context     TEXT,               -- e.g. coursework/2026-fall/220a
+    context     TEXT,               -- e.g. Research/bets
     area        TEXT,
-    term        TEXT,
     slug        TEXT,
     section     TEXT,
     topic       TEXT,
@@ -236,6 +235,7 @@ ADDED_COLUMNS = [("pages", "INTEGER"), ("marked_pages", "INTEGER"), ("marks", "I
                  ("marks_by", "TEXT"), ("marks_latest", "TEXT"), ("is_working_paper", "INTEGER"),
                  ("appendix", "TEXT"), ("notices", "TEXT")]
 ADDED_PATH_COLUMNS = [("birthtime", "REAL")]
+# (An index made before December 2026 also has a `term` in `paths`, which nothing reads.)
 
 # What connect() creates, so it can tell, by reading only, that there is nothing to do.
 _TABLES = {"meta", "files", "paths", "events", "search", "vectors",
@@ -420,21 +420,21 @@ def _refresh_derived_with_aux(
     layout = contexts.layout_for(cfg)
     path_updates = []
     for row in conn.execute(
-        "SELECT path, hash, context, area, term, slug, section, topic, topic_order FROM paths"
+        "SELECT path, hash, context, area, slug, section, topic, topic_order FROM paths"
     ).fetchall():
         rel_path = row["path"]
         ctx = layout.derive(rel_path)
-        if (row["context"] != ctx.key or row["area"] != ctx.area or row["term"] != ctx.term
+        if (row["context"] != ctx.key or row["area"] != ctx.area
                 or row["slug"] != ctx.slug or row["section"] != ctx.section
                 or row["topic"] != ctx.topic or row["topic_order"] != ctx.topic_order):
             path_updates.append((
-                ctx.key, ctx.area, ctx.term, ctx.slug, ctx.section, ctx.topic,
+                ctx.key, ctx.area, ctx.slug, ctx.section, ctx.topic,
                 ctx.topic_order, rel_path,
             ))
         by_hash.setdefault(row["hash"], []).append((rel_path, ctx))
     if path_updates:
         conn.executemany(
-            "UPDATE paths SET context=?, area=?, term=?, slug=?, section=?, topic=?, "
+            "UPDATE paths SET context=?, area=?, slug=?, section=?, topic=?, "
             "topic_order=? WHERE path=?",
             path_updates,
         )
@@ -460,7 +460,7 @@ def _refresh_derived_with_aux(
         names = from_folders.setdefault(work_of_hash[file_hash] or file_hash, {})
         for _, ctx in located:
             if (found := collection.implicit(ctx)) is not None:
-                names[found[0]] = None
+                names[found] = None
 
     explicit_by_work = {wid: collection.explicit(w) for wid, w in all_works.items()}
 
@@ -814,11 +814,11 @@ def update_collections(conn: sqlite3.Connection, work: dict) -> list[str]:
     """Copy a work's collections into the index after you changed them, so
     filters see the change at once (no scan). Returns the work's full list."""
     names: dict[str, None] = dict.fromkeys(collection.explicit(work))
-    for row in conn.execute("SELECT DISTINCT p.context, p.area, p.term, p.slug FROM paths p "
+    for row in conn.execute("SELECT DISTINCT p.context, p.area, p.slug FROM paths p "
                             "JOIN files f ON f.hash = p.hash WHERE f.work_id = ?", (work["id"],)):
-        ctx = contexts.Context(row["context"], row["area"] or "", row["term"], row["slug"])
+        ctx = contexts.Context(row["context"], row["area"] or "", row["slug"])
         if (found := collection.implicit(ctx)) is not None:
-            names[found[0]] = None
+            names[found] = None
     conn.execute("UPDATE files SET collections=? WHERE work_id=?",
                  (json.dumps(list(names), ensure_ascii=False), work["id"]))
     conn.commit()
@@ -828,10 +828,10 @@ def update_collections(conn: sqlite3.Connection, work: dict) -> list[str]:
 # --- Queries --------------------------------------------------------------------
 
 # `key:value` filters accepted by search(), mapped to what they compare against.
-# `#220a` is `collection:220a` (cli._split_query). course: and project: name a
+# `#220a` is `collection:220a` (cli._split_query). project: (and course:, its older name) is a
 # collection too, and also still match the folder's own name (slug).
 FILTER_ALIASES = {"in": "context"}
-PATH_FILTERS = {"slug", "term", "area", "context", "topic", "section"}
+PATH_FILTERS = {"slug", "area", "context", "topic", "section"}
 FILE_FILTERS = {"kind", "year", "author", "status", "tag", "read", "queued", "collection",
                 "course", "project", "has"}
 
@@ -868,7 +868,7 @@ def _file_dict(row: sqlite3.Row, locations: list[sqlite3.Row]) -> dict:
         "locations": [
             {
                 "path": loc["path"], "context": loc["context"], "area": loc["area"],
-                "term": loc["term"], "slug": loc["slug"], "section": loc["section"],
+                "slug": loc["slug"], "section": loc["section"],
                 "topic": loc["topic"], "topic_order": loc["topic_order"],
                 "mtime": loc["mtime"], "birthtime": loc["birthtime"],
             }

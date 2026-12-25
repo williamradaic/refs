@@ -1,5 +1,5 @@
-"""Collections: the registry, memberships on works, folder-derived courses and
-projects, the #name / course: / project: filters, library.bib, and the CLI."""
+"""Collections: the registry, memberships on works, projects that come
+from folders, the #name / project: filters, library.bib, and the CLI."""
 
 import json
 import os
@@ -61,28 +61,48 @@ def test_names_are_cleaned_and_checked():
 
 
 def test_register_keeps_what_is_not_given(lib):
-    collection.register(lib.cfg, "bets", kind="project", folder="phd/research/bets/readings/lit",
+    collection.register(lib.cfg, "bets", folder="phd/research/bets/readings/lit",
                         shared=True, bib_file="~/phd/research/bets/refs.bib")
-    collection.register(lib.cfg, "bets", term="")           # changes nothing else
+    collection.register(lib.cfg, "bets")                    # changes nothing else
     entry = collection.load(lib.cfg)["bets"]
     assert entry["shared"] and entry["folder"] == "phd/research/bets/readings/lit"
-    assert entry["kind"] == "project" and entry["bib_file"] == "~/phd/research/bets/refs.bib"
-    assert collection.register(lib.cfg, "220a", term="Fall 2026")["term"] == "2026-fall"
-    assert collection.load(lib.cfg)["220a"]["kind"] == "course"         # a course code
+    assert entry["bib_file"] == "~/phd/research/bets/refs.bib"
     with pytest.raises(collection.Invalid):
         collection.register(lib.cfg, "x", folder="/Users/someone/x")
     # The registry carries the data version, like every file refs keeps in Dropbox.
     assert json.loads(collection.registry_path(lib.cfg).read_text())["schema"] == records.SCHEMA
 
 
-def test_folder_contexts_stand_for_collections():
-    layout = contexts.Layout([], ["phd", "papers-dump"], "papers-dump", "phd")
-    assert collection.implicit(layout.derive(BLP)) == ("220a", "course", "2026-fall")
-    assert collection.implicit(layout.derive(BETS)) == ("bets", "project", None)
-    assert collection.implicit(layout.derive("phd/coursework/2025-summer/notes.pdf")) == \
-        ("2025-summer", "course", "2025-summer")
-    assert collection.implicit(layout.derive(SALIENCE)) is None          # the library itself
-    assert collection.implicit(layout.derive("phd/stray.pdf")) is None
+def test_folder_contexts_stand_for_collections(lib):
+    derive = contexts.layout_for(lib.cfg).derive
+    assert collection.implicit(derive(BLP)) == "220a"
+    assert collection.implicit(derive(BETS)) == "bets"
+    assert collection.implicit(derive(SALIENCE)) is None                 # the library itself
+    assert collection.implicit(derive("phd/stray.pdf")) is None
+
+
+def test_courses_of_older_versions_become_projects(lib):
+    old = {"220a": {"kind": "course", "term": "2025-fall", "bib_file": "~/x.bib"},
+           "240b": {"kind": "course", "term": "2026-spring", "color": "teal", "hidden": True},
+           "240b/iv": {"kind": "course", "term": "2026-spring", "order": 3, "label": "IV"},
+           "thesis": {"kind": "project"}, "bets": {"kind": "project", "order": 1}}
+    path = collection.registry_path(lib.cfg)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema": 1, "collections": old}))
+    saved = path.read_text()
+    now = collection.load(lib.cfg)
+    assert path.read_text() == saved                                     # reading changes nothing
+    assert {e["kind"] for e in now.values()} == {"project"}
+    # After the projects, the newest term first; parts keep their place in the reading list.
+    tops = sorted((n for n in now if "/" not in n), key=lambda n: now[n]["order"])
+    assert tops == ["bets", "thesis", "240b", "220a"] and now["240b/iv"]["order"] == 3
+    assert (now["220a"]["icon"], now["220a"]["color"]) == ("graduation-cap", "gray")
+    assert now["220a"]["bib_file"] == "~/x.bib"
+    assert (now["240b"]["icon"], now["240b"]["color"], now["240b"]["hidden"]) == ("graduation-cap", "teal", True)
+    # Any change writes it back, and from then on the order is yours.
+    collection.arrange(lib.cfg, ["220a", "240b", "bets", "thesis"], lib.conn)
+    assert collection.load(lib.cfg)["220a"]["order"] == 1
+    assert "course" not in path.read_text()
 
 
 # --- Membership and search -----------------------------------------------------------------
@@ -91,7 +111,7 @@ def test_folder_collections_are_searchable_without_any_setup(lib):
     assert titles(index.search(lib.conn, [], {"collection": "220a"})) == \
         ["Automobile Prices in Market Equilibrium"]
     assert titles(index.search(lib.conn, [], {"project": "bets"})) == ["Choice and Procrastination"]
-    found = index.search(lib.conn, [], {"course": "220a"})[0]
+    found = index.search(lib.conn, [], {"project": "220a"})[0]
     assert found["collections"] == ["220a"]
 
 
@@ -99,10 +119,10 @@ def test_explicit_membership_follows_the_paper_not_the_folder(lib):
     salience = lib.work[SALIENCE]
     assert collection.change(lib.cfg, [salience], "219a/public-economics") == [salience]
     assert collection.change(lib.cfg, [salience], "219a/public-economics") == []   # once is enough
-    assert collection.load(lib.cfg)["219a/public-economics"]["kind"] == "course"
     index.update_collections(lib.conn, works.load_all(lib.cfg)[salience])
 
-    # A parent takes in its sub-collections; #name, course: and project: agree.
+    # A parent takes in its sub-collections; #name and project: agree
+    # (so does course:, for searches saved when there were courses).
     for filters in ({"collection": "219a"}, {"course": "219a"}, {"collection": "219a/public-economics"}):
         assert titles(index.search(lib.conn, [], filters)) == ["Salience and Taxation"]
     assert index.search(lib.conn, [], {"collection": "219a/other"}) == []
@@ -140,8 +160,7 @@ def test_listing_counts_papers_and_marks_folder_born_collections(lib):
     collection.register(lib.cfg, "thesis")                       # registered, still empty
     scan.scan(lib.cfg, lib.conn)
     rows = {r["name"]: r for r in collection.listing(lib.cfg, lib.conn)}
-    assert rows["220a"]["implicit"] and rows["220a"]["term"] == "2026-fall"
-    assert rows["220a"]["kind"] == "course" and rows["220a"]["works"] == 1
+    assert rows["220a"]["implicit"] and rows["220a"]["works"] == 1
     assert rows["bets"]["works"] == 2 and not rows["bets"]["implicit"]
     assert rows["thesis"]["works"] == 0 and rows["thesis"]["registered"]
 
@@ -182,17 +201,14 @@ def test_exporter_writes_after_a_poke(lib):
 # --- The command line -------------------------------------------------------------------------
 
 def test_project_new_registers_and_makes_the_folder(lib, capsys):
-    assert cli.main(["project", "new", "Bets", "--make-folder", "--shared",
+    assert cli.main(["project", "new", "Bets", "--folder", "phd/research/bets/readings", "--make-folder", "--shared",
                      "--bib", "~/phd/research/bets/refs.bib"]) == 0
     entry = collection.load(lib.cfg)["bets"]
     assert entry["folder"] == "phd/research/bets/readings" and entry["shared"]
     assert (lib.root / "phd/research/bets/readings").is_dir()
-    assert cli.main(["project", "new", "220a", "--course", "--term", "2026-fall"]) == 0
-    assert collection.load(lib.cfg)["220a"] | {"created": None} == {
-        "kind": "course", "term": "2026-fall", "folder": None, "shared": False,
-        "bib_file": None, "created": None}
     # Shared without a folder makes no sense.
     assert cli.main(["project", "new", "x", "--shared"]) == 2
+    assert cli.main(["project", "new", "x", "--make-folder"]) == 2
 
 
 def test_collection_add_remove_and_list(lib, capsys):
@@ -235,18 +251,18 @@ def test_arrange_orders_projects_and_registers_folder_born_ones(lib):
     assert collection.arrange(lib.cfg, ["thesis", "bets"], lib.conn) == ["thesis", "bets"]
     rows = {r["name"]: r for r in collection.listing(lib.cfg, lib.conn)}
     assert (rows["thesis"]["order"], rows["bets"]["order"]) == (1, 2)
-    # bets existed only through its folder: registered now, with the kind its folder gives it.
-    assert collection.load(lib.cfg)["bets"]["kind"] == "project" and rows["bets"]["from_folders"]
+    # bets existed only through its folder: registered now.
+    assert "bets" in collection.load(lib.cfg) and rows["bets"]["from_folders"]
     collection.unarrange(lib.cfg, ["thesis", "bets"])
     assert all(r["order"] is None for r in collection.listing(lib.cfg, lib.conn))
 
 
 def test_hidden_collections_keep_their_papers_and_details(lib):
-    collection.register(lib.cfg, "220a", kind="course", term="2026-fall", folder="phd/coursework/2026-fall/220a")
+    collection.register(lib.cfg, "220a", folder="phd/coursework/2026-fall/220a")
     assert collection.set_hidden(lib.cfg, ["220a"], True, lib.conn) == ["220a"]
     rows = {r["name"]: r for r in collection.listing(lib.cfg, lib.conn)}
-    assert rows["220a"]["hidden"] and rows["220a"]["works"] == 1 and rows["220a"]["term"] == "2026-fall"
-    # Hiding a folder-born collection registers it (here a project, from its folder).
+    assert rows["220a"]["hidden"] and rows["220a"]["works"] == 1
+    # Hiding a folder-born collection registers it.
     collection.set_hidden(lib.cfg, ["bets"], True, lib.conn)
     assert collection.load(lib.cfg)["bets"]["hidden"]
     # A rename keeps it hidden; showing it again leaves the rest of the entry.
@@ -324,7 +340,6 @@ def test_pins_go_after_earlier_ones_and_can_be_rearranged(lib):
     collection.pin(lib.cfg, ["220a", "bets"], True, lib.conn)        # bets stays where it was
     registry = collection.load(lib.cfg)
     assert (registry["bets"]["pinned"], registry["220a"]["pinned"]) == (1, 2)
-    assert registry["220a"]["kind"] == "course"                       # registered as its folder says
     collection.arrange(lib.cfg, ["220a", "bets"], lib.conn, field="pinned")
     rows = {r["name"]: r for r in collection.listing(lib.cfg, lib.conn)}
     assert (rows["220a"]["pinned"], rows["bets"]["pinned"]) == (1, 2)

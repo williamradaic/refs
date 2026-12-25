@@ -10,9 +10,10 @@ Every change is checked before anything is written: each value on its own
 (a watched folder must exist inside the library folder, the notes folder
 must be somewhere that exists), then the whole file, by loading it exactly as refs will.
 
-The lists that keep files away from the app (exclude_paths, ignore_dirs,
-no_llm, no_rename) only ever add to the built-in defaults, so the page shows
-the defaults as fixed and stores only your additions.
+The lists that keep files away from the app (exclude_paths, no_llm) only ever
+add to the built-in defaults, so the page shows the defaults as fixed and
+stores only your additions. A few rarely needed settings are only in the file:
+ignore_dirs and no_rename, for example.
 """
 
 from __future__ import annotations
@@ -53,7 +54,6 @@ SECTIONS = [
     Section("look", "General", "Appearance", "Changes show right away."),
     Section("show", "General", "Sidebar and list", "What the main window shows. Changes show right away."),
     Section("folders", "Library", "Folders", "Where your papers live."),
-    Section("organize", "Library", "Courses and projects", "How folders become courses and projects."),
     Section("subjects", "Library", "Fields and methods", f"The words {APP} may tag papers with."),
     Section("notes", "Library", "Notes and citations", "Reading notes, highlights, and how papers are cited."),
     Section("privacy", "Library", "Privacy", f"What {APP} may read, and what may leave this Mac."),
@@ -95,25 +95,12 @@ FIELDS = [
     Field("dropbox_root", "folders", "Library folder", kind="library",
           help=f"The folder {APP} indexes, usually your Dropbox. Every folder below is inside it."),
     Field("roots", "folders", "Watched folders", kind="folders", placeholder="Add a folder",
-          help="Scanned for PDFs, with everything inside them."),
-    Field("inboxes", "folders", "Inbox folders", kind="folders", placeholder="Add a folder",
-          help="Listed but not indexed. The Inbox view shows the papers in them that your library lacks."),
+          help="Scanned for PDFs, with everything inside them. Each folder inside one becomes a project."),
     Field("dump", "folders", "Quick-add folder", kind="folder",
           help=f"Where added papers go, and the one folder {APP} renames freely. Created if it does not exist."),
     Field("downloads_folder", "folders", "Downloads folder", kind="local", placeholder="~/Downloads",
           help="Where your browser saves PDFs. Nothing there is sent anywhere until you take it in. "
                "Empty turns the Downloads view off."),
-
-    Field("layout", "organize", "Layout", kind="choice", choices=["folders", "phd"],
-          labels={"folders": "By folder", "phd": "PhD"},
-          help="By folder: each folder inside a watched folder is a course or project, so research/bets "
-               "becomes bets. PhD: the term is read too, so coursework/2026-fall/220a becomes 220a in Fall 2026."),
-    Field("contexts", "organize", "Your own rules", kind="rules",
-          placeholder="e.g. Classes/{term}/{course}",
-          help="Tried before the layout. {term} is a term folder (Fall 2026), {course} a course (Econ 240A), "
-               "{name} any folder, {area} any folder that names the area."),
-    Field("no_rename", "organize", "Never rename in", kind="names", placeholder="Add a folder name",
-          help="Folders that another tool keeps in sync."),
 
     Field("fields", "subjects", "Fields", kind="tags", placeholder="Add a field",
           help="What a paper is about. New papers get one or two of these, and the sidebar lists the most used."),
@@ -136,8 +123,6 @@ FIELDS = [
           help="Never read, indexed or sent anywhere."),
     Field("no_llm", "privacy", "Never sent to the AI", kind="folders", placeholder="Add a folder",
           help="Indexed and searchable, but the text stays on this Mac. For manuscripts you referee, for example."),
-    Field("ignore_dirs", "privacy", "Skipped folder names", kind="names", placeholder="e.g. admin",
-          help="Any folder with one of these names, at any depth."),
 
     Field("ai_provider", "ai", "Service", kind="choice", choices=list(providers.PROVIDERS),
           labels={p.id: p.label for p in providers.PROVIDERS.values()},
@@ -335,11 +320,8 @@ def normalize(key: str, value, root: Path):
     if kind == "folder":
         return _inside(key, str(value), root)
 
-    if kind in {"names", "globs", "rules"}:
-        names = [v for v in _strings(key, value) if v]
-        if kind == "names" and any("/" in name for name in names):
-            raise SettingError(key, "folder names only, without slashes")
-        return _without_builtin(key, names)
+    if kind == "globs":
+        return _without_builtin(key, [v for v in _strings(key, value) if v])
 
     if kind == "tags":                           # "a, b" typed or pasted is two names
         names = subjects.clean([name for v in _strings(key, value) for name in v.split(",")])
@@ -474,7 +456,7 @@ def save(changes: dict, path: Path | None = None, *, only_unset: bool = False) -
             document.pop(key, None)
     new_text = tomlkit.dumps(document)
 
-    # The whole file, loaded in memory exactly as refs will load it (layout names, rules).
+    # The whole file, loaded in memory exactly as refs will load it .
     try:
         after = config.from_toml_text(new_text)
     except SystemExit as error:

@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import access, config, contexts
+from . import access, config
 
 # How deep the tree the page shows goes (counts still include everything below).
 TREE_DEPTH = 3
@@ -68,13 +68,6 @@ class Folder:
     def as_dict(self) -> dict:
         return {"name": self.name, "path": self.path, "pdfs": self.pdfs,
                 "children": [c.as_dict() for c in sorted(self.children, key=lambda c: c.name.lower())]}
-
-    def term_parent(self) -> bool:
-        """Its folders are terms ("Fall 2026", "2025-spring"): courses live
-        inside them, so a rule "<this>/{term}/{course}" fits."""
-        named = [c for c in self.children if c.pdfs]
-        terms = [c for c in named if contexts.term_of(c.name)]
-        return bool(terms) and 2 * len(terms) >= len(named)
 
 
 def library_candidates() -> list[dict]:
@@ -173,9 +166,7 @@ def survey(root: Path, ignore_dirs: frozenset[str] | None = None,
             idx = path.rfind("/", 0, idx)
         if not covered:
             kept.append(s)
-    rules = [f"{node.path}/{{term}}/{{course}}" for node in nodes.values()
-             if node.path and node.term_parent()]
-    return {"tree": top.as_dict(), "suggestions": kept, "term_rules": rules, "complete": complete,
+    return {"tree": top.as_dict(), "suggestions": kept, "complete": complete,
             "blocked": blocked, "program": access.program(),
             "seconds": round(time.monotonic() - started, 1)}
 
@@ -196,8 +187,3 @@ def pdfs_in(tree: dict, roots: list[str], exclude: list[str] = ()) -> int:
     if _under(tree["path"], roots) and tree["path"] and not _under(tree["path"], exclude):
         return tree["pdfs"]
     return sum(pdfs_in(child, roots, exclude) for child in tree["children"])
-
-
-def rules_for(found: dict, roots: list[str]) -> list[str]:
-    """The survey's term rules that lie inside the chosen folders."""
-    return [r for r in found["term_rules"] if _under(r.split("/{term}")[0], roots)]

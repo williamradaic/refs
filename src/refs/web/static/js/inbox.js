@@ -1,22 +1,17 @@
-// Triage: papers outside the library folder that it lacks.
+// Triage: papers coauthors added to a shared folder, which the library lacks (inbox.py).
+// Each row says the project it goes in. Taking one in copies it into the library, named
+// like the library's other files; the coauthors keep theirs.
 
 import { follow } from "./adding.js";
 import { $, esc, get, post, say, sayBad } from "./api.js";
 import { screen } from "./empty.js";
-import { pickRow, pickTopic, takeButton, tickAll } from "./downloads.js";
+import { chosenProjects, pickRow, pickTopic, takeButton, tickAll } from "./downloads.js";
 import { authorsShort, barHtml, listToken, search } from "./list.js";
 import { projectChip } from "./projects.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { aiCost } from "./activity.js";
 import { APP } from "./brand.js";
-
-// --- the inbox (inbox.py) ----------------------------------------------------------------
-// Papers outside the library folder that it lacks: in inbox folders (course
-// folders, a course site's sync folder; listed, not indexed) and in shared
-// folders (a coauthor's addition). Each row says the collection it would go
-// in; ticked rows are taken into the library (moved, or copied from shared and
-// managed folders), named like the library's other files.
 
 export async function showInbox(token) {
   const data = await get("/api/inbox");
@@ -27,17 +22,17 @@ export async function showInbox(token) {
   const shown = state.inboxHad ? data.items : waiting;
   const takeable = new Set(waiting.map((i) => i.path));
   for (const path of [...state.picked]) if (!takeable.has(path)) state.picked.delete(path);
-  $("count").textContent = data.unseen ? `Looking at ${data.unseen} more PDFs…` : `${waiting.length} in the inbox`;
+  $("count").textContent = `${waiting.length} from coauthors`;
   const nav = $("side").querySelector('.nav[data-view="inbox"] .n');
   if (nav) nav.textContent = waiting.length;
   const had = data.items.length - waiting.length;
-  let html = `<div class="listtop">${barHtml("<h1>Inbox</h1>", `${waiting.length} to file`,
+  let html = `<div class="listtop">${barHtml("<h1>From coauthors</h1>", `${waiting.length} to file`,
     (had ? `<button class="btn" data-inbox-had="1">${state.inboxHad ? "Hide" : "Show"} ${had} already in the library</button>` : "")
     + tickAll(waiting.length) + takeButton(`data-inbox="take"`))}</div>`;
   if (!shown.length) {
-    html += screen(data.inboxes.length ? { title: "The inbox is empty", text: "Papers in your inbox folders that the library lacks show up here." }
-      : { title: "No inbox folders yet", text: `${APP} can look for papers in course folders, or where a course site syncs to.`,
-        buttons: `<button class="btn" data-open-settings="folders">Choose folders…</button>` });
+    html += screen(Object.keys(data.shared).length
+      ? { title: "Nothing new from coauthors", text: "Papers they add to a shared folder show up here." }
+      : { title: "No shared folders yet", text: "In a project’s details, choose its folder and say that it is shared with coauthors. Papers they add to it show up here." });
   }
   let folder = null;
   for (const item of shown) {
@@ -48,38 +43,30 @@ export async function showInbox(token) {
     }
     const about = item.title ? `${authorsShort(item.authors)}${item.year ? ` (${item.year})` : ""} ${item.title}` : item.name;
     html += pickRow({ key: item.path, can: takeable.has(item.path), kind: item.kind, name: about, title: item.name,
-      why: item.in_library ? "already in the library" : item.why,
-      end: `<span class="to">${item.in_library ? "" : item.suggested ? projectChip(item.suggested) : "library"}</span>` });
+      why: item.in_library ? "already in the library" : "", end: `<span class="to">${projectChip(item.collection)}</span>` });
   }
   $("list").innerHTML = html;
   drawInboxDetail();
 }
 
 function drawInboxDetail() {
-  const { inboxes } = state.inbox;
-  $("detail").innerHTML = `<div class="takein"><h1>Take in from the inbox</h1>
-    <p>Papers the library lacks, in ${inboxes.length ? "your inbox folders" : "no inbox folders yet"} and in folders shared with
-      coauthors. Each goes into the project or course on its row.</p>
-    ${inboxes.length ? `<section><h2 class="heading">Inbox folders</h2>${inboxes.map((f) => `<p class="mono">${esc(f)}</p>`).join("")}</section>` : ""}
+  $("detail").innerHTML = `<div class="takein"><h1>Take in from coauthors</h1>
+    <p>Papers in folders you share with coauthors that your library lacks. Each goes into the project on its row.</p>
     <section><h2 class="heading">Also put them in</h2>
-      <input class="field" name="inboxinto" aria-label="More projects or courses to put them in" value="${esc(state.inboxInto ?? "")}"
-        placeholder="Projects or courses: #bets" spellcheck="false" autocomplete="off"></section>
-    <p class="dim">A PDF is moved into the library and named like the others. From a folder shared with coauthors, or kept by
-      another tool, it is copied, so the original stays. One that ${APP} never read is read first (${aiCost()}).
-      <kbd>u</kbd> undoes.</p></div>`;
+      <input class="field" name="inboxinto" aria-label="More projects to put them in" value="${esc(state.inboxInto ?? "")}"
+        placeholder="Projects: #bets" spellcheck="false" autocomplete="off"></section>
+    <p class="dim">A PDF is copied into the library and named like the others, so the coauthors keep theirs. One that ${APP}
+      never read is read first (${aiCost()}). <kbd>u</kbd> undoes.</p></div>`;
   $("detail").querySelector("input[name=inboxinto]").addEventListener("input", (event) => {
     state.inboxInto = event.target.value;
   });
 }
 
 export async function takeInbox() {
-  const byPath = Object.fromEntries((state.inbox?.items ?? []).map((i) => [i.path, i]));
-  const choices = [...state.picked].filter((p) => byPath[p])
-    .map((path) => ({ path, collections: byPath[path].suggested ? [byPath[path].suggested] : [] }));
-  if (!choices.length) { say("Tick the papers to take in first."); return; }
-  const extra = (state.inboxInto ?? "").split(/[\s,]+/).map((w) => w.replace(/^#/, "")).filter(Boolean);
-  say(`Taking ${choices.length} into the library …`, 0);
-  const answer = await post("/api/inbox/take", { choices, extra });
+  const paths = [...state.picked].filter((path) => state.inbox?.items.some((i) => i.path === path));
+  if (!paths.length) { say("Tick the papers to take in first."); return; }
+  say(`Taking ${paths.length} into the library …`, 0);
+  const answer = await post("/api/inbox/take", { paths, extra: chosenProjects(state.inboxInto) });
   if (answer.detail) { sayBad(answer.detail); return; }
   state.picked.clear();
   state.lastFiled = answer.taken.length;           // u undoes them (the journal)

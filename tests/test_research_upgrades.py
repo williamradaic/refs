@@ -198,7 +198,7 @@ def test_append_bib_endpoint(env):
     wid = works.sync(cfg)["h1"]
     scan.scan(cfg, conn)
     bib_file = root / "refs.bib"
-    collection.register(cfg, "bets", kind="project", bib_file="refs.bib")
+    collection.register(cfg, "bets", bib_file="refs.bib")
     collection.change(cfg, [wid], "bets")
 
     client = TestClient(create_app(watch=False))

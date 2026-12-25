@@ -1,4 +1,4 @@
-// Projects and courses as they look on the page: the icon and color, the "In" cell, the
+// Projects as they look on the page: the icon and color, the "In" cell, the
 // title over a project's papers, the chip in the details, and the picker that changes them.
 //
 // Every collection from the server has an icon and a color (looks.py). The colors are
@@ -45,7 +45,7 @@ export function drawLook({ icon, color }, size = 14, name = "") {
     `<use href="#pi-${esc(icon)}${size >= 20 ? "-l" : ""}"/></svg>`;
 }
 
-// A project's icon in its color, a course's gray cap; a part has its project's.
+// A project's icon in its color; a part has its project's.
 export const projectIcon = (name, size = 14) => drawLook(lookOf(name), size, name);
 
 // Give everything on the page the look its project has now: after a change, and
@@ -59,7 +59,7 @@ export function repaintLooks() {
   }
 }
 
-// What the "In" column says: the first project or course, then an icon for
+// What the "In" column says: the first project, then an icon for
 // each of the others. All the names are on hover. `names` as the server sends
 // them: yours first, then the folders'.
 export function inCell(names) {
@@ -99,7 +99,7 @@ document.addEventListener("click", (event) => {
 let picker = null;                     // { box, anchor, close }
 export const closePicker = () => picker?.close();
 
-// Icon and color of the project or course `name`, under `anchor`. A click on
+// Icon and color of the project `name`, under `anchor`. A click on
 // one shows and saves it at once. With `use` ({ look(), set(change) }),
 // it changes that instead: the window that makes or edits a project.
 export function openPicker(anchor, name, use = null) {
@@ -119,8 +119,7 @@ export function openPicker(anchor, name, use = null) {
   const icons = Object.entries(ICONS).map(([icon, [label]]) => `<button type="button" class="pickicon" data-icon="${icon}"
       title="${label}" aria-label="${label}">${drawLook({ icon, color: "now" }, 24)}</button>`).join("");
   box.innerHTML = `<h2 class="heading" id="pickcolor">Color</h2><div class="swatches" role="group" aria-labelledby="pickcolor">${cells}</div>
-    <h2 class="heading" id="pickicon">Icon</h2><div class="pickicons" role="group" aria-labelledby="pickicon">${icons}</div>
-    <div class="pickfoot" hidden><button type="button" class="link" data-default>Back to the gray cap</button></div>`;
+    <h2 class="heading" id="pickicon">Icon</h2><div class="pickicons" role="group" aria-labelledby="pickicon">${icons}</div>`;
 
   // Show what is chosen; one button per group is in the tab order, arrows do the rest.
   function mark() {
@@ -134,17 +133,12 @@ export function openPicker(anchor, name, use = null) {
         b.tabIndex = b === (on ?? group[0]) ? 0 : -1;
       }
     }
-    // A course starts as a gray cap, and can go back to it. A project always has a color of its own.
-    const foot = box.querySelector(".pickfoot"), had = foot.contains(document.activeElement);
-    foot.hidden = look.kind !== "course" || !(look.icon_chosen || look.color_chosen);
-    if (had && foot.hidden) box.querySelector('[data-icon][tabindex="0"]').focus();
   }
   box.addEventListener("click", (event) => {
     const b = event.target.closest("button");
     if (!b) return;
     if (b.dataset.color) set({ color: b.dataset.color });
-    else if (b.dataset.icon) set({ icon: b.dataset.icon });
-    else set({ icon: "", color: "" });
+    else set({ icon: b.dataset.icon });
   });
   box.addEventListener("keydown", (event) => {
     event.stopPropagation();                       // j, k, r … are the list's keys

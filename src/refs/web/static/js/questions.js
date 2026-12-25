@@ -106,7 +106,7 @@ export async function trashFromDownloads(names) {
     body: `${APP} has the same ${one ? "file" : "files"}, so nothing is lost.`, ok: "Move to Trash", danger: true });
 }
 
-// --- projects and courses ------------------------------------------------------------------
+// --- projects ------------------------------------------------------------------
 
 // The list may be showing the project that changed, or a part of it.
 function follow(old, name) {

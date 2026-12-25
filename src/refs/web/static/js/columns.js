@@ -52,9 +52,9 @@ export const COLUMNS = {
                  hint ? `<span class="hint">${esc(hint)}</span>` : ""}</span>`; } },
   abbr:    { label: "Journal", width: 80,  cls: "ab", sort: (i) => (i.abbr ?? i.venue_label ?? last).toLowerCase(),
              text: (i) => i.abbr ?? i.venue_label ?? "" },
-  // Where it belongs: the first project or course by name, the others by icon. In a project
+  // Where it belongs: the first project by name, the others by icon. In a project
   // with parts, the part.
-  in:      { label: "In", name: "projects and courses", width: 164, cls: "in",
+  in:      { label: "In", name: "projects", width: 164, cls: "in",
              sort: (i) => (partOf(i) ?? i.collections?.[0] ?? last).toLowerCase(),
              cell: (i) => `<span class="in">${hasParts() ? esc(partOf(i) ?? "") : inCell(others(i))}</span>` },
   venue:   { label: "Publication", width: 168, cls: "ve",

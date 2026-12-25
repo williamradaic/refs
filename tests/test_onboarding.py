@@ -58,13 +58,6 @@ def test_private_folders_are_suggested_by_short_names_only(library):
     assert not any("tax-design" in path for path in found)
 
 
-def test_term_folders_suggest_a_course_rule(library):
-    found = onboarding.survey(library)
-    assert found["term_rules"] == ["Classes/{term}/{course}"]
-    assert onboarding.rules_for(found, ["Classes"]) == ["Classes/{term}/{course}"]
-    assert onboarding.rules_for(found, ["Research"]) == []
-
-
 def test_library_candidates_and_starting_without_dropbox(tmp_path, monkeypatch):
     home = tmp_path / "home"
     (home / "Library" / "Mobile Documents" / "com~apple~CloudDocs").mkdir(parents=True)
@@ -90,7 +83,7 @@ def test_init_in_the_terminal(library, monkeypatch, capsys):
     assert cfg.roots == ["Research", "Classes", "papers-dump"]
     assert (library / "papers-dump").is_dir()
     assert cfg.no_llm == ["Research/referee"] and cfg.auto_process == "none"
-    assert cfg.contexts == ["Classes/{term}/{course}"] and cfg.notes_folder is None
+    assert cfg.notes_folder is None
     assert cfg.fields[0] == "political history" and "archival research" in cfg.methods     # subject 8
     assert "background service was left alone" in capsys.readouterr().out
     # Set up now: init says so instead of asking again.

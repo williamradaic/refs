@@ -72,15 +72,7 @@ def test_where_the_notes_are(cfg, text, folder):
     assert config.from_toml_text(text).notes_folder == (Path(folder) if folder else None)
 
 
-def test_layout_and_rules_are_checked_when_loading(tmp_path, monkeypatch, cfg):
-    assert (cfg.layout, cfg.contexts) == ("folders", [])
-    settings = tmp_path / "config.toml"
-    monkeypatch.setenv("REFS_CONFIG", str(settings))
-    settings.write_text('layout = "phd"\ncontexts = ["Classes/{term}/{course}"]\n')
-    assert config.load().contexts == ["Classes/{term}/{course}"]
-    settings.write_text('contexts = ["Classes/{semester}"]\n')
-    with pytest.raises(SystemExit, match="unknown placeholder"):
-        config.load()
-    settings.write_text('layout = "law-school"\n')
-    with pytest.raises(SystemExit, match="layout must be one of folders, phd"):
-        config.load()
+def test_settings_of_older_versions_are_ignored(cfg):
+    cfg = config.from_toml_text('layout = "phd"\ncontexts = ["Classes/{term}/{course}"]\ninboxes = ["Classes"]\n'
+                                'roots = ["Papers"]\n')
+    assert cfg.roots == ["Papers"] and not hasattr(cfg, "inboxes")

@@ -31,17 +31,17 @@ def fake_encoder(texts: list[str], query: bool) -> np.ndarray:
 
 
 # The tests' library is laid out like a PhD student's Dropbox (phd/coursework/
-# <term>/<course>, phd/research/<project>, a papers-dump), with private folders
-# to keep out. These settings describe it; the shipped defaults are generic.
+# <term>/<course>, phd/research/<project>, a papers-dump): a watched folder
+# around each group of projects, and private folders to keep out. These settings describe it; the shipped defaults are generic.
 TEST_LIBRARY = {
-    "roots": ["phd", "papers-dump"],
+    "roots": ["phd", "phd/coursework/2026-fall", "phd/coursework/2026-spring", "phd/research", "phd/referee",
+              "papers-dump"],
     "dump": "papers-dump",
     "state_dir": "phd/tools/refs",
     "exclude_paths": ["phd/admission", "phd/move-in"],
     "ignore_dirs": [*config.DEFAULTS["ignore_dirs"], "admin"],
     "no_llm": ["phd/referee"],
     "no_rename": [*config.DEFAULTS["no_rename"], "canvas-sync"],
-    "layout": "phd",
     "bib_files": [],                   # tests list their own .bib files
 }
 

@@ -20,7 +20,7 @@ import { count, sentence, short } from "./words.js";
 
 export function projectChips(names = []) {
   return `<div class="field text chips">${names.map(chip).join("")}<input autocomplete="off" spellcheck="false"
-    aria-label="Projects and courses" placeholder="${names.length ? "" : "a project or course, optional"}"></div>
+    aria-label="Projects" placeholder="${names.length ? "" : "a project, optional"}"></div>
     <div class="choices small" hidden></div>`;
 }
 const chip = (name) => `<span class="tagchip" data-name="${esc(name)}">${projectIcon(name)}${esc(name)}<button

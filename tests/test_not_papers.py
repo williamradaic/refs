@@ -49,6 +49,13 @@ def test_the_page_lists_them_only_when_asked(lib):
         assert titles(page.get("/api/search", params={"q": q})) == ["Demand slides"]
 
 
+def test_the_page_says_how_many_and_lists_them(lib):
+    page = TestClient(create_app(watch=False))
+    assert page.get("/api/sidebar").json()["presets"]["aside"] == 1
+    assert titles(page.get("/api/search", params={"view": "aside"})) == ["Demand slides"]
+    assert titles(page.get("/api/search", params={"view": "aside", "q": "cars"})) == []
+
+
 def test_find_lists_them_only_when_asked(lib, capsys):
     assert cli.main(["find", "demand", "--json"]) == 0
     assert [i["title"] for i in json.loads(capsys.readouterr().out)] == ["Demand for cars"]

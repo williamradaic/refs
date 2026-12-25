@@ -1,7 +1,7 @@
 """Tidying the library from the web page: filing PDFs and identical copies.
 
 * File to…: move a PDF into another folder under the scanned roots (typically
-  out of papers-dump into a course or project folder). This is the only way
+  out of papers-dump into a project folder). This is the only way
   refs moves a file. The file keeps its name, and the move is journaled like
   a rename, so `refs rename --undo` reverses it.
 * Copy to…: the same, but the original stays put; for a PDF that has to sit

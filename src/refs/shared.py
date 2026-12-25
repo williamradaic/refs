@@ -8,7 +8,7 @@ the paper and the shared folder gets a copy:
   collection's folder (organize.copy: journaled, undoable).
 * Taking it out never deletes anything by itself; the page asks whether the
   shared copy should go to the Trash.
-* A PDF a coauthor adds to the shared folder is offered in the Inbox view
+* A PDF a coauthor adds to the shared folder is offered under Triage
   (inbox.py), to copy into the library with the collection filled in.
 
 A copy is *recorded* when the work has one location in the library and

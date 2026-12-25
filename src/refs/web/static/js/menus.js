@@ -3,7 +3,7 @@
 //
 // Every action has one home in the bar and shows its key there, and an item
 // that has a key runs what the key runs. Right-click anything that has actions
-// of its own: a paper (or the selection), a course or project, a term, a
+// of its own: a paper (or the selection), a project, a
 // sidebar heading, a column heading, a file, or a project or tag in the
 // details. In a text field, on selected text, or where nothing has a menu, the
 // browser's own menu appears.
@@ -21,6 +21,7 @@ import {
 } from "./columns.js";
 import { detailDone, detailTab, focusNote, showTab } from "./detail.js";
 import { READ_ORDER, openAppendixPicker } from "./detail_extras.js";
+import { chooseImportFolder } from "./folder_import.js";
 import { MARKS } from "./icons.js";
 import { openImport } from "./importer.js";
 import { search, select } from "./list.js";
@@ -96,7 +97,7 @@ export function paperMenu(row) {
     w && { label: "Copy as", sub: () => [...styleItems({ work_ids: [w] }), SEP, key && citeCommand([key]),
       { label: "Save RIS file…", run: () => saveRis({ work_ids: [w] }) }] },
     SEP,
-    w && { label: "Add to a project or course…", key: "#", run: () => openAddTo([w]) },
+    w && { label: "Add to a project…", key: "#", run: () => openAddTo([w]) },
     here && { label: `Take out of ${state.collection}`, run: () => collect([w], state.collection, false) },
     has && { label: "Move to folder…", key: "F", run: () => openMoveTo([path], "move") },
     has && { label: "Copy to folder…", key: "C", run: () => openMoveTo([path], "copy") },
@@ -156,7 +157,7 @@ export function selectionMenu() {
     { label: "Copy as", off: none, sub: () => [...styleItems({ work_ids: ids }), SEP, citeCommand(keys),
       { label: "Save RIS file…", run: () => saveRis({ work_ids: ids }) }] },
     SEP,
-    { label: "Add to a project or course…", key: "#", off: none, run: () => batchAct("collect") },
+    { label: "Add to a project…", key: "#", off: none, run: () => batchAct("collect") },
     state.collection && { label: `Take out of ${state.collection}`, run: () => batchAct("uncollect") },
     bib && { label: `Add to ${bib.split("/").pop()}`, off: none, run: () => batchAct("append-bib") },
     { label: "Move to folder…", key: "F", off: noPdf, run: () => batchAct("move") },
@@ -168,7 +169,7 @@ export function selectionMenu() {
   ] };
 }
 
-// --- projects and courses -------------------------------------------------------------------
+// --- projects ------------------------------------------------------------------------------
 
 const collectionBibtex = (name) => get(`/api/collections/bibtex?name=${encodeURIComponent(name)}`).then((d) => d.bibtex ?? "");
 const copyCollectionBibtex = (name, n) => copyText(collectionBibtex(name), `Copied BibTeX for ${papers(n)} in ${name}.`);
@@ -179,9 +180,9 @@ function collectionMenu(el) {
   if (!c) return null;
   const top = !name.includes("/");
   // Moving: among the pins when opened on a pin, else among the projects.
-  const group = el.dataset.drag ?? (top && c.kind !== "course" ? "project" : null);
-  const shown = group ? groupOrder(group).filter((n) => group === "pinned" || state.showHidden.project
-    || !tucked(state.collectionInfo[n] ?? {}, "project")) : [];
+  const group = el.dataset.drag ?? (top ? "project" : null);
+  const shown = group ? groupOrder(group).filter((n) => group === "pinned" || state.showHidden
+    || !tucked(state.collectionInfo[n] ?? {})) : [];
   const at = shown.indexOf(name);
   const byFolder = c.implicit && "its papers are in it because of their folder: rename or move the folder instead";
   return { title: `${name}, ${papers(c.works)}`, items: [
@@ -214,40 +215,27 @@ function collectionMenu(el) {
   ] };
 }
 
-// A term heading: hide or show all its courses at once.
-function termMenu(el) {
-  const term = el.dataset.term || null;
-  const courses = (state.sidebar?.collections ?? [])
-    .filter((c) => !c.name.includes("/") && c.kind === "course" && (c.term ?? null) === term);
-  const shown = courses.filter((c) => !c.hidden).map((c) => c.name);
-  const hidden = courses.filter((c) => c.hidden).map((c) => c.name);
-  return { title: term ?? "no term", items: [
-    shown.length && { label: shown.length === 1 ? "Hide its course" : `Hide its ${shown.length} courses`, run: () => hideCollections(shown) },
-    hidden.length && { label: `Show the ${hidden.length} hidden`, run: () => hideCollections(hidden, false) },
-  ] };
-}
-
-const SORT_NAMES = { custom: "My order", term: "By term", az: "A to Z", newest: "Newest first",
+const SORT_NAMES = { custom: "My order", az: "A to Z", newest: "Newest first",
   recent: "Recently added to", size: "Most papers" };
 
-// A sidebar heading (and, for Projects and Courses, their "N hidden" and "new" lines).
+// A sidebar heading (and, for Projects, its "N hidden" and "new" lines).
 function sectionMenu(el) {
-  const key = el.dataset.section ?? el.dataset.showHidden ?? el.dataset.newcoll;
-  const kind = key === "project" || key === "course" ? key : null;
-  const away = kind ? sectionTops(kind).filter((c) => tucked(c, kind)).length : 0;
+  const key = el.dataset.section ?? "project";
+  const projects = key === "project";
+  const away = projects ? sectionTops().filter(tucked).length : 0;
   const pinned = key === "pinned" ? Object.values(state.collectionInfo).filter((c) => c.pinned).map((c) => c.name) : [];
   return { title: sectionTitle(key), items: [
-    kind && { label: `New ${kind}…`, run: () => openProject({ kind }) },
+    projects && { label: "New project…", run: () => openProject() },
     SEP,
     ...(SORT_CHOICES[key] ?? []).map((mode) => ({ label: SORT_NAMES[mode] ?? capital(SORTS[mode]), radio: true,
       on: state.side.sort[key] === mode, run: () => { state.side.sort[key] = mode; saveSide(); } })),
     SEP,
-    kind && { label: "Hide empty ones", on: Boolean(state.side.empty[kind]), run: () => {
-      state.side.empty[kind] = !state.side.empty[kind]; saveSide(); } },
+    projects && { label: "Hide empty ones", on: Boolean(state.side.empty.project), run: () => {
+      state.side.empty.project = !state.side.empty.project; saveSide(); } },
     key === "review" && { label: "Hide empty lists", on: Boolean(state.side.quiet), run: () => { state.side.quiet = !state.side.quiet; saveSide(); } },
-    away && { label: `Show the ${away} hidden`, on: Boolean(state.showHidden[kind]),
-      run: () => { state.showHidden[kind] = !state.showHidden[kind]; drawSidebar(); } },
-    kind && { label: "Choose which show…", run: () => openChooser() },
+    away && { label: `Show the ${away} hidden`, on: state.showHidden,
+      run: () => { state.showHidden = !state.showHidden; drawSidebar(); } },
+    projects && { label: "Choose which show…", run: () => openChooser() },
     pinned.length && { label: "Unpin all", run: () => pinCollections(pinned, false) },
     SEP,
     { label: state.side.folded[key] ? "Unfold" : "Fold", run: () => foldSection(key) },
@@ -304,7 +292,7 @@ function fileMenu(el) {
   ] };
 }
 
-// A project or course the paper is in.
+// A project the paper is in.
 function chipMenu(el) {
   const name = el.dataset.collShow, own = el.closest(".chip")?.querySelector("[data-coll-out]");
   const w = state.items[state.selected]?.work_id;
@@ -340,7 +328,6 @@ const MENUS = [
   ["#list .hc[data-col]", columnMenu],
   ["#list .row[data-i]", paperMenu],
   ["#side .nav[data-collection]", collectionMenu],
-  ["#side .group[data-term]", termMenu],
   ["#side [data-section], #side [data-show-hidden], #side [data-newcoll]", sectionMenu],
 ];
 
@@ -403,6 +390,7 @@ const BAR = {
   File: () => [
     { label: "Add a paper…", key: "a", run: press("a") },
     { label: "Import a list…", run: () => openImport(state.collection ?? "") },
+    { label: "Import a folder…", run: chooseImportFolder },
     { label: "Bookmarklet…", run: () => window.open("/bookmarklet", "_blank") },
     SEP,
     { label: "Check the folders now", key: "R", run: press("R") },
@@ -444,7 +432,7 @@ const BAR = {
     return [
       listItem("all", "All papers", p.all), listItem("unread", "Unread", p.unread), listItem("queue", "Queued", p.queue),
       listItem("skimmed", "Skimmed", p.skimmed ?? 0), listItem("reading", "Reading", p.reading), listItem("read", "Read", p.read),
-      listItem("wanted", "No PDF yet", p.wanted),
+      listItem("wanted", "No PDF yet", p.wanted), queueItem("aside", "Not papers", p.aside),
       SEP,
       { label: "First paper", key: "g", off: !state.items.length, run: press("g") },
       { label: "Last paper", key: "G", off: !state.items.length, run: press("G") },
@@ -461,7 +449,7 @@ const BAR = {
       SEP,
       // "waiting": macOS is asking whether refs may open Downloads.
       p.downloads === "waiting" ? listItem("downloads", "Downloads", "…") : queueItem("downloads", "Downloads", p.downloads),
-      queueItem("inbox", "Inbox", p.inbox),
+      queueItem("inbox", "From coauthors", p.inbox),
     ];
   },
   Help: () => [
@@ -535,7 +523,7 @@ export function wireMenus() {
       const el = target.closest(selector);
       if (!el) continue;
       const menu = build(el);
-      const anchor = el.closest(".nav, .row, .hc, .loc, .group, .label, .tag") ?? el;
+      const anchor = el.closest(".nav, .row, .hc, .loc, .label, .tag") ?? el;
       if (menu && openMenu({ x: event.clientX, y: event.clientY, ...menu, anchor })) {
         event.preventDefault();
         getSelection()?.removeAllRanges();

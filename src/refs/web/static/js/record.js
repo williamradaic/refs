@@ -10,6 +10,7 @@ import { renderDetail, showTab } from "./detail.js";
 import { openAppendixPicker, openMergePicker, openReadingLog, saveQueueNote } from "./detail_extras.js";
 import { openDialog } from "./dialog.js";
 import { takeDownloads } from "./downloads.js";
+import { chooseImportFolder } from "./folder_import.js";
 import { takeInbox } from "./inbox.js";
 import { renderList, search, sortItems } from "./list.js";
 import { noteSaved, saveNote } from "./notes.js";
@@ -193,6 +194,7 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.appendixChoose) $("appendix-file").click();
   else if (el.dataset.dl) takeDownloads(el.dataset.dl);
   else if (el.dataset.inbox) takeInbox();
+  else if (el.dataset.folderDo) chooseImportFolder();
   else if (el.dataset.pull) pullMarks(el.dataset.pull);
   else if (el.dataset.collAdd) openAddTo([state.items[state.selected]?.work_id].filter(Boolean));
   else if (el.dataset.collOut) collect([state.items[state.selected]?.work_id].filter(Boolean), el.dataset.collOut, false);

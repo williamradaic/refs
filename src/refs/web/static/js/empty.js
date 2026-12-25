@@ -7,12 +7,12 @@ import { blockedHtml } from "./access.js";
 import { $, esc } from "./api.js";
 import { APP } from "./brand.js";
 import { goTo } from "./go.js";
+import { chooseImportFolder } from "./folder_import.js";
 import { helper } from "./helper.js";
 import { openImport } from "./importer.js";
 import { say } from "./messages.js";
 import { search } from "./list.js";
 import { clearSearch } from "./searchbar.js";
-import { openSettings } from "./settings.js";
 import { state } from "./state.js";
 import { sentence } from "./words.js";
 
@@ -31,6 +31,7 @@ const VIEWS = {
   read: ["Nothing read yet", "Press <kbd>r</kbd> on a paper to change its reading mark."],
   wanted: ["Every paper has its PDF", ""],
   notices: ["No retracted papers", "Crossref is asked about yours every week."],
+  aside: ["Nothing was set aside", "A PDF that was read and is no paper, such as a form or a receipt, is listed here instead of with your papers."],
   unprocessed: ["Every PDF is identified", ""],
 };
 
@@ -57,7 +58,7 @@ export function emptyHtml() {
     if (watchStatus?.blocked?.length) return "";          // the box above the list says why
     return screen({ drop: true, says: "empty", title: "No papers yet",
       text: `Drop PDFs here, add one by its link or DOI, or save PDFs into <span class="mono">${esc(dump)}</span>. ${APP} names them and fills in the details.`,
-      buttons: button("add", "Add a paper… <kbd>a</kbd>", true) + button("import", "Import a list…") + button("folders", "Choose folders…") });
+      buttons: button("add", "Add a paper… <kbd>a</kbd>", true) + button("import", "Import a list…") + button("import-folder", "Import a folder…") });
   }
   const [title, text] = (!context && !tag && VIEWS[view]) || ["No papers here", ""];
   return screen({ title, text });
@@ -73,7 +74,7 @@ $("list").addEventListener("click", (event) => {
   const what = event.target.closest("[data-empty]")?.dataset.empty;
   if (what === "add") openAddPaper();
   else if (what === "import") openImport(state.collection ?? "");
-  else if (what === "folders") openSettings("folders");
+  else if (what === "import-folder") chooseImportFolder();
   else if (what === "clear") clearSearch();
   else if (what === "whole") { state.collectionFilter = "all"; search(); }
   else if (what === "everywhere") {

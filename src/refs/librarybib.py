@@ -3,7 +3,7 @@
 The file is the way out if refs ever breaks or is abandoned. Every paper is an
 entry with its PDF (`file`) and its collections (`keywords`), the two fields
 JabRef and Zotero both read when they import a .bib: JabRef shows keywords as
-groups, Zotero as tags. So courses and projects survive without refs.
+groups, Zotero as tags. So projects survive without refs.
 
 It lives in refs' own folder in the library (`<state>/library.bib`, next to
 works/ and collections.json). The folder watcher (watch.py) rewrites it a few
@@ -106,7 +106,7 @@ def render(cfg: Config, conn: sqlite3.Connection) -> str:
         entries.append(bib.entry(work, extra))
     header = ("% library.bib: every paper in refs, written by refs. Do not edit: it is\n"
               "% rewritten whenever the library changes. `keywords` = collections\n"
-              "% (courses, projects); `file` = the PDF, relative to this file.\n"
+              "% (projects); `file` = the PDF, relative to this file.\n"
               f"% {len(entries)} entries.\n\n")
     return header + "\n\n".join(entries) + "\n"
 

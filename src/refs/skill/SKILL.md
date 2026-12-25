@@ -1,13 +1,13 @@
 ---
 name: refs
-description: Look up the user's own library of papers with the local `refs` command, which indexes the PDFs in their folders (course readings, research literature, a quick-add folder) and knows which course or project each belongs to. Use it whenever a task involves a paper, author, citation or reading list: finding a paper or its PDF, checking whether the user already has something, getting a BibTeX entry or citekey, adding \cite entries to a project's .bib, resolving a \cite key in a .tex file, listing a course's readings, or saving a new paper (URL, DOI, arXiv id, NBER number) to read later. Prefer it over web search for papers the user may already have, even when refs is not mentioned by name.
+description: Look up the user's own library of papers with the local `refs` command, which indexes the PDFs in their folders (research literature, course readings, a quick-add folder) and knows which project each belongs to. Use it whenever a task involves a paper, author, citation or reading list: finding a paper or its PDF, checking whether the user already has something, getting a BibTeX entry or citekey, adding \cite entries to a project's .bib, resolving a \cite key in a .tex file, listing a project's papers, or saving a new paper (URL, DOI, arXiv id, NBER number) to read later. Prefer it over web search for papers the user may already have, even when refs is not mentioned by name.
 ---
 
 # refs: the user's paper library
 
 `refs` is a command-line reference manager on this Mac. It indexes the PDFs in
 the folders the user chose (inside their Dropbox, iCloud Drive or another
-library folder), knows which course or project each one belongs to from its
+library folder), knows which project each one belongs to from its
 folders, and holds metadata checked against Crossref and OpenAlex. A web view
 runs at http://refs.localhost:8377 (`/?q=<search>` opens a search).
 
@@ -18,7 +18,7 @@ already in the library.
 To learn this library: `refs status --json` gives the library folder, the
 watched folders (`roots`), the quick-add folder (`dump`), the folders whose
 text must never go to an AI (`never_sent_to_ai`) and totals; `refs collection
-list --json` lists the courses and projects (collections). If `refs` says it is not set up, tell
+list --json` lists the projects (collections). If `refs` says it is not set up, tell
 the user to run `refs init` (or open the page); do not set it up for them.
 
 ## Finding papers
@@ -35,8 +35,8 @@ several words is also matched by meaning (a local embedding model, free), so a
 description works: `refs find paper on misperceived nonlinear tax schedules
 --json`. Field abbreviations such as `IO`, `PF`, `RDD` match their spelled-out
 tags. Filters: `collection:<name>` (also written `#<name>`, quoted in a shell:
-a course or project; `219a` includes its parts such as `219a/public-economics`),
-`course:` / `project:` (a collection, or a folder name), `term:` (`2026-fall`),
+a project; `thesis` includes its parts such as `thesis/tax-salience`),
+`project:` (a collection, or a folder name),
 `area:`, `in:` (context contains), `topic:`,
 `kind:` (`paper`, `book`, `chapter`; `other` for PDFs that are not papers, which
 are listed only when asked for), `year:`, `author:`, `tag:`, `status:`, `read:` (`read`,
@@ -46,7 +46,7 @@ Each JSON result has `title`, `authors` (surnames), `year`, `venue`, `doi`,
 `citekey`, `status`, `kind`, `tags`, `description` (a short summary written
 from the paper itself), `read_status` (set by the user, or detected from their
 highlights in the PDF), `queued` (when they put it on their reading queue, or
-null), `collections` (the courses and projects it belongs to) and `locations`
+null), `collections` (the projects it belongs to) and `locations`
 (`path` relative to the library folder, plus `context` and `topic`) and `appendices` (the
 paper's online appendices: `path`, `label`, `pages`; they are not the paper and have
 no citekey: cite the paper) and `notices` (retractions, expressions of concern and
@@ -71,8 +71,7 @@ Other read-only commands:
 ```sh
 refs path <query>       # absolute path of the best match (to read the PDF)
 refs open <query>       # open it in the default PDF viewer (only when asked to show it)
-refs collection list --json   # collections: name, kind, term, folder, shared, bib_file, works
-refs contexts --json    # the folders refs reads courses and projects from
+refs collection list --json   # collections: name, folder, shared, bib_file, works
 refs appendix <query> --json  # a paper's online appendices and their absolute paths
 refs notices --json     # the library's retracted and corrected papers
 refs wanted             # papers saved without a PDF yet
@@ -85,7 +84,7 @@ refs doctor --offline   # whether refs is set up and working
 ```sh
 refs bib <query>                       # BibTeX of the best match
 refs bib <query> --limit 5             # several matches
-refs bib collection:<name>             # every work in a collection (course or project)
+refs bib collection:<name>             # every work in a collection
 refs bib collection:<name> --append    # into the collection's own .bib file, if it has one
 refs bib <query> --append path/to/references.bib
 ```
@@ -137,14 +136,14 @@ refs add <file.pdf | direct PDF link> --appendix-of <citekey> [--label "Data app
 
 ## Collections
 
-A paper belongs to any number of collections (courses and projects), whatever
+A paper belongs to any number of collections (projects), whatever
 folder its PDF is in. Put a paper in one when the user asks (for instance "add
 this to my bets reading list"):
 
 ```sh
 refs collection add <name> <search>      # the best match; --all for every match
 refs collection remove <name> <search>
-refs project new <name> [--course --term 2026-fall] [--folder F] [--shared] [--bib F]
+refs project new <name> [--folder F] [--shared] [--bib F]
 ```
 
 A new name makes a new collection, so check the existing names first

@@ -2,7 +2,7 @@
 
 A literature review often ends with a pile of PDFs in ~/Downloads. The page's
 Downloads view lists them, and takes the ones you tick into the quick-add
-folder or straight into a course or project folder, after which they are read
+folder or straight into a project folder, after which they are read
 like any other new PDF (`refs add`, run by the web server).
 
 Downloads also holds receipts, tickets, bank statements and forms, so each PDF

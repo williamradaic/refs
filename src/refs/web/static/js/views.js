@@ -5,6 +5,7 @@ import { $, post, say, sayBad } from "./api.js";
 import { batchAct } from "./batch.js";
 import { renderDetail } from "./detail.js";
 import { dlCount, showDownloads, takeDownloads, trashDownloads } from "./downloads.js";
+import { chooseImportFolder, showFolder, takeFolder } from "./folder_import.js";
 import { openImport } from "./importer.js";
 import { showInbox, takeInbox } from "./inbox.js";
 import { listToken, renderList, search, sortItems } from "./list.js";
@@ -40,6 +41,7 @@ export const REVIEW_VIEWS = {
   copies: (token) => showTriage(token, "copies"),
   downloads: showDownloads,
   inbox: showInbox,
+  folder: showFolder,
   updates: (token) => showUpdates(token, modCtx),
   // An old link to the import page opens its window, over all papers.
   import: () => { state.view = "all"; openImport(); return search(); },
@@ -133,6 +135,8 @@ async function reviewClick(event) {
   else if (el.dataset.triSkip) triageSkip();
   else if (el.dataset.dl) { takeDownloads(el.dataset.dl); return; }
   else if (el.dataset.inbox) { takeInbox(); return; }
+  else if (el.dataset.folderOther) { state.folderOther = !state.folderOther; search(); return; }
+  else if (el.dataset.folderDo) { el.dataset.folderDo === "take" ? takeFolder() : chooseImportFolder(); return; }
   else if (el.dataset.triOption) await triageChoose(Number(el.dataset.triOption));
   dlCount();
 }
