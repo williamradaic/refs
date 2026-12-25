@@ -1,7 +1,7 @@
 // Citekeys and finished citations.
 
 import { $, copyReference, post } from "./api.js";
-import { pref, setPref } from "./prefs.js";
+import { pref } from "./prefs.js";
 import { noticeText, state } from "./state.js";
 import { count } from "./words.js";
 
@@ -46,16 +46,12 @@ export function addedToBib({ added = [], present = [], bib_file }) {
 export const CITE_STYLES = { apa: "APA", chicago: "Chicago", aer: "AER" };
 export let citeStyle = pref("cite_style");
 state.currentCitations = null;            // the shown paper's { work, apa, chicago, aer }
-export const setCiteStyle = (style) => setPref("cite_style", style);
-document.addEventListener("refs-pref", ({ detail }) => { if (detail.key === "cite_style") drawCiteStyle(detail.value); });
-function drawCiteStyle(style) {
-  citeStyle = style;
-  for (const el of $("detail").querySelectorAll("[data-cite-style]")) {
-    el.setAttribute("aria-pressed", String(el.dataset.citeStyle === style));
-  }
-  const box = $("citation");
-  if (box && state.currentCitations) box.innerHTML = state.currentCitations[style].html;
-}
+export const citeTitle = () => `Copy the citation, ready to paste (c). Style: ${CITE_STYLES[citeStyle]}`;
+document.addEventListener("refs-pref", ({ detail }) => {
+  if (detail.key !== "cite_style") return;
+  citeStyle = detail.value;
+  $("detail").querySelector("[data-act=cite]")?.setAttribute("title", citeTitle());
+});
 // What a "Copied" message goes on to say when some of those papers were retracted.
 export function retractedNote(ids) {
   const flagged = state.items.filter((i) => ids.includes(i.work_id) && ["retracted", "concern"].includes(i.notices?.[0]?.kind));

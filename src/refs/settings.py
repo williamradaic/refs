@@ -125,8 +125,8 @@ FIELDS = [
                "in Obsidian. Changing it does not move the notes you have. Empty turns notes off."),
     Field("annotation_authors", "notes", "Your names in PDFs", kind="authors", placeholder="Add a name",
           help="The names your highlights carry. They mark a PDF as being read. Marks by anyone else do not count."),
-    Field("cite_style", "notes", "Citation style", kind="choice", choices=list(cite.STYLES), labels=cite.STYLES,
-          help="What c copies. The menus have the other two."),
+    Field("cite_style", "notes", "Default citation style", kind="choice", choices=list(cite.STYLES), labels=cite.STYLES,
+          help="What the Citation button and c copy. The right-click menu has the others, under Copy as."),
     Field("bib_files", "notes", "Project .bib files", kind="globs", placeholder="Add a path or pattern",
           help="refs learns the keys your projects use. It only reads these files. ~/research/*/main.bib is a "
                "pattern on this Mac; a path without ~ or / is inside the library folder."),

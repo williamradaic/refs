@@ -75,8 +75,7 @@ textarea.note { display: block; field-sizing: content; min-height: 300px; max-he
 .hl { display: grid; grid-template-columns: 32px 3px minmax(0, 1fr); gap: 0 8px; }
 .hl > i { border-radius: 2px; }
 
-/* --- the finished reference --- */
-.citation { margin-top: 8px; }
+/* --- BibTeX --- */
 pre.bib { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--fg);
           font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
