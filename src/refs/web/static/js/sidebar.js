@@ -2,9 +2,10 @@
 
 import { $, esc, get, post, say, termRank } from "./api.js";
 import { renderNewCollection } from "./collections.js";
+import { renderDetail } from "./detail.js";
 import { ICONS, MARKS } from "./icons.js";
 import { drawKeys } from "./keys.js";
-import { search } from "./list.js";
+import { renderList, search } from "./list.js";
 import { projectIcon } from "./projects.js";
 import { drawSidebarPage } from "./sidebar_page.js";
 import { state } from "./state.js";
@@ -17,7 +18,10 @@ export async function loadSidebar() {
   // macOS is asking whether refs may read Downloads: look again until it is answered.
   clearTimeout(sidebarAgain);
   if (state.sidebar.presets.downloads === "waiting") sidebarAgain = setTimeout(loadSidebar, 5000);
+  const first = !state.collectionInfo;
   drawSidebar();
+  // Projects' icons are known from here on: papers drawn before get theirs.
+  if (first && $("listtop")) { renderList(); renderDetail(); }
 }
 
 // --- sidebar preferences ---------------------------------------------------------------

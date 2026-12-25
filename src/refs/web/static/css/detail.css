@@ -20,7 +20,7 @@
 .heading .plus { width: 20px; height: 20px; margin: -2px -4px -2px auto; border-radius: 4px; }
 
 /* --- facts --- a name, then what it is */
-.facts { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.facts { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .facts dt { color: var(--dim); }
 .facts dd { margin: 0; font: 12px/20px var(--mono); }
 .facts dt.mono { font: 12px/20px var(--mono); }
@@ -50,7 +50,7 @@
 
 /* --- something to know, or to decide --- */
 .callout { margin: 12px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); }
-.callout.bad { border-color: light-dark(#e0aea3, #6b332c); background: light-dark(#fbe9e4, #3a1f1b); }
+#detail .callout.bad { color: var(--fg); border-color: light-dark(#e0aea3, #6b332c); background: light-dark(#fbe9e4, #3a1f1b); }
 .callout:first-child { margin: 0 0 12px; }
 .callout > .btn { margin-top: 8px; }
 .callout .name { font-weight: 600; }

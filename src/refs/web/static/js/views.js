@@ -6,10 +6,10 @@ import { $, post, say } from "./api.js";
 import { batchAct } from "./batch.js";
 import { collect, cpick } from "./collections.js";
 import { renderDetail } from "./detail.js";
-import { dlCount, showDownloads, trashDownloads } from "./downloads.js";
+import { dlCount, showDownloads, takeDownloads, trashDownloads } from "./downloads.js";
 import { pickerChoose, pickerInside } from "./folders.js";
 import { openImportView, showImport } from "./importer.js";
-import { showInbox } from "./inbox.js";
+import { showInbox, takeInbox } from "./inbox.js";
 import { listToken, renderList, search, sortItems } from "./list.js";
 import { openPopup } from "./menus.js";
 import { pushHash } from "./router.js";
@@ -18,7 +18,7 @@ import { loadSidebar, markSidebar } from "./sidebar.js";
 import { showSidebarPage } from "./sidebar_page.js";
 import { state } from "./state.js";
 import {
-  showTriage, triageAcceptTicked, triageChoose, triageRename, triageRows, undoBatch,
+  safeCopies, showTriage, triageAcceptTicked, triageChoose, triageRename, triageRows, triageSkip, undoBatch,
 } from "./triage.js";
 import { handleUpdatesClick, showUpdates } from "./updates.js";
 import { filterCollectionItems, handleWorkspaceAction } from "./workspace.js";
@@ -53,16 +53,14 @@ $("list").addEventListener("change", (event) => {
   const path = event.target.dataset?.path;
   if (!path) return;
   event.target.checked ? state.picked.add(path) : state.picked.delete(path);
-  $("npicked").textContent = state.picked.size;
   dlCount();
 });
 
 $("list").addEventListener("click", (event) => reviewClick(event));
-// The triage panel (in the detail pane) shows a set of copies with the same
-// buttons as the list; it is handled here, before the detail pane's own
-// handlers, which never see these clicks.
+// The triage panel (in the details) has buttons of the list's kinds; they are
+// handled here, before the details' own handlers.
 $("detail").addEventListener("click", (event) => {
-  if (!event.target.closest(".tripanel .copyset")) return;
+  if (!event.target.closest(".tripanel button, [data-tri-option], [data-tri-skip]")) return;
   event.stopPropagation();
   reviewClick(event);
 }, true);
@@ -110,7 +108,7 @@ async function reviewClick(event) {
     const answer = await post("/api/collections/delete", { name });
     if (answer.detail) { say(answer.detail, 8000); return; }
     state.collectionList = null;
-    say(`deleted #${answer.name}`);
+    say(`Deleted #${answer.name}`);
     state.collection = null; state.view = "all";
     await loadSidebar(); markSidebar(); search();
     return;
@@ -119,17 +117,17 @@ async function reviewClick(event) {
   else if (el.dataset.reveal) post("/api/open", { path: el.dataset.reveal, reveal: true });
   else if (el.dataset.keep) {
     await post("/api/copies/keep", { hash: el.dataset.keep });
-    say("kept: these copies are on purpose (un-keep under \"kept on purpose\")");
+    say("Kept: these copies are on purpose (to undo, see Kept on purpose at the end of Copies)");
     loadSidebar(); search();
   }
   else if (el.dataset.applyCopies || el.dataset.applySafe) {
     const ids = el.dataset.applySafe
-      ? (state.copies ?? []).filter((i) => i.advice?.verdict === "safe").map((i) => i.work_id)
+      ? safeCopies().map((i) => i.work_id)
       : [el.dataset.applyCopies];
     // One set: you looked at it, so its "trash?" go too. All safe sets: only "trash".
     const answer = await post("/api/copies/apply", { work_ids: ids, optional: !el.dataset.applySafe });
     if (answer.detail) { say(answer.detail, 9000); return; }
-    const parts = [`moved ${answer.trashed.length} ${answer.trashed.length === 1 ? "copy" : "copies"} to the Trash`];
+    const parts = [`Moved ${answer.trashed.length} ${answer.trashed.length === 1 ? "copy" : "copies"} to the Trash`];
     if (answer.renamed.length) parts.push(`renamed ${answer.renamed.length}`);
     if (answer.refused.length) parts.push(`${answer.refused.length} refused (${answer.refused[0].why})`);
     say(parts.join("; "), 9000);
@@ -139,19 +137,20 @@ async function reviewClick(event) {
     if (!confirm("Bring this copy's marks into the kept copy? Only the kept copy changes; refs keeps a copy of it as it was.")) return;
     const answer = await post(`/api/work/${el.dataset.work}/pull`, { path: el.dataset.merge, into: el.dataset.into });
     if (answer.detail) { say(answer.detail, 12000); return; }
-    say(`brought ${answer.added} marks into the kept copy; now it can go`, 9000);
+    say(`Brought ${answer.added} marks into the kept copy; now it can go`, 9000);
     search();
   }
   else if (el.dataset.unkeep) {
     await post("/api/copies/unkeep", { hash: el.dataset.unkeep });
-    say("back in the list to review");
+    say("Back in the list to review");
     loadSidebar(); search();
   }
   else if (el.dataset.trash) await trashCopy(el.dataset.trash);
   else if (el.dataset.triAccept) await triageAcceptTicked();
   else if (el.dataset.triRenameAll) await triageRename(triageRows().filter((r) => r.tkind === "rename"));
+  else if (el.dataset.triSkip) triageSkip();
+  else if (el.dataset.dl) { takeDownloads(el.dataset.dl); return; }
+  else if (el.dataset.inbox) { takeInbox(); return; }
   else if (el.dataset.triOption) await triageChoose(Number(el.dataset.triOption));
-  const counter = $("npicked");
-  if (counter) counter.textContent = state.picked.size;
   dlCount();
 }
