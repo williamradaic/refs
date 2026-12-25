@@ -153,6 +153,9 @@ $("watchpanel").addEventListener("click", (event) => event.stopPropagation());
 let later = null;                 // the size of the held batch you said "Not now" to
 const settings = () => goTo({ view: "settings" });
 
+// The box that says how to fix a blocked folder is already on the screen.
+const explained = () => [...document.querySelectorAll(".blocked")].some((box) => box.offsetParent);
+
 // Many new PDFs wait for your OK, and the monthly limit can stop reading (budget.py).
 function drawNotice(s) {
   const { held, openalex } = s;
@@ -165,7 +168,7 @@ function drawNotice(s) {
         checkChanges();
       } },
       { label: "Not now", run: () => { later = held.pdfs; } }] });
-  } else if (s.blocked?.length && !s.blocked.every((b) => b.by === "waiting")) {
+  } else if (s.blocked?.length && !s.blocked.every((b) => b.by === "waiting") && !explained()) {
     notice(`${APP} cannot read ${s.blocked.length === 1 ? s.blocked[0].path || "your library folder" : `${s.blocked.length} folders`}.`,
            { tone: "bad", actions: [{ label: "How to fix it", run: () => toggleActivity(true) }] });
   } else if (s.limit_reached) {

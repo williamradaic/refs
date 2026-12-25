@@ -90,7 +90,7 @@ const SCREENS = {
       title: "Where do you keep your papers?",
       body: dim(`${APP} looks inside this folder and nowhere else. It is usually your Dropbox or iCloud Drive.`)
         + options(rows.map((o) => option("radio", `name="library" value="${esc(o.path)}"`, o.path === ob.library,
-          esc(sentence(o.label).replace(/\.$/, "")), mono(home(o.path)))))
+          esc(o.label === "set now" ? "Set now" : o.label), mono(home(o.path)))))
         + `<div class="buttons">${act("Choose another folder…", `data-choose="library"`)}</div>`,
     };
   },
@@ -205,7 +205,7 @@ const SCREENS = {
               placeholder="${ai.key_prefix ? `${esc(ai.key_prefix)}…` : "Paste the key"}" autocomplete="off" spellcheck="false">${act("Check and save", "data-key")}</div>
             <span class="dim">Kept in the macOS Keychain. <a class="link" href="${esc(ai.key_page)}" target="_blank" rel="noreferrer">Get a key</a></span></div>`)
         + `<div class="stack"><span>Read</span>${options([
-          read("all", `${n === 1 ? "The one PDF" : `All ${zoteroPdfs() ? "of up to " : ""}${number(n)} PDFs`} now`, paid ? `${dollars(cost)}, ${minutes}` : "free"),
+          read("all", `${n === 1 ? "The one PDF" : `${zoteroPdfs() ? "Up to" : "All"} ${number(n)} PDFs`} now`, paid ? `${dollars(cost)}, ${minutes}` : "free"),
           read("dump", "Only papers I add from now on"), read("none", "Nothing for now")])}</div>`
         + (paid && ob.read === "all" && cost > info.read_cap ? `<p class="warn">That is above the monthly limit of $${info.read_cap}. Raise it in settings to read them all.</p>` : "")
         + (ob.error ? `<p class="bad" role="alert">${esc(sentence(ob.error))}</p>` : ""),
@@ -265,7 +265,7 @@ function outcome(s) {
 
 // --- drawing ---------------------------------------------------------------------------------
 
-let drawn = null;                 // { name, html }: the screen as it stands
+let drawn = null;                 // { title, html }: the screen as it stands
 function draw() {
   const box = $("onboard");
   if (!box) return;
@@ -277,12 +277,12 @@ function draw() {
     <div class="foot">${at ? `<button type="button" class="btn back" data-back>Back</button>` : ""}<span class="space"></span>${extra}
       <button class="btn main"${ready ? "" : " disabled"}>${next}<kbd>⏎</kbd></button></div>`;
   if (drawn?.html !== html) {
-    const form = box.firstElementChild, same = drawn?.name === name;
+    const form = box.firstElementChild, same = drawn?.title === title;
     // The same screen again: the focus and the place in the tree stay where they were.
     const parts = () => [...form.querySelectorAll("button, input, select, a")];
     const focused = same ? parts().indexOf(document.activeElement) : -1, scrolled = same ? form.querySelector(".tree")?.scrollTop : 0;
     form.innerHTML = html;
-    drawn = { name, html };
+    drawn = { title, html };
     const tree = form.querySelector(".tree");
     if (tree && scrolled) tree.scrollTop = scrolled;
     const target = focused >= 0 ? parts()[focused] : form.querySelector("[autofocus]") ?? form.querySelector(".btn.main:enabled");

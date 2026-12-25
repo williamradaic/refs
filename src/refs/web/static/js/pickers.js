@@ -67,7 +67,7 @@ export async function openFolderPicker({ title, ok, hint, onPick }) {
     rows: (typed) => folderRows(folders, pdfs, typed),
     empty: (typed) => (loading ? "Loading your folders …"
       : typed.includes("/") ? `${APP} cannot make that folder: a name cannot have spaces or start with a dot.`
-      : "No folder has these words. For a new one, type its path with a /."),
+      : `${typed.trim() ? "No folder has these words." : "There are no folders to choose from yet."} For a new one, type its path with a /.`),
   });
   // Double-click: this one. Tab: a new folder inside the one that is selected.
   it.find(".choices").addEventListener("dblclick", () => pick(it));
