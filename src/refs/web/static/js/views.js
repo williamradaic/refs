@@ -1,13 +1,13 @@
 // The views that are not a list of papers, and the clicks of the Triage pages.
 
-import { trashCopy } from "./actions.js";
-import { follow, setAdding } from "./adding.js";
+import { follow, openAddPaper } from "./adding.js";
 import { $, post, say } from "./api.js";
 import { renderDetail } from "./detail.js";
 import { dlCount, showDownloads, trashDownloads } from "./downloads.js";
-import { openImportView, showImport } from "./importer.js";
+import { openImport } from "./importer.js";
 import { showInbox } from "./inbox.js";
 import { listToken, renderList, search, sortItems } from "./list.js";
+import { askBringMarks, trashCopy } from "./questions.js";
 import { pushHash } from "./router.js";
 import { showSettings } from "./settings.js";
 import { loadSidebar, markSidebar } from "./sidebar.js";
@@ -28,8 +28,8 @@ export const modCtx = {
   markSidebar,
   search,
   follow,
-  setAdding,
-  openImport: (col) => openImportView(col, modCtx),
+  setAdding: () => openAddPaper(),
+  openImport,
 };
 
 export const REVIEW_VIEWS = {
@@ -40,7 +40,8 @@ export const REVIEW_VIEWS = {
   downloads: showDownloads,
   inbox: showInbox,
   updates: (token) => showUpdates(token, modCtx),
-  import: (token) => showImport(token, modCtx),
+  // An old link to the import page opens its window, over all papers.
+  import: () => { state.view = "all"; openImport(); return search(); },
   settings: (token) => showSettings(token, modCtx),
   sidebar: showSidebarPage,
 };
@@ -93,16 +94,6 @@ async function reviewClick(event) {
   else if (el.dataset.dlOthers) { state.dlOthers = !state.dlOthers; search(); return; }
   else if (el.dataset.inboxHad) { state.inboxHad = !state.inboxHad; search(); return; }
   else if (el.dataset.dlTrash) { event.preventDefault(); await trashDownloads(el.dataset.dlTrash); return; }
-  else if (el.dataset.collDelete) {
-    const name = el.dataset.collDelete;
-    const answer = await post("/api/collections/delete", { name });
-    if (answer.detail) { say(answer.detail, 8000); return; }
-    state.collectionList = null;
-    say(`deleted #${answer.name}`);
-    state.collection = null; state.view = "all";
-    await loadSidebar(); markSidebar(); search();
-    return;
-  }
   else if (el.dataset.undo) await undoBatch(Number(el.dataset.undo));
   else if (el.dataset.reveal) post("/api/open", { path: el.dataset.reveal, reveal: true });
   else if (el.dataset.keep) {
@@ -124,7 +115,7 @@ async function reviewClick(event) {
     loadSidebar(); search();
   }
   else if (el.dataset.merge) {
-    if (!confirm("Bring this copy's marks into the kept copy? Only the kept copy changes; refs keeps a copy of it as it was.")) return;
+    if (!await askBringMarks(el.dataset.merge)) return;
     const answer = await post(`/api/work/${el.dataset.work}/pull`, { path: el.dataset.merge, into: el.dataset.into });
     if (answer.detail) { say(answer.detail, 12000); return; }
     say(`brought ${answer.added} marks into the kept copy; now it can go`, 9000);

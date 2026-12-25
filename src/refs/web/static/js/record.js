@@ -6,11 +6,12 @@ import { $, copyText, esc, post, say } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks } from "./appendices.js";
 import { batchAct, primaryPath } from "./batch.js";
 import { setCiteStyle } from "./cite.js";
-import { collect, cpick, createCollection, openCollectionPicker } from "./collections.js";
+import { createCollection } from "./collections.js";
 import { renderDetail } from "./detail.js";
 import { openAppendixPicker, openMergePicker, saveQueueNote, showRereadForm } from "./detail_extras.js";
 import { takeDownloads } from "./downloads.js";
-import { openPicker, pickerChoose, pickerInside } from "./folders.js";
+import { collect, openAddTo, openMoveTo } from "./pickers.js";
+import { mergePapers, removePapers } from "./questions.js";
 import { takeInbox } from "./inbox.js";
 import { renderList, search, sortItems } from "./list.js";
 import { setRead } from "./menus.js";
@@ -134,8 +135,8 @@ $("detail").addEventListener("click", async (event) => {
   if (el.dataset.identify) identify(el.dataset.identify);
   else if (el.dataset.open) post("/api/open", { path: el.dataset.open });
   else if (el.dataset.reveal) post("/api/open", { path: el.dataset.reveal, reveal: true });
-  else if (el.dataset.fileto) openPicker([el.dataset.fileto], "move");
-  else if (el.dataset.copyto) openPicker([el.dataset.copyto], "copy");
+  else if (el.dataset.fileto) openMoveTo([el.dataset.fileto]);
+  else if (el.dataset.copyto) openMoveTo([el.dataset.copyto], "copy");
   else if (el.dataset.batch) batchAct(el.dataset.batch);
   else if (el.dataset.setread && state.items[state.selected]) {
     setRead(state.items[state.selected], el.dataset.setread);
@@ -207,28 +208,17 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.appendixAdd) { const f = $("appendix-form"); f.hidden = !f.hidden; if (!f.hidden) $("appendix-link").focus(); }
   else if (el.dataset.appendixChoose) $("appendix-file").click();
   else if (el.closest("[data-merge-drop]") && state.currentWork) {
-    const otherId = el.closest("[data-merge-drop]").dataset.mergeDrop;
-    if (!confirm(`Merge the selected duplicate work INTO @${state.currentWork.citekey}?\n\nIts files, collections, tags and reading history move here; its old citekey becomes an alias.`)) return;
-    const res = await post(`/api/work/${state.currentWork.id}/merge`, { other_id: otherId });
-    if (res.detail) { say(res.detail, 9000); return; }
-    say(`merged @${res.dropped_citekey} into @${state.currentWork.citekey}`, 9000);
-    loadSidebar(); search(state.currentWork.id);
-  }
-  else if (el.closest(".choice")) {
-    const choice = el.closest(".choice");
-    if (el.dataset.inside) pickerInside(choice.dataset.folder);
-    else pickerChoose(choice.dataset.folder, choice.dataset.create === "1");
+    await mergePapers(state.currentWork, el.closest("[data-merge-drop]").dataset.mergeDrop);
   }
   else if (el.dataset.dl) takeDownloads(el.dataset.dl);
   else if (el.dataset.inbox) takeInbox();
   else if (el.dataset.pull) pullMarks(el.dataset.pull);
-  else if (el.dataset.collAdd) openCollectionPicker([state.items[state.selected]?.work_id].filter(Boolean), $("collpicker"));
+  else if (el.dataset.collAdd) openAddTo([state.items[state.selected]?.work_id].filter(Boolean));
   else if (el.dataset.collOut) collect([state.items[state.selected]?.work_id].filter(Boolean), el.dataset.collOut, false);
   else if (el.dataset.collShow) {
     state.collection = el.dataset.collShow; state.collectionFilter = "all"; state.context = null; state.tag = null; state.view = "all";
     markSidebar(); search();
   }
-  else if (el.closest(".opt")) collect(cpick.ids, el.closest(".opt").dataset.coll);
   else if (el.dataset.act === "cancel-new") renderDetail();
   else if (el.dataset.act === "edit") showEditor();
   else if (el.dataset.act === "reread") {
@@ -258,17 +248,7 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.act === "merge" && state.currentWork) openMergePicker(state.currentWork.id);
   else if (el.dataset.act === "appendix-of" && state.currentWork) openAppendixPicker({ workId: state.currentWork.id });
   else if (el.dataset.act === "remove" && state.currentWork) {
-    const hasFiles = (state.items[state.selected]?.locations?.length ?? 0) + state.currentExtras.length > 0;
-    const msg = hasFiles
-      ? `Remove @${state.currentWork.citekey} from refs and move its PDF${state.currentExtras.length ? " and appendices" : ""} to the macOS Trash?\n\nTo undo, drag the PDF back from the Trash: its notes and collections return with it.`
-      : `Delete this stub (@${state.currentWork.citekey}) from refs?`;
-    if (!confirm(msg)) return;
-    const res = await post(`/api/work/${state.currentWork.id}/remove`, { trash_files: hasFiles });
-    if (res.detail) { say(res.detail, 9000); return; }
-    say(res.skipped.length
-      ? `@${res.citekey} stays listed: ${res.skipped[0].path} was left in place (${res.skipped[0].why})`
-      : `removed @${res.citekey}`, res.skipped.length ? 9000 : 7000);
-    loadSidebar(); search();
+    await removePapers([state.items[state.selected]].map((i) => ({ ...i, extras: state.currentExtras.length })));
   }
   else if (el.dataset.act === "fetch-doi") {
     const doi = $("editform").doi.value.trim();

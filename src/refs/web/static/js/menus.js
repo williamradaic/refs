@@ -1,19 +1,19 @@
 // Context menus.
 
 import { act, identify, rereadPdfs, trashCopy } from "./actions.js";
-import { setAdding } from "./adding.js";
 import { $, copyBibtex, copyText, esc, get, post, saveRis, say } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks, renameAppendix } from "./appendices.js";
 import { batchAct, clearMarks, markRow, paintMarks, primaryPath } from "./batch.js";
 import { CITE_STYLES, citeStyle, copyCitations, preferredCitekey, retractedNote } from "./cite.js";
-import { collect, openCollectionPicker, renderNewCollection } from "./collections.js";
+import { renderNewCollection } from "./collections.js";
 import {
   COLUMNS, DEFAULT_LAYOUT, applyLayout, charWidth, layout, renderColumnMenu, saveLayout, setSort,
   visibleColumns,
 } from "./columns.js";
 import { detailDone, focusNote, showTab } from "./detail.js";
 import { openAppendixPicker } from "./detail_extras.js";
-import { openPicker } from "./folders.js";
+import { collect, openAddTo, openMoveTo } from "./pickers.js";
+import { deleteProject, renameProject } from "./questions.js";
 import { authorsShort, renderList, search, select, sortItems } from "./list.js";
 import { BAR, openBar } from "./menubar.js";
 import { changeWork, showEditor } from "./record.js";
@@ -139,10 +139,10 @@ export function rowMenu(row) {
     w && { label: "save as RIS file", run: () => saveRis({ work_ids: [w] }) },
     SEP,
     w && { label: "add to collection…", key: "#",
-           run: after(() => openCollectionPicker([w], marks ? $("batchpicker") : $("collpicker"))) },
+           run: after(() => openAddTo([w])) },
     here && { label: `take out of #${state.collection}`, run: () => collect([w], state.collection, false) },
-    has && { label: "file to…", key: "F", run: after(() => openPicker([path], "move", marks ? $("batchpicker") : null)) },
-    has && { label: "copy to…", key: "C", run: after(() => openPicker([path], "copy", marks ? $("batchpicker") : null)) },
+    has && { label: "file to…", key: "F", run: after(() => openMoveTo([path], "move")) },
+    has && { label: "copy to…", key: "C", run: after(() => openMoveTo([path], "copy")) },
     SEP,
     w && !marks && { label: "write a note", key: "n", run: after(focusNote) },
     w && !marks && { label: "edit the record", run: after(showEditor) },
@@ -242,44 +242,14 @@ function collectionMenu(el) {
     { label: c.hidden ? "show in the sidebar" : "hide from the sidebar", run: () => hideCollections([name], !c.hidden) },
     SEP,
     { label: "edit details…", run: () => renderNewCollection(c.kind, "", c) },
-    { label: "rename…", off: folderOnly, run: () => renameCollection(c) },
-    { label: "delete…", danger: true, off: folderOnly, run: () => deleteCollection(c) },
+    { label: "rename…", off: folderOnly, run: () => renameProject(c) },
+    { label: "delete…", danger: true, off: folderOnly, run: () => deleteProject(c) },
   ] };
 }
 
 async function openCollectionPlace(name, what) {
   const answer = await post("/api/collections/open", { name, what });
   if (answer.detail) say(answer.detail, 8000);
-}
-
-async function renameCollection(c) {
-  const typed = prompt(`Rename #${c.name} (its parts follow) to:`, c.name);
-  if (typed == null || !typed.trim() || typed.trim() === c.name) return;
-  const answer = await post("/api/collections/rename", { old: c.name, new: typed.trim() });
-  if (answer.detail) { say(answer.detail, 8000); return; }
-  state.collectionList = null;
-  const stays = c.from_folders ? "; papers in it because of their folder keep the old name" : "";
-  say(`renamed #${answer.old} to #${answer.name} (${answer.papers} papers)${stays}`, 9000);
-  if (state.collection && (state.collection === answer.old || state.collection.startsWith(answer.old + "/"))) {
-    state.collection = answer.name + state.collection.slice(answer.old.length);
-  }
-  await loadSidebar(); markSidebar(); search();
-}
-
-async function deleteCollection(c) {
-  const papers = c.works === 1 ? "1 paper" : `${c.works} papers`;
-  if (!confirm(`Delete #${c.name}${c.name.includes("/") ? "" : " and its parts"}?\n\n` +
-               `${c.works ? `Its ${papers} leave it but stay in the library` : "It has no papers"}` +
-               `${c.from_folders ? " (papers in it because of their folder stay in it)" : ""}. ` +
-               `Its details (term, folder, .bib) are forgotten; no file is touched.`)) return;
-  const answer = await post("/api/collections/delete", { name: c.name });
-  if (answer.detail) { say(answer.detail, 8000); return; }
-  state.collectionList = null;
-  say(`deleted #${answer.name} (${answer.papers} papers taken out)`, 8000);
-  if (state.collection && (state.collection === answer.name || state.collection.startsWith(answer.name + "/"))) {
-    state.collection = null; state.view = "all";
-  }
-  await loadSidebar(); markSidebar(); search();
 }
 
 // A term heading: hide or show all its courses at once.
@@ -368,8 +338,8 @@ function fileMenu(el) {
     { label: "open in Preview", run: () => post("/api/open", { path }) },
     { label: "show in Finder", run: () => post("/api/open", { path, reveal: true }) },
     SEP,
-    { label: "file to…", run: () => openPicker([path], "move") },
-    { label: "copy to…", run: () => openPicker([path], "copy") },
+    { label: "file to…", run: () => openMoveTo([path], "move") },
+    { label: "copy to…", run: () => openMoveTo([path], "copy") },
     extra && { label: "call it something else…", run: () => renameAppendix(extra) },
     extra && { label: "not an appendix of this paper", run: () => detachAppendix(path) },
     !extra && several && item?.work_id && { label: "this file is the paper's appendix",
@@ -400,7 +370,7 @@ function tagMenu(el) {
     { label: "show papers with this tag", run: () => {
       state.tag = tag; state.context = null; state.collection = null; state.view = "all"; markSidebar(); search(); } },
     { label: "add to the search", run: () => {
-      state.query = [state.query, term].filter(Boolean).join(" "); setAdding(false); search(); } },
+      state.query = [state.query, term].filter(Boolean).join(" "); $("q").value = state.query; search(); } },
   ] };
 }
 

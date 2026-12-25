@@ -52,7 +52,7 @@
     <!-- The folder watcher: what it is doing now; click (or w) for details. -->
     <span class="menuwrap">
       <button class="watch" id="watch" title="The folder watcher (w)"></button>
-      <div class="menu watchpanel" id="watchpanel" hidden></div>
+      <section class="pop watchpanel" id="watchpanel" aria-label="Folder activity" hidden></section>
     </span>
     <button class="icon-btn" id="toggle-detail" aria-label="Details panel" title="Details panel (])" aria-controls="detail" aria-pressed="true"></button>
     <div class="watchbar" id="watchbar" hidden><span></span></div>
@@ -67,12 +67,9 @@
   </main>
 
   <footer>
-    <!-- What the list holds, then the keys that work where you are (keys.js), then messages. -->
+    <!-- What the list holds, then the keys that work where you are (keys.js). Messages float over it (messages.js). -->
     <span class="count" id="count"></span>
     <span class="keys" id="keys"></span>
-    <span class="message" id="message" role="status"></span>
-    <!-- Reading that waits for you: a large batch, or the monthly limit (budget.py). -->
-    <span class="notice" id="notice"></span>
   </footer>
 
   <dialog id="help">

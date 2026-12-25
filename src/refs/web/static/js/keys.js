@@ -1,13 +1,12 @@
 // The keyboard, and the keys named in the footer.
 
 import { act } from "./actions.js";
-import { setAdding } from "./adding.js";
+import { openAddPaper } from "./adding.js";
 import { $, esc, post, say } from "./api.js";
 import { batchAct, clearMarks, markRow, paintMarks } from "./batch.js";
 import { copyCitations } from "./cite.js";
-import { openCollectionPicker } from "./collections.js";
 import { detailDone, focusNote, showTab } from "./detail.js";
-import { openPicker } from "./folders.js";
+import { openAddTo, openMoveTo } from "./pickers.js";
 import { search, select } from "./list.js";
 import { isDark, openBar } from "./menubar.js";
 import { rowMenuFromKeys } from "./menus.js";
@@ -16,7 +15,7 @@ import { loadSidebar, markSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { TRIAGE_VIEWS, triageKey, undoBatch } from "./triage.js";
 import { REVIEW_VIEWS } from "./views.js";
-import { toggleWatchPanel } from "./activity.js";
+import { toggleActivity } from "./activity.js";
 
 // --- the bottom line's keys ---------------------------------------------------------------
 // The footer lists the keys that work where you are, not one fixed set: the
@@ -159,8 +158,8 @@ document.addEventListener("keydown", async (event) => {
   if (key in moves) { event.preventDefault(); select(state.selected + moves[key]); }
   else if (key === "g") select(0);
   else if (key === "G") select(state.items.length - 1);
-  else if (key === "/") { event.preventDefault(); setAdding(false); $("q").focus(); $("q").select(); }
-  else if (key === "a") { event.preventDefault(); setAdding(true); }
+  else if (key === "/") { event.preventDefault(); $("q").focus(); $("q").select(); }
+  else if (key === "a") { event.preventDefault(); openAddPaper(); }
   else if (key === "Enter" || key === "o") act("open");
   else if (key === "." || (key === "F10" && event.shiftKey)) { event.preventDefault(); rowMenuFromKeys(); }
   else if (key === "F10") { event.preventDefault(); openBar("File", true); }
@@ -171,13 +170,13 @@ document.addEventListener("keydown", async (event) => {
     event.preventDefault();
     if (state.marked.size) { batchAct(key === "C" ? "copy" : "move"); return; }
     const p = state.items[state.selected]?.locations[0]?.path;
-    if (p) openPicker([p], key === "C" ? "copy" : "move");
+    if (p) openMoveTo([p], key === "C" ? "copy" : "move");
   }
   else if (key === "#") {
     event.preventDefault();
     if (state.marked.size) { batchAct("collect"); return; }
     const id = state.items[state.selected]?.work_id;
-    if (id) openCollectionPicker([id], $("collpicker"));
+    if (id) openAddTo([id]);
   }
   else if (key === "x" && state.items.length) {
     markRow(state.selected);
@@ -222,8 +221,8 @@ document.addEventListener("keydown", async (event) => {
     try { localStorage.setItem("refs-theme", document.documentElement.dataset.mode); } catch {}
   }
   else if (key === "?") { $("helptext").textContent = HELP; $("help").showModal(); }
-  else if (key === "w") toggleWatchPanel();
-  else if (key === "Escape" && !$("watchpanel").hidden) toggleWatchPanel(false);
+  else if (key === "w") toggleActivity();
+  else if (key === "Escape" && !$("watchpanel").hidden) toggleActivity(false);
   else if (key === ",") {
     state.context = null; state.tag = null; state.collection = null; state.view = "settings";
     markSidebar(); search();

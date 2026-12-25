@@ -84,10 +84,6 @@ export async function handleWorkspaceAction(action, state, hooks) {
   if (!name) return;
   if (action === "add") {
     hooks.setAdding(true);
-    const input = document.getElementById("q");
-    input.value = `#${name} `;
-    input.setSelectionRange(0, 0);
-    say(`paste a link, DOI, arXiv or NBER id before #${name}`);
   } else if (action === "import") {
     hooks.openImport(name);
   } else if (action === "bibtex") {

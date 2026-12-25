@@ -455,7 +455,7 @@ def cmd_collection(args: argparse.Namespace) -> int:
                 if len(args.words) != 1:
                     print("Usage: refs collection delete NAME", file=sys.stderr)
                     return 2
-                count = collection.delete(cfg, args.words[0])
+                count = collection.delete(cfg, args.words[0], conn)
                 index.refresh_derived(cfg, conn)
                 conn.commit()
                 print(f"Deleted {collection.clean_name(args.words[0])} (taken out of {_plural(count, 'paper')}). "
@@ -465,7 +465,7 @@ def cmd_collection(args: argparse.Namespace) -> int:
                 if len(args.words) != 2:
                     print("Usage: refs collection rename OLD NEW", file=sys.stderr)
                     return 2
-                count = collection.rename(cfg, *args.words)
+                count = collection.rename(cfg, *args.words, conn=conn)
                 index.refresh_derived(cfg, conn)
                 conn.commit()
                 print(f"Renamed {args.words[0]} to {collection.clean_name(args.words[1])} "
@@ -554,8 +554,11 @@ def _new_collection(cfg, args: argparse.Namespace, kind: str) -> int:
             # Inside the watched folders, never a managed one; made first, so a
             # refused folder saves nothing.
             folder = organize.make_folder(cfg, folder, anywhere=args.shared)
+        with closing(index.connect(cfg)) as conn:      # the other projects keep their colors
+            collection.settle_looks(cfg, conn)
         entry = collection.register(cfg, name, kind=kind, term=args.term, folder=folder,
-                                    shared=True if args.shared else None, bib_file=args.bib)
+                                    shared=True if args.shared else None, bib_file=args.bib,
+                                    icon=args.icon, color=args.color)
     except (collection.Invalid, organize.Refused) as error:
         print(f"refs: {error}.", file=sys.stderr)
         return 2
@@ -1694,6 +1697,8 @@ def _collection_options(p: argparse.ArgumentParser) -> None:
                    help="create the folder (default for a project: phd/research/<name>/readings)")
     p.add_argument("--shared", action="store_true", help="the folder is shared with coauthors")
     p.add_argument("--bib", help="the project's .bib file (~/... on this Mac, or inside Dropbox)")
+    p.add_argument("--icon", help="its icon on the page, e.g. house, coins, scales")
+    p.add_argument("--color", help="its color, e.g. teal, teal-light or teal-dark")
 
 
 def _collection_entry(args: argparse.Namespace) -> int:

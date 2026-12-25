@@ -26,7 +26,7 @@ export async function removePapers(items) {
   const papers = items.filter((i) => i?.work_id);
   if (!papers.length) return false;
   const one = papers.length === 1 && papers[0];
-  const files = papers.reduce((n, i) => n + (i.locations?.length ?? 0) + (i.appendices ?? 0), 0);
+  const files = papers.reduce((n, i) => n + (i.locations?.length ?? 0) + (i.extras ?? 0), 0);
   const back = one ? "If you drag the PDF back, its notes, projects and reading history come back too."
     : "If you drag them back, their notes, projects and reading history come back too.";
   if (!await ask({

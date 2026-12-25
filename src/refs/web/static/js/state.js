@@ -11,7 +11,6 @@ export const state = {
   scope: "library",   // "library" = papers only, "all" = course material too
   items: [],          // current search results
   selected: 0,        // index of the highlighted row
-  adding: false,      // true while the bar is in "add a paper" mode
   picked: new Set(),  // renames view: paths ticked for renaming; downloads view: file names ticked
   dlOthers: false,    // downloads view: also list the PDFs that do not look like papers
   dlMode: "move",     // downloads view: "move" out of Downloads, or "copy" (the original stays)

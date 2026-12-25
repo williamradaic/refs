@@ -2,8 +2,10 @@
 
 import { follow } from "./adding.js";
 import { $, post, say } from "./api.js";
+import { askText } from "./ask.js";
 import { renderDetail } from "./detail.js";
 import { search } from "./list.js";
+import { askBringMarks } from "./questions.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 
@@ -28,11 +30,11 @@ export async function detachAppendix(path) {
 }
 
 export async function renameAppendix(extra) {
-  const label = prompt("What to call this appendix:", extra.label)?.trim();
-  if (!label || label === extra.label) return;
-  const res = await post(`/api/work/${state.currentWork.id}/appendix/label`, { path: extra.path, label });
-  if (res.detail) { say(res.detail, 9000); return; }
-  renderDetail();
+  const label = await askText({
+    title: "Rename this appendix", label: "Name", value: extra.label, ok: "Rename",
+    save: async (name) => (await post(`/api/work/${state.currentWork.id}/appendix/label`, { path: extra.path, label: name })).detail,
+  });
+  if (label) renderDetail();
 }
 
 // PDFs chosen for, or dropped on, a paper's appendices.
@@ -53,9 +55,7 @@ $("detail").addEventListener("change", (event) => {
 export async function pullMarks(path) {
   const item = state.items[state.selected];
   if (!item?.work_id) return;
-  if (!confirm(`Bring the marks in ${path.split("/").pop()} into the library copy?\n\n` +
-               "Only the library copy changes; refs keeps a copy of it as it was. Marks deleted in " +
-               "one copy are not deleted in the other.")) return;
+  if (!await askBringMarks(path)) return;
   say("bringing the marks over …", 0);
   const answer = await post(`/api/work/${item.work_id}/pull`, { path });
   if (answer.detail) { say(answer.detail, 12000); return; }

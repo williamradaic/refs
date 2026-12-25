@@ -1,10 +1,10 @@
 // refs: starts the page. Plain browser ES modules, no build step; what each does is in docs/interface.md.
 
-import { setAdding } from "./js/add.js";
-import { $, say } from "./js/api.js";
+import { followFolders } from "./js/activity.js";
+import { openAddPaper, wireAdding } from "./js/adding.js";
+import { $ } from "./js/api.js";
 import { applyLayout } from "./js/columns.js";
 import { ICONS } from "./js/icons.js";
-import { wireImportEvents } from "./js/importer.js";
 import { search } from "./js/list.js";
 import { maybeOnboard } from "./js/onboarding.js";
 import { decodeHash } from "./js/router.js";
@@ -22,16 +22,15 @@ import "./js/actions.js";
 import "./js/triage.js";
 import "./js/downloads.js";
 import "./js/inbox.js";
-import "./js/folders.js";
+import "./js/searchbar.js";
 import "./js/collections.js";
 import "./js/sidebar_page.js";
 import "./js/menus.js";
 import "./js/menubar.js";
 import "./js/keys.js";
-import "./js/watch.js";
 
 wireSettingsEvents(modCtx);
-wireImportEvents(modCtx);
+wireAdding();
 
 // --- start & URL hash routing ------------------------------------------------------------
 
@@ -61,13 +60,12 @@ try {
   if (saved) document.documentElement.dataset.mode = saved;
 } catch {}
 // Links into the app: /?q=blp opens with that search, /?add=<link> opens the
-// add bar with the link filled in (Enter confirms). Used by the Raycast quicklinks.
+// window to add a paper with the link filled in (Enter confirms). Used by the Raycast quicklinks.
 const params = new URLSearchParams(location.search);
 if (params.get("q")) {
   state.query = params.get("q").trim();
   $("q").value = state.query;
 }
-setAdding(false);
 $("toggle-side").innerHTML = ICONS.side(true);
 $("toggle-detail").innerHTML = ICONS.detail(true);
 $("narrow-menu").innerHTML = ICONS.lines;
@@ -77,8 +75,6 @@ loadSidebar();
 search(initialWork);
 maybeOnboard(modCtx);
 
-if (params.get("add")) {
-  setAdding(true);
-  $("q").value = params.get("add").trim();
-  say("press Enter to add it");
-}
+followFolders();
+if (params.get("add")) openAddPaper({ thing: params.get("add").trim() });
+$("addbutton").addEventListener("click", () => openAddPaper());

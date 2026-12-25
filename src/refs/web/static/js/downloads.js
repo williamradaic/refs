@@ -3,7 +3,8 @@
 import { blockedHtml } from "./access.js";
 import { follow } from "./adding.js";
 import { $, esc, get, say } from "./api.js";
-import { openPicker, picker } from "./folders.js";
+import { openFolderPicker } from "./pickers.js";
+import { trashFromDownloads } from "./questions.js";
 import { listToken, search } from "./list.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
@@ -93,7 +94,6 @@ function drawDownloadsDetail() {
     </div>
     <div class="adder" style="margin-top:6px"><input name="dlinto" value="${esc(state.dlInto ?? "")}"
       placeholder="and put them in: #220a #bets (optional)" spellcheck="false" autocomplete="off"></div>
-    <div class="picker" id="dlpicker"></div>
     <p class="where" style="margin-top:8px">Each one is then read like any new paper (${aiCost()} a PDF).
     A PDF refs already has, byte for byte, is left in Downloads.</p>
     <p class="where" style="margin-top:8px"><b>paper</b> and <b>maybe</b> come from what is printed in
@@ -119,7 +119,10 @@ export async function takeDownloads(where) {
   const names = [...state.picked];
   if (!names.length) { say("tick the PDFs to take in first"); return; }
   if (where === "folder") {
-    openPicker(names, state.dlMode, $("dlpicker"), (folder, create) => sendDownloads(names, folder, create));
+    const copy = state.dlMode === "copy";
+    openFolderPicker({ title: `${copy ? "Copy" : "Move"} ${names.length === 1 ? "this PDF" : `${names.length} PDFs`} to folder`,
+      ok: copy ? "Copy" : "Move", hint: copy ? "Downloads keeps its own copy." : "refs then reads each one like any new paper.",
+      onPick: ({ folder, create }) => { sendDownloads(names, folder, create); } });
     return;
   }
   sendDownloads(names, null, false);
@@ -134,8 +137,6 @@ async function sendDownloads(names, folder, create) {
                            collections: (state.dlInto ?? "").split(/[\s,]+/).map((w) => w.replace(/^#/, "")).filter(Boolean) }) });
   const result = await response.json();
   if (!response.ok) { say(result.detail ?? "could not take them in", 9000); return; }
-  state.folderList = null;                          // a new folder may have been made
-  picker.box?.replaceChildren();
   state.picked.clear();
   const { taken, known, refused } = result;
   const parts = [];
@@ -155,9 +156,7 @@ async function sendDownloads(names, folder, create) {
 export async function trashDownloads(which) {
   const names = which === "*" ? state.dl.items.filter((i) => i.in_refs).map((i) => i.name) : [which];
   if (!names.length) return;
-  const what = names.length === 1 ? names[0] : `these ${names.length} PDFs`;
-  if (!confirm(`Move ${what} from Downloads to the Trash?\n\nrefs has the same file${
-    names.length === 1 ? "" : "s"}, so nothing is lost; drag back from the Trash to undo.`)) return;
+  if (!await trashFromDownloads(names)) return;
   const response = await fetch("/api/downloads/trash", { method: "POST",
     headers: { "Content-Type": "application/json", "X-Refs": "1" }, body: JSON.stringify({ names }) });
   const result = await response.json();

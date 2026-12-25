@@ -2,9 +2,8 @@
 
 import { rereadPdfs } from "./actions.js";
 import { $, esc, post, say } from "./api.js";
-import { collect, openCollectionPicker } from "./collections.js";
+import { collect, openAddTo, openMoveTo } from "./pickers.js";
 import { renderDetail } from "./detail.js";
-import { openPicker } from "./folders.js";
 import { drawKeys } from "./keys.js";
 import { authorsShort, search } from "./list.js";
 import { loadSidebar } from "./sidebar.js";
@@ -54,7 +53,7 @@ export function renderBatch() {
       <button class="act" data-batch="reread" ${withPdf.length ? "" : "disabled"}
         title="Re-scan selected PDFs with the AI and refresh registry metadata">re-read pdfs${withPdf.length && withPdf.length < items.length ? ` (${withPdf.length})` : ""}</button>
       <button class="act" data-batch="clear">clear</button>
-    </div><div class="picker" id="batchpicker"></div>`;
+    </div>`;
   html += `<div class="label">Selected</div>`;
   for (const item of items) {
     const path = primaryPath(item);
@@ -72,11 +71,11 @@ export async function batchAct(name) {
   if (name === "clear") { clearMarks(); return; }
   if (name === "move" || name === "copy") {
     const paths = items.map(primaryPath).filter(Boolean);
-    if (paths.length) openPicker(paths, name, $("batchpicker"));
+    if (paths.length) openMoveTo(paths, name);
     return;
   }
   const ids = items.map((i) => i.work_id).filter(Boolean);
-  if (name === "collect") { openCollectionPicker(ids, $("batchpicker")); return; }
+  if (name === "collect") { openAddTo(ids); return; }
   if (name === "uncollect") { collect(ids, state.collection, false); return; }
   if (name === "append-bib" && state.collection) {
     const res = await post("/api/collections/append-bib", { name: state.collection, work_ids: ids });

@@ -6,6 +6,7 @@ import { copyCitations, preferredCitekey, retractedNote } from "./cite.js";
 import { detailDone } from "./detail.js";
 import { READ_ORDER } from "./detail_extras.js";
 import { renderList, search, select, sortItems } from "./list.js";
+import { askReread, trashCopy } from "./questions.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { aiName, aiPerPdf } from "./activity.js";
@@ -22,32 +23,18 @@ export function identify(path) {
 export async function rereadPdfs({ workIds = [], paths = [], hasOverrides = false, label, keepId = null, skipped = 0 }) {
   const total = workIds.length + paths.length;
   if (!total) { say("none of the selected papers has a PDF on disk"); return; }
-  let clearOverrides = false;
-  if (total === 1 && hasOverrides) {
-    if (!confirm("This paper has manual edits, which normally override automatic metadata.\n\nRe-read the PDF and replace your manual edits with freshly scanned metadata?")) return;
-    clearOverrides = true;
-  } else if (total > 1) {
-    const est = Math.max(0.01, total * 2 * aiPerPdf()).toFixed(2);
-    const skipNote = skipped ? `\n(${skipped} selected ${skipped === 1 ? "paper has" : "papers have"} no PDF and will be skipped.)` : "";
-    if (!confirm(`Re-read ${total} PDFs with ${aiName()} & registries (about $${est}) to repopulate their metadata?${skipNote}\n\nCitekeys, collections, reading log, notes and any manual edits are kept.`)) return;
-  }
+  const answer = await askReread({ total, edited: hasOverrides, skipped, dollars: total * 2 * aiPerPdf(), reader: aiName() });
+  if (!answer) return;
   const what = label || (total === 1 ? "PDF" : `${total} PDFs`);
   say(`re-reading ${what} …`, 0);
   await follow(
-    post("/api/reread", { work_ids: workIds, paths, clear_overrides: clearOverrides }),
+    post("/api/reread", { work_ids: workIds, paths, clear_overrides: answer.clear }),
     what,
     { verb: "re-reading", keepId },
   );
 }
 
-export async function trashCopy(path) {
-  if (!confirm(`Move this copy to the Trash?\n\n${path}`)) return;
-  const response = await fetch("/api/trash", { method: "POST",
-    headers: { "Content-Type": "application/json", "X-Refs": "1" },
-    body: JSON.stringify({ path }) });
-  say(response.ok ? "moved to the Trash" : (await response.json()).detail);
-  loadSidebar(); search(state.items[state.selected]?.id ?? null);
-}
+export { trashCopy };
 
 export async function act(name) {
   const item = state.items[state.selected];
