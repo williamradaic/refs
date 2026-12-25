@@ -14,6 +14,7 @@ import { search } from "./list.js";
 import { clearSearch } from "./searchbar.js";
 import { openSettings } from "./settings.js";
 import { state } from "./state.js";
+import { sentence } from "./words.js";
 
 const button = (what, label, main = false) => `<button type="button" class="btn${main ? " main" : ""}" data-empty="${what}">${label}</button>`;
 
@@ -36,6 +37,9 @@ const VIEWS = {
 export function emptyHtml() {
   const { collection, collectionFilter, context, tag, query, view, asked, dump } = state;
   const narrowed = collection || context || tag || view !== "all";
+  if (query && state.searchError) {
+    return screen({ title: "This search did not work", text: esc(sentence(state.searchError)), buttons: button("clear", "Clear the search") });
+  }
   if (query) {
     return screen({ says: "nothing", title: "Nothing matches",
       text: `No paper ${narrowed ? "here " : ""}has these words, and none is close in meaning.${asked ? ` ${esc(aiName())} looked too.` : ""}`,

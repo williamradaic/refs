@@ -103,9 +103,11 @@ kbd { font: 500 10.5px/14px var(--mono); color: var(--dim); border: 1px solid va
 /* --- surfaces that float --- .pop is a menu or a small panel; a dialog is js/dialog.js. */
 .pop { box-sizing: border-box; padding: 4px; border: 1px solid var(--edge); border-radius: 8px; background: var(--mbg); color: var(--fg);
        box-shadow: inset 0 1px 0 var(--mhi), inset 0 -1px 0 var(--mlo), var(--popsh); }
-dialog.dialog { box-sizing: border-box; width: min(var(--dialog-w, 480px), calc(100vw - 32px)); max-height: calc(100vh - 32px);
+dialog.dialog { box-sizing: border-box; width: min(var(--dialog-w, 480px), calc(100vw - 32px)); max-height: calc(84vh - 16px);
                 margin: auto; top: -8vh; padding: 0; border: 1px solid var(--edge); border-radius: 10px;
                 background: var(--panel); color: var(--fg); font: 13px/20px var(--sans); box-shadow: var(--popsh); }
+/* A little above the middle, where there is room for it. */
+@media (max-height: 800px) { dialog.dialog { top: 0; max-height: calc(100vh - 32px); } }
 dialog.dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
 dialog.dialog::backdrop { background: var(--veil); }
 .dialog-body { display: grid; gap: 12px; align-content: start; padding: 20px; overflow: auto; }

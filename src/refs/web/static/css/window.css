@@ -41,7 +41,7 @@ main > * { min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-col
                  background: repeating-linear-gradient(to bottom, var(--grip) 0 1px, var(--griplit) 1px 2px, transparent 2px 4px); }
 .split:hover { background: none; }
 .split:hover::before { filter: brightness(.8); }
-body.dragging { cursor: col-resize; user-select: none; }
+body.dragging { cursor: col-resize; -webkit-user-select: none; user-select: none; }
 
 /* --- bottom line --- */
 footer { display: flex; justify-content: flex-start; align-items: center; gap: 16px; padding: 0 16px; border: 0; background: none;

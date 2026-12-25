@@ -2,6 +2,7 @@
 and doing what it says."""
 
 import json
+import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -163,3 +164,13 @@ def test_the_page_shows_and_applies_recommendations(lib):
     answer = client.post("/api/copies/apply", json={"work_ids": [item["work_id"]]}, headers=H).json()
     assert answer["trashed"] == [f"papers-dump/{CANONICAL}"] and len(answer["renamed"]) == 1
     assert client.get("/api/copies").json()["items"] == []
+
+
+def test_of_two_equal_copies_the_one_in_the_library_folder_itself_stays(lib):
+    body = pdf("BLP")
+    (lib.root / "papers-dump/old").mkdir()
+    lib.put({"papers-dump/a.pdf": body, "papers-dump/old/b.pdf": body},
+            {"papers-dump/a.pdf": {"verified": True}})
+    os.utime(lib.root / "papers-dump/old/b.pdf", (2_000_000_000, 2_000_000_000))   # the newer one
+    scan.scan(lib.cfg, lib.conn)
+    assert lib.actions() == {"a.pdf": "★", "b.pdf": "trash"}

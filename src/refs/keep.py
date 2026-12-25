@@ -212,9 +212,10 @@ def _other_draft(copy: Copy, best: Copy) -> str | None:
 
 def _best(group: list[Copy]) -> Copy:
     """The copy of an edition to keep: your marks, then everyone's, then the
-    library copy, a tidy name, no "-2", one refs may touch, then the newest."""
+    library copy, a tidy name, no "-2", one refs may touch, in the library folder
+    itself rather than a folder in it, then the newest."""
     return max(group, key=lambda c: (c.your_pages, c.marks, c.library, c.tidy, not c.suffixed,
-                                     c.managed is None, c.mtime))
+                                     c.managed is None, -c.path.count("/") if c.library else 0, c.mtime))
 
 
 def _describe(copy: Copy) -> str:

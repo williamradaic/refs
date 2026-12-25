@@ -30,7 +30,18 @@ notes_folder = "{ROOT / 'notes'}"
 downloads_folder = "{ROOT / 'home/Downloads'}"
 annotation_authors = ["Me", ""]
 ''')
-sys.path.insert(0, str(Path(__file__).parent))
+TESTS = str(Path(__file__).parent)
+sys.path.insert(0, TESTS)
+# Adding a paper runs refs in a process of its own: it gets the same stand-ins.
+(ROOT / "python").mkdir()
+(ROOT / "python/sitecustomize.py").write_text("""import os, sys
+if "refs.cli" in sys.orig_argv:
+    import conftest
+    from refs import embed, keys
+    embed.set_encoder(conftest.fake_encoder)
+    keys.get_api_key = keys.get_openalex_key = lambda *a, **k: None
+""")
+os.environ.update(PYTHONPATH=os.pathsep.join([str(ROOT / "python"), TESTS]), PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring")
 import hashlib
 import conftest, pdfs, uvicorn
 from fastapi.testclient import TestClient

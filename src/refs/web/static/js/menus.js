@@ -507,20 +507,29 @@ export function wireMenus() {
     if (name && now && now !== name) { const held = event.buttons === 1; openBar(name); if (held) dragFrom(); }
   });
 
+  // Text you had selected keeps the browser's menu, to copy it. Asked at the press:
+  // Safari selects the word under the pointer by itself before the menu event.
+  let selected = false;
+  document.addEventListener("pointerdown", (event) => {
+    const selection = getSelection();
+    selected = Boolean(selection && !selection.isCollapsed && event.target instanceof Node && selection.containsNode(event.target, true));
+  }, true);
   document.addEventListener("contextmenu", (event) => {
     const target = event.target;
     if (menuOpen() && target.closest?.(".menusurface")) { event.preventDefault(); return; }
     closeMenu(false);
     if (!(target instanceof Element) || $("onboard") || document.querySelector("dialog:modal")) return;
     if (target.closest("input, textarea, select, [contenteditable]")) return;       // the browser's: paste, spelling
-    const selection = getSelection();
-    if (selection && !selection.isCollapsed && selection.containsNode(target, true)) return;   // copy what you selected
+    if (selected) return;
     for (const [selector, build] of MENUS) {
       const el = target.closest(selector);
       if (!el) continue;
       const menu = build(el);
       const anchor = el.closest(".nav, .row, .hc, .loc, .group, .label, .tag") ?? el;
-      if (menu && openMenu({ x: event.clientX, y: event.clientY, ...menu, anchor })) event.preventDefault();
+      if (menu && openMenu({ x: event.clientX, y: event.clientY, ...menu, anchor })) {
+        event.preventDefault();
+        getSelection()?.removeAllRanges();
+      }
       return;
     }
   });

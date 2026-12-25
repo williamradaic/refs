@@ -287,3 +287,12 @@ def test_a_scan_fetches_a_missing_model(lib, monkeypatch, tmp_path):
     monkeypatch.setattr(embed, "encoder", asked.append)
     assert scan.scan(lib.cfg, lib.conn).embedded == 0        # nothing new to embed
     assert asked == [lib.cfg.embedding_model]
+
+
+def test_vectors_of_two_models_leave_searching_by_words(lib, capsys):
+    unit = lib.conn.execute("SELECT unit FROM vectors LIMIT 1").fetchone()[0]
+    lib.conn.execute("UPDATE vectors SET vector = ? WHERE unit = ?", (bytes(8), unit))
+    lib.conn.commit()
+    embed._matrices.clear()
+    assert embed.rank(lib.conn, "frozen desserts") == []
+    assert "searching by words only" in capsys.readouterr().err
