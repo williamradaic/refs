@@ -21,9 +21,10 @@ only adds those details.
 
 from __future__ import annotations
 
-from functools import lru_cache
+from functools import lru_cache, wraps
 import json
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -50,6 +51,19 @@ _LEADING_ORDER_RE = re.compile(r"^[\d\s&,.+_-]+")
 
 class Invalid(ValueError):
     """A collection name or setting that cannot be used; the message says why."""
+
+
+# The page can send two changes at once, each on its own thread. Every function
+# that reads the registry, changes it and writes it back waits its turn.
+_turn = threading.RLock()
+
+
+def _in_turn(change):
+    @wraps(change)
+    def waits(*args, **kwargs):
+        with _turn:
+            return change(*args, **kwargs)
+    return waits
 
 
 # --- Names ------------------------------------------------------------------------------
@@ -99,6 +113,7 @@ def save(cfg: Config, registry: dict[str, dict]) -> None:
     records.write_json(registry_path(cfg), {"collections": ordered})
 
 
+@_in_turn
 def register(cfg: Config, name: str, *, kind: str | None = None, term: str | None = None,
              folder: str | None = None, shared: bool | None = None, bib_file: str | None = None,
              order: int | None = None, label: str | None = None,
@@ -274,6 +289,7 @@ def _touch(registry: dict[str, dict], name: str) -> None:
     registry[name]["touched"] = now
 
 
+@_in_turn
 def change(cfg: Config, work_ids: list[str], name: str, *, add: bool = True) -> list[str]:
     """Put works into a collection (registering it if new), or take them out.
 
@@ -305,6 +321,7 @@ def change(cfg: Config, work_ids: list[str], name: str, *, add: bool = True) -> 
     return changed
 
 
+@_in_turn
 def rename(cfg: Config, old: str, new: str, conn: sqlite3.Connection | None = None) -> int:
     """Rename a collection (and its sub-collections) everywhere. Returns works changed.
 
@@ -364,6 +381,7 @@ def _ready(cfg: Config, names: list[str], conn: sqlite3.Connection | None) -> tu
 PLACES = ("order", "pinned")
 
 
+@_in_turn
 def arrange(cfg: Config, names: list[str], conn: sqlite3.Connection | None = None,
             field: str = "order") -> list[str]:
     """Put collections in this order (1, 2, …) among the projects, or with
@@ -378,6 +396,7 @@ def arrange(cfg: Config, names: list[str], conn: sqlite3.Connection | None = Non
     return names
 
 
+@_in_turn
 def unarrange(cfg: Config, names: list[str]) -> None:
     """Forget the order of these collections (they go back to A–Z)."""
     registry = load(cfg)
@@ -390,6 +409,7 @@ def unarrange(cfg: Config, names: list[str]) -> None:
         save(cfg, registry)
 
 
+@_in_turn
 def pin(cfg: Config, names: list[str], pinned: bool = True,
         conn: sqlite3.Connection | None = None) -> list[str]:
     """Pin collections (any course, project or part) at the top of the
@@ -411,6 +431,7 @@ def pin(cfg: Config, names: list[str], pinned: bool = True,
     return names
 
 
+@_in_turn
 def set_hidden(cfg: Config, names: list[str], hidden: bool = True,
                conn: sqlite3.Connection | None = None) -> list[str]:
     """Hide collections from the sidebar, or show them again. Their papers,
@@ -434,6 +455,7 @@ def set_hidden(cfg: Config, names: list[str], hidden: bool = True,
 
 # --- Looks: icon and color (looks.py) ------------------------------------------------------
 
+@_in_turn
 def settle_looks(cfg: Config, conn: sqlite3.Connection) -> None:
     """Save the look every project has now by default, before a change that
     could deal the defaults anew (another project taking a color, a rename, a
@@ -453,6 +475,7 @@ def settle_looks(cfg: Config, conn: sqlite3.Connection) -> None:
         save(cfg, registry)
 
 
+@_in_turn
 def set_look(cfg: Config, name: str, conn: sqlite3.Connection, *,
              icon: str | None = None, color: str | None = None) -> tuple[str, str]:
     """Give a project or course an icon, a color, or both; "" goes back to the
@@ -465,6 +488,7 @@ def set_look(cfg: Config, name: str, conn: sqlite3.Connection, *,
     return next((r["icon"], r["color"]) for r in listing(cfg, conn) if r["name"] == name)
 
 
+@_in_turn
 def delete(cfg: Config, name: str, conn: sqlite3.Connection | None = None) -> int:
     """Forget a collection and its parts: the registry entries and every paper's
     explicit membership. Returns the number of papers taken out. Papers in it

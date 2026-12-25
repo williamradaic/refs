@@ -6,7 +6,7 @@ import { $, copyText, esc, post, say } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks } from "./appendices.js";
 import { batchAct, primaryPath } from "./batch.js";
 import { setCiteStyle } from "./cite.js";
-import { collect, cpick, createCollection, openCollectionPicker } from "./collections.js";
+import { collect, cpick, openCollectionPicker } from "./collections.js";
 import { renderDetail } from "./detail.js";
 import { openAppendixPicker, openMergePicker, saveQueueNote, showRereadForm } from "./detail_extras.js";
 import { takeDownloads } from "./downloads.js";
@@ -71,7 +71,6 @@ export async function changeWork(path, body, message) {
 
 $("detail").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (event.target.id === "newcoll") { createCollection(event.target); return; }
   if (event.target.id === "rereadform" && state.currentWork) {
     const f = new FormData(event.target);
     const done = await post(`/api/work/${state.currentWork.id}/reads`, {
@@ -229,7 +228,6 @@ $("detail").addEventListener("click", async (event) => {
     markSidebar(); search();
   }
   else if (el.closest(".opt")) collect(cpick.ids, el.closest(".opt").dataset.coll);
-  else if (el.dataset.act === "cancel-new") renderDetail();
   else if (el.dataset.act === "edit") showEditor();
   else if (el.dataset.act === "reread") {
     const item = state.items[state.selected];

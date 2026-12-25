@@ -169,6 +169,7 @@ export function openPicker(anchor, name, use = null) {
 }
 
 // Show the new look everywhere at once, and tell the server.
+let line = Promise.resolve(), clicks = 0;
 async function saveLook(name, change) {
   const c = state.collectionInfo?.[name];
   const before = c && { ...c };
@@ -176,7 +177,10 @@ async function saveLook(name, change) {
     Object.assign(c, change, change.icon ? { icon_chosen: true } : {}, change.color ? { color_chosen: true } : {});
     repaint(name, before);
   }
-  const answer = await post("/api/collections/look", { name, ...change });
+  // One after another: only the answer to the last click counts.
+  const mine = ++clicks;
+  const answer = await (line = line.then(() => post("/api/collections/look", { name, ...change })));
+  if (mine !== clicks) return;
   if (answer.detail) {
     if (c) { const tried = { ...c }; Object.assign(c, before); repaint(name, tried); }
     say(answer.detail, 8000);
@@ -202,3 +206,5 @@ function repaint(name, was) {
   renderList();
   if (!document.querySelector("#detail :is(input, textarea):focus")) renderDetail();   // never under a note being written
 }
+
+export { openChooser, openProject } from "./project_windows.js";
