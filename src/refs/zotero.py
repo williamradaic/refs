@@ -571,7 +571,7 @@ def summary_lines(summary: dict) -> list[str]:
     if summary["highlights"]:
         lines.append(f"{n('highlights', 'highlight or comment', 'highlights and comments')} from Zotero's reader.")
     left = [text for key, text in (
-        ("missing", n("missing", "PDF whose file refs could not find or does not watch", "PDFs whose files refs could not find or does not watch")),
+        ("missing", n("missing", "PDF whose file is missing or not in a watched folder", "PDFs whose files are missing or not in a watched folder")),
         ("not_copied", n("not_copied", "PDF that is only in Zotero", "PDFs that are only in Zotero")),
         ("loose_notes", n("loose_notes", "note without a reference", "notes without a reference")),
         ("marks_left", n("marks_left", "mark in a PDF without a reference", "marks in PDFs without a reference")),

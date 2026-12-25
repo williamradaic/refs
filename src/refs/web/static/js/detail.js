@@ -1,6 +1,7 @@
 // The details panel: one paper, in four tabs.
 
 import { $, clock, esc, get, proxyUrl, shortDay } from "./api.js";
+import { APP } from "./brand.js";
 import { CITE_STYLES, appendBibTarget, citeStyle, preferredCitekey } from "./cite.js";
 import { collectionsHtml } from "./collections.js";
 import { appendicesHtml, highlightsHtml, queueHtml, readingHtml, readingLogHtml, tagsHtml } from "./detail_extras.js";
@@ -124,7 +125,7 @@ async function drawDetail() {
   html += section("From Zotero", work?.user?.notes ? `<p class="pre">${esc(work.user.notes)}</p>` : "");
   if (work) html += queueHtml(item) + readingLogHtml(work);
   if (!item.status && firstPath) {
-    html += `<div class="callout"><p>This PDF has not been read yet, so refs knows it only by its file name.</p>
+    html += `<div class="callout"><p>This PDF has not been read yet, so ${APP} knows it only by its file name.</p>
       <button class="btn" data-identify="${esc(firstPath)}">Identify it now</button></div>`;
   }
   const unchecked = meta.status === "imported" ? "imported, not checked by a registry" : "";
@@ -138,7 +139,7 @@ async function drawDetail() {
   html += section("Record", `<dl class="facts">${brief}</dl>`);
   html += `<div class="picker" data-for="${esc(firstPath ?? "")}"></div>`;
   html += section("Files", files);
-  if (!item.locations.length) html += `<p class="dim">Save its PDF into ${esc(state.dump)} and refs attaches it to this record.</p>`;
+  if (!item.locations.length) html += `<p class="dim">Save its PDF into ${esc(state.dump)} and ${APP} attaches it to this record.</p>`;
   if (work) html += appendicesHtml(extras);
   tab[1] = html;
 
@@ -155,7 +156,7 @@ async function drawDetail() {
   }
   html += (work?.aliases ?? []).map((key) => row("Also", esc(key))).join("");
   html += row("DOI", doi) + row("Status", esc(said)) + row("Kind", esc(item.kind ?? "")) + row("Added", at(item.added, item.added_at))
-    + row("In refs", at(item.in_refs, item.in_refs_at)) + row("Changed", item.modified !== item.added ? at(item.modified, item.modified_at) : "")
+    + row(`In ${APP}`, at(item.in_refs, item.in_refs_at)) + row("Changed", item.modified !== item.added ? at(item.modified, item.modified_at) : "")
     + row("File", oneFile);
   const button = (name, label, title = "") => `<button class="btn" data-act="${name}"${title ? ` title="${title}"` : ""}>${label}</button>`;
   const reread = item.locations.length && (work || item.status)

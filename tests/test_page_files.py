@@ -4,6 +4,7 @@ there is no build step to notice a wrong import."""
 import re
 from pathlib import Path
 
+from refs import brand
 from refs.web import app
 
 STATIC = Path(app.__file__).parent / "static"
@@ -34,6 +35,13 @@ def test_every_import_names_something_that_is_exported():
     assert missing == []
 
 
+def test_the_name_and_the_logo_are_imported_where_they_are_used():
+    for file, text in MODULES.items():
+        for name in ("APP", "HELPER", "wordmark", "appIcon"):
+            if file not in ("brand.js", "logo.js") and re.search(rf"\b{name}\b", code(re.sub(r"^import .*", "", text, flags=re.M))):
+                assert re.search(rf"^import \{{[^}}]*\b{name}\b", text, re.M), f"{file} uses {name}"
+
+
 def test_the_page_asks_in_its_own_windows():
     for name, text in {**MODULES, **PAGES}.items():
         assert not re.search(r"(?<![\w.])(confirm|prompt|alert)\(", code(text)), f"{name}: use js/ask.js"
@@ -44,12 +52,28 @@ def test_the_helper_is_named_in_one_place():
     assert [file for file, text in {**MODULES, **PAGES}.items() if re.search(rf"\b{name}\b", code(text))] == ["brand.js"]
 
 
-# Windows and messages that say the app's name take it from brand.js. The command
-# typed in Terminal ("refs service restart") is not the app's name.
-NAMED = ["about", "access", "activity", "adding", "ask", "empty", "forms", "importer", "messages", "onboarding", "pickers", "questions"]
-
-
 def test_the_app_is_named_in_one_place():
-    for name in NAMED:
-        text = re.sub(r"refs (service|process|init)\b", "", code(MODULES[f"{name}.js"]))
-        assert not re.search(r"(?<![\w/#.-])refs(?![\w-])", text), f"{name}.js: use APP from brand.js"
+    """Sentences take the name from brand.js. `refs service restart`, typed in
+    Terminal, is not the app's name; nor are ids, keys and events like refs-pref."""
+    for file, text in {**MODULES, "app.js": (STATIC / "app.js").read_text(encoding="utf-8")}.items():
+        text = re.sub(r"refs (service|process|init)\b", "", code(text))
+        text = re.sub(r'(KEEP_SECTIONS = new Set\(\["library", |add\()"refs"', "", text)       # the section's id
+        assert not re.search(r"(?<![\w/#.-])refs(?![\w:-])", text), f"{file}: use APP from brand.js"
+
+
+def test_the_page_and_the_server_use_the_same_name():
+    assert re.search(r'APP = "([^"]+)"', MODULES["brand.js"])[1] == brand.APP
+    for file, text in PAGES.items():
+        assert re.search(r"<title>(.*)</title>", text)[1] == brand.APP, file
+
+
+def test_the_logo_has_its_files():
+    for path in re.findall(r"/static/(icons/[\w-]+)", MODULES["logo.js"].replace("${mode}", "light")
+                           + MODULES["logo.js"].replace("${mode}", "dark")):
+        assert (STATIC / f"{path}.svg").exists(), path
+
+
+def test_only_the_page_says_the_new_name():
+    """While the name is being tried, everything technical is still called refs."""
+    says = {p.name for p in Path(app.__file__).parents[1].rglob("*.py") if re.search(rf"\b(APP|{brand.APP})\b", p.read_text(encoding="utf-8"))}
+    assert says == {"brand.py", "app.py", "settings.py", "watch.py"}

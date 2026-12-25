@@ -37,6 +37,7 @@ from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
 from .. import contexts as contexts_mod     # sidebar() has a local named `contexts`
 from .. import scan as scanner
+from ..brand import APP
 from ..cli import _split_query
 
 STATIC = Path(__file__).parent / "static"
@@ -81,7 +82,7 @@ def create_app(watch: bool = False) -> FastAPI:
     async def local_only(request, call_next):
         client = request.client.host if request.client else ""
         if client not in {"127.0.0.1", "::1", "testclient"}:
-            return PlainTextResponse("refs only answers this computer.", status_code=403)
+            return PlainTextResponse(f"{APP} only answers this computer.", status_code=403)
         return await call_next(request)
 
     # 3. Only from refs' own page. A browser names the site a request comes from
@@ -97,7 +98,7 @@ def create_app(watch: bool = False) -> FastAPI:
                 and request.url.path not in _TOKEN_CAPTURE_PATHS:
             origin = request.headers.get("origin")
             if origin is not None and not _refs_origin(origin):
-                return PlainTextResponse("refs only takes changes from its own page.", status_code=403)
+                return PlainTextResponse(f"{APP} only takes changes from its own page.", status_code=403)
         return await call_next(request)
 
     def _cors_headers(request: Request) -> dict[str, str]:
@@ -162,7 +163,7 @@ def create_app(watch: bool = False) -> FastAPI:
                                           capture_output=True, text=True, timeout=1800)
                     last = (done.stdout or done.stderr).strip()
                     if last.startswith("Traceback "):       # a bug: its last line says what went wrong
-                        last = f"refs hit an error: {last.splitlines()[-1]}"
+                        last = f"{APP} hit an error: {last.splitlines()[-1]}"
                     if done.returncode != 0:
                         failed.append(f"{Path(one).name}: {last.splitlines()[0] if last else 'failed'}")
                 except Exception as error:                 # timeout, or could not start
@@ -1238,7 +1239,7 @@ def create_app(watch: bool = False) -> FastAPI:
     def hash_at(conn, path: str) -> str:
         row = conn.execute("SELECT hash FROM paths WHERE path=?", (path,)).fetchone()
         if row is None:
-            raise HTTPException(404, "refs does not know that file")
+            raise HTTPException(404, f"{APP} does not know that file")
         return row["hash"]
 
     @app.post("/api/work/{work_id}/appendix")
@@ -1839,7 +1840,7 @@ def create_app(watch: bool = False) -> FastAPI:
         guard(x_refs)
         key = key.strip()
         if provider not in providers.PROVIDERS:
-            return JSONResponse({"error": f"refs does not know the service {provider!r}"}, status_code=400)
+            return JSONResponse({"error": f"{APP} does not know the service {provider!r}"}, status_code=400)
         spec = providers.PROVIDERS[provider]
         choice = providers.of(cfg) if provider == cfg.ai_provider else providers.Choice(spec, spec.model)
         if problem := providers.problem_with(choice, key):     # checked with the service first
@@ -1892,7 +1893,7 @@ def create_app(watch: bool = False) -> FastAPI:
     def _verify_bookmarklet_token(token: str | None) -> None:
         if not token or not secrets.compare_digest(token.encode(), capture.token(cfg).encode()):
             raise HTTPException(403, "this bookmarklet is out of date: drag it to the bookmarks bar "
-                                     "again from the refs bookmarklet page")
+                                     f"again from the {APP} bookmarklet page")
 
     # Rendezvous store for bookmarklet captures keyed by `cid` (pruned after 10 min)
     # and saved defaults (queue + collections) synced from /capture.
@@ -2223,7 +2224,7 @@ def create_app(watch: bool = False) -> FastAPI:
         paper's appendices."""
         guard(x_refs)
         if appendix_of and works.load_one(cfg, appendix_of) is None:
-            raise HTTPException(404, "that paper is no longer in refs")
+            raise HTTPException(404, f"that paper is no longer in {APP}")
         names = [n for n in to.split(",") if n.strip()]
         body = await request.body()
         if not _is_pdf_bytes(body):

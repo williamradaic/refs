@@ -207,7 +207,7 @@ def _other_draft(copy: Copy, best: Copy) -> str | None:
             return None
         older = "an earlier" if copy.made < best.made else "a later"
         return f"{older} draft ({copy.made[:10]}; the kept one is {best.made[:10]})"
-    return "another file of the working paper; refs cannot tell if it is the same draft"
+    return "another file of the working paper; it may not be the same draft"
 
 
 def _best(group: list[Copy]) -> Copy:
@@ -265,7 +265,7 @@ def recommend(cfg: Config, conn: sqlite3.Connection, work: dict | None, paths: l
             if copy is best:
                 continue
             if copy.managed:
-                copy.action, copy.why = KEEP, f"refs leaves it alone ({copy.managed})"
+                copy.action, copy.why = KEEP, f"left alone ({copy.managed})"
             elif copy.hash == best.hash:
                 copy.action, copy.why = TRASH, "the same file"
             elif _contained(copy.by_author, best.by_author) and (why := _other_draft(copy, best)):
@@ -286,7 +286,7 @@ def recommend(cfg: Config, conn: sqlite3.Connection, work: dict | None, paths: l
             best.action, best.why = KEEP, "your marks are on this version too" if best.your_pages \
                 else "has marks of its own"
         elif best.managed:
-            best.action, best.why = KEEP, f"refs leaves it alone ({best.managed})"
+            best.action, best.why = KEEP, f"left alone ({best.managed})"
         elif preview(best):
             best.action, best.why = MAYBE, f"only {best.pages} pages: a preview?"
         elif best.version == "working paper" and primary.version != "working paper":

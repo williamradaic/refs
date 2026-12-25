@@ -164,8 +164,8 @@ def pull(cfg: Config, conn: sqlite3.Connection, work_id: str, source: str, *, in
         writer.save()
         return {"added": added, "skipped": skipped, "backup": backup}
     except pdfmarks.Locked:
-        raise Refused(f"{PurePosixPath(target).name} is protected against changes, so refs cannot "
-                      "add marks to it") from None
+        raise Refused(f"{PurePosixPath(target).name} is protected against changes, so marks "
+                      "cannot be added to it") from None
     except (Refused, OSError):
         raise
     except Exception as error:                           # noqa: BLE001 (damaged in one of many ways)

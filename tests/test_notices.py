@@ -109,7 +109,7 @@ def test_background_check_flags_and_notifies(lib):
     watcher = Watcher(lib.cfg, notifier=lambda title, message: told.append((title, message)))
     checker = notices.Checker(lib.cfg, on_change=watcher._noticed)
     checker.run_once()
-    assert told == [("refs: retracted paper", "Signing at the Beginning")]     # not the correction
+    assert told == [("Lampion: retracted paper", "Signing at the Beginning")]     # not the correction
     assert watcher.generation == 1
     with index.connect(lib.cfg) as conn:
         def ids(**filters):

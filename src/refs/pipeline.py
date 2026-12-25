@@ -367,13 +367,13 @@ def identify(cfg: Config, file_hash: str, rel: str, *, kind: str | None = None,
         if what is None:
             label = {"doi": "DOI ", "arxiv": "arXiv ", "nber": "NBER w", "jstor": "JSTOR "}[key]
             refused = refused or (f"{label}{ids[key]} is registered as \"{record.title}\", "
-                                  "and refs does not find that title and an author at the top of this PDF")
+                                  "and that title and an author are not at the top of this PDF")
             continue
         result = _blank(file_hash, rel, datetime.now(timezone.utc).isoformat(timespec="seconds"),
                         info, {k: v for k, v in ids.items() if k == key or k not in usable})
         result["identified_by"] = "identifier"
         if not info.has_text:                      # a scan: only its name or its page says what it is
-            result["issues"].append("a scan with no text: refs could not check that the title matches")
+            result["issues"].append("a scan with no text: nothing to check that the title matches")
         read = _look_up(cfg, result, _reading_from(record, what), result["pdf"]["ids"], False)
         if not info.has_text and read["status"] == "verified":
             read["status"] = "needs-review"

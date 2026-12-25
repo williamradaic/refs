@@ -5,6 +5,7 @@ import { openAddPaper, wireAdding } from "./js/adding.js";
 import { $ } from "./js/api.js";
 import { applyLayout } from "./js/columns.js";
 import { search } from "./js/list.js";
+import { placeWordmark } from "./js/logo.js";
 import { useFilter, wireMenus } from "./js/menus.js";
 import { maybeOnboard } from "./js/onboarding.js";
 import { wirePanels } from "./js/panels.js";
@@ -29,6 +30,7 @@ import "./js/searchbar.js";
 import "./js/collections.js";
 import "./js/keys.js";
 
+placeWordmark(23);
 wireAdding();
 wireMenus();
 wirePanels();

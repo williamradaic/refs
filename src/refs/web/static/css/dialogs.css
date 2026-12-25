@@ -54,14 +54,14 @@
 .helper.at-side { justify-content: flex-start; }
 html[data-helper="off"] .helper { display: none; }
 .helper-art { flex: none; overflow: visible; }
-.helper-art :is(.h-line, .h-card, .h-ink, .h-box, .h-face) { stroke: var(--fg); }
+.helper-art :is(.h-line, .h-card, .h-ink, .h-metal, .h-arm) { stroke: var(--fg); }
 .h-card { fill: var(--key); }
 .h-ink { fill: var(--ink); }
 .h-dim { stroke: var(--dim); }
-.h-eye { fill: var(--fg); }
-.h-box { fill: light-dark(color-mix(in srgb, var(--well) 55%, var(--edge)), color-mix(in srgb, #fff 9%, var(--key))); }
-.h-face { fill: light-dark(color-mix(in srgb, var(--well) 55%, var(--panel)), var(--key)); }
-.h-shine { stroke: light-dark(rgba(255, 255, 255, .8), rgba(255, 255, 255, .18)); }
+.h-eye { fill: var(--onink); }
+.h-face { stroke: var(--onink); }
+.h-metal { fill: light-dark(#d3d8d8, #aab1b3); }
+.h-arm { stroke-width: 4.6; stroke-linecap: butt; }
 .balloon { position: relative; box-sizing: border-box; max-width: 200px; padding: 8px 12px; border-radius: 10px;
            border: 1px solid color-mix(in srgb, var(--dim) 45%, var(--edge)); background: var(--key); color: var(--fg);
            font: 13px/18px var(--sans); text-align: left; text-wrap: balance; }
@@ -145,7 +145,7 @@ html[data-helper="off"] .helper { display: none; }
 .about-top { display: flex; align-items: center; justify-content: space-between; }
 .about-id { display: flex; align-items: center; justify-content: center; gap: 24px; padding: 4px 0; }
 .about-id > div:last-child { display: grid; }
-.about-id .name { font: 700 22px/32px var(--mono); }
+.about-id .name { margin-bottom: 6px; }
 .about dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
 .about dd { display: grid; grid-template-columns: minmax(0, 1fr) 40px; align-items: center; gap: 8px; margin: 0; text-align: right; }
 .about .progress { height: 6px; }

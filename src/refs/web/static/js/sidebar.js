@@ -1,6 +1,7 @@
 // The sidebar: its sections, and moving, pinning, hiding and folding what is in them.
 
 import { $, esc, get, post, say, sayBad, termRank } from "./api.js";
+import { APP } from "./brand.js";
 import { ICONS, MARKS } from "./icons.js";
 import { drawKeys } from "./keys.js";
 import { search } from "./list.js";
@@ -163,7 +164,7 @@ export function drawSidebar() {
   add("other", "Other", html);
   add("fields", "Fields", data.fields.map(([tag, count]) => nav(tag, count, `data-tag="${esc(tag)}"`)).join(""));
   html = nav("Sidebar…", "", `data-view="sidebar"`) + nav("Settings…", ",", `data-view="settings"`);
-  add("refs", "refs", html);
+  add("refs", APP, html);
 
   // Each section: a heading (click folds it, right-click has its options),
   // then its entries. A section with nothing in it is left out.

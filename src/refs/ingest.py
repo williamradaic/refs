@@ -167,10 +167,10 @@ def _identify(cfg: Config, conn: sqlite3.Connection, item: Ingested,
         item.read, why = pipeline.identify(cfg, item.file_hash, item.rel,
                                            kind=row["kind"] if row else None, hint_ids=hint_ids)
     except resolve.Unavailable as error:
-        item.skipped = f"{error}; refs will try again"
+        item.skipped = f"{error}; it will be tried again"
         return error.why != "offline"
     except Exception as error:                      # noqa: BLE001 (a registry's trouble; tried again later)
-        item.skipped = f"the registries could not be asked ({type(error).__name__}); refs will try again"
+        item.skipped = f"the registries could not be asked ({type(error).__name__}); it will be tried again"
         return not isinstance(error, httpx.TransportError)
     if item.read is None:
         item.looked_up = True
@@ -237,7 +237,7 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
             if reachable:
                 reachable = _identify(cfg, conn, item, hint_ids)
             else:
-                item.skipped = "the registries cannot be reached; refs will try again"
+                item.skipped = "the registries cannot be reached; it will be tried again"
             _tell(on_result, item)
             continue
         if budget_left is not None and not confidential and spent + budget.per_pdf(cfg) > budget_left:
@@ -361,7 +361,7 @@ def headline(item: Ingested) -> str:
         return (f"[appendix] {extra['label']} of @{item.work['citekey']}, {paper.get('title')}"
                 + ("" if item.work["files"] else " (that paper has no PDF yet)"))
     if item.work is None and appendices.detect(item.read):
-        return f"{name}: an appendix, but refs cannot tell of which paper; attach it to one yourself"
+        return f"{name}: an appendix, but of which paper is not clear; attach it to one yourself"
     meta = records.final_metadata(item.read)
     if not meta["title"]:
         kind = (item.read.get("reading") or {}).get("kind") or "unknown"

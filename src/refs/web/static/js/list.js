@@ -4,6 +4,7 @@ import { act } from "./actions.js";
 import { aiName, watchStatus } from "./activity.js";
 import { $, esc, get, say, sayBad } from "./api.js";
 import { markRow, paintMarks } from "./batch.js";
+import { APP } from "./brand.js";
 import { COLUMNS, applyLayout, hasParts, last, layout, searchWords, visibleColumns } from "./columns.js";
 import { renderDetail } from "./detail.js";
 import { emptyHtml, listAlerts } from "./empty.js";
@@ -162,15 +163,15 @@ function unidentifiedHead(u) {
   const cost = u.dollars < 0.01 ? "under $0.01" : `about $${u.dollars.toFixed(2)}`;
   const busy = watchStatus?.progress && ["reading", "filing"].includes(watchStatus.progress.stage);
   let text, button = "";
-  if (busy) text = "refs is working on this now.";
+  if (busy) text = `${APP} is working on this now.`;
   else if (u.key) {
-    text = `refs knows ${u.total === 1 ? "this PDF" : "these PDFs"} only by file name.`;
+    text = `${APP} knows ${u.total === 1 ? "this PDF" : "these PDFs"} only by file name.`;
     button = `<button class="btn" data-unid="all">Identify with ${esc(aiName())} (${cost})</button>`;
   } else if (u.untried) {
-    text = `refs knows ${u.total === 1 ? "this PDF" : "these PDFs"} only by file name.`;
+    text = `${APP} knows ${u.total === 1 ? "this PDF" : "these PDFs"} only by file name.`;
     button = `<button class="btn" data-unid="all">Look up by printed number (free)</button>`;
   } else {
-    text = `${u.total === 1 ? "It prints" : "They print"} no DOI, arXiv or NBER number refs could match. With an API key, ${esc(aiName())} can read ${them} (${cost}).`;
+    text = `${u.total === 1 ? "It prints" : "They print"} no DOI, arXiv or NBER number ${APP} could match. With an API key, ${esc(aiName())} can read ${them} (${cost}).`;
     button = `<button class="btn" data-unid="key">Add a key…</button>`;
   }
   if (!u.watching && button && !button.includes(`"key"`)) button = `Run <code>refs process --all</code> to identify ${them}.`;

@@ -1,6 +1,7 @@
 // The list's columns: what each shows, their order, widths and sort, and the pane dividers.
 
 import { $, esc } from "./api.js";
+import { APP } from "./brand.js";
 import { MARKS } from "./icons.js";
 import { authorsShort, renderList, sortItems } from "./list.js";
 import { inCell } from "./projects.js";
@@ -64,7 +65,7 @@ export const COLUMNS = {
              text: (i) => dayShort(i.added) },
   modified: { label: "Modified", width: 88, cls: "da", align: "right", sort: (i) => i.modified_at ?? -Infinity,
              text: (i) => dayShort(i.modified) },
-  in_refs: { label: "In refs", name: "added to refs", width: 80, cls: "da", align: "right", sort: (i) => i.in_refs_at ?? -Infinity,
+  in_refs: { label: `In ${APP}`, name: `added to ${APP}`, width: 96, cls: "da", align: "right", sort: (i) => i.in_refs_at ?? -Infinity,
              text: (i) => dayShort(i.in_refs) },
 };
 
@@ -91,7 +92,7 @@ function flags(item) {
   if (worst) words.push([worst.kind === "corrected" ? "" : "bad", NOTICE_TAG[worst.kind], `${noticeText(worst)}, from Crossref`]);
   if (layout.hidden.includes("st")) {
     if (item.status === "needs-review") words.push(["bad", "Check", "The PDF and the best registry match disagree"]);
-    if (!item.locations?.length && state.view !== "wanted") words.push(["", "No PDF", "refs has the record, but no PDF"]);
+    if (!item.locations?.length && state.view !== "wanted") words.push(["", "No PDF", `${APP} has the record, but no PDF`]);
   }
   if (item.has_appendix) words.push(["", "+ App.", "Has an appendix: A opens it"]);
   return words.map(([kind, word, tip]) => `<span class="flag ${kind}" title="${esc(tip)}">${esc(word)}</span>`).join("");
