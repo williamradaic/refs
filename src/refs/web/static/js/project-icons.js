@@ -1,4 +1,4 @@
-// The icons a project or course can have: Phosphor Icons 2, outlined
+// The icons a project can have: Phosphor Icons 2, outlined
 // (https://phosphoricons.com, MIT; licence in
 // static/icons/PHOSPHOR-LICENSE). Each is drawn twice: bold for small sizes,
 // regular for 20 pixels and up. The names, and their order, are ICONS in

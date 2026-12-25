@@ -144,7 +144,7 @@ class Watcher:
         root = str(cfg.dropbox_root)
         # Folders whose changes never matter: the app's own records (written
         # by every pass, so watching them would loop) and excluded paths.
-        skip = [os.path.join(root, rel) for rel in [cfg.state_dir, *cfg.exclude_paths, *cfg.inboxes]]
+        skip = [os.path.join(root, rel) for rel in [cfg.state_dir, *cfg.exclude_paths]]
         skip_prefixes = tuple((s, s + os.sep) for s in skip)
         # Reading notes (usually outside the watched folders): an edited note
         # changes what search finds, so it too starts a pass.

@@ -1,4 +1,4 @@
-/* Projects and courses: their colors, and what shows them (js/projects.js).
+/* Projects: their colors, and what shows them (js/projects.js).
 
    A project keeps its color in every theme; only light and dark windows have
    tones of their own. --pc is the color of an icon and of the progress bar,
@@ -93,8 +93,6 @@
 .lookpicker .swatch[aria-pressed="true"] { background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--pc); }
 .lookpicker .pickicon[aria-pressed="true"] { background: var(--side); }
 .lookpicker .pickicon[aria-pressed="true"] .pi { fill: var(--pc); }
-.lookpicker .pickfoot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
-.lookpicker .pickfoot[hidden] { display: none; }
 
 /* --- a new project, or its details ----------------------------------------------------------- */
 

@@ -4,8 +4,8 @@ from refs.contexts import Layout
 from refs.index import guess_kind
 from refs.naming import parse_filename
 
-# The "phd" preset.
-derive = Layout([], ["phd", "papers-dump"], "papers-dump", "phd").derive
+TERMS = [f"phd/coursework/{term}" for term in ("2025-fall", "2026-spring", "2026-fall")]
+derive = Layout(["phd", *TERMS, "phd/research", "papers-dump"], "papers-dump").derive
 
 
 def kind(rel: str) -> str:

@@ -1,6 +1,6 @@
 """The only module that touches files under the Dropbox root.
 
-Everything else works with Dropbox-relative paths ("phd/coursework/.../x.pdf").
+Everything else works with Dropbox-relative paths ("Research/.../x.pdf").
 Keeping file access in one place is what would let a hosted version swap the
 local folder for the Dropbox API later without rewriting the rest.
 """
@@ -46,10 +46,10 @@ def walk_pdfs(cfg: Config, blocked: list[dict] | None = None) -> Iterator[DiskFi
     Folders that exist but cannot be read (macOS refused, say) are added to
     `blocked` (access.refusal): what is in them is unknown, not gone."""
     # Never entered or read: the app's own state folder, excluded paths
-    # (folders or single files) and inboxes (listed by inbox.py, not indexed).
-    # A watched folder inside an inbox (a shared collection's) is still walked:
-    # only folders met on the way down are checked.
-    skipped = {str(cfg.absolute(rel)) for rel in [cfg.state_dir, *cfg.exclude_paths, *cfg.inboxes]}
+    # (folders or single files). A watched folder inside an excluded one (a
+    # shared collection's) is still walked: only folders met on the way down
+    # are checked.
+    skipped = {str(cfg.absolute(rel)) for rel in [cfg.state_dir, *cfg.exclude_paths]}
     ignore_dirs = cfg.ignore_dirs
     root_prefix = str(cfg.dropbox_root).rstrip(os.sep) + os.sep
     prefix_len = len(root_prefix)

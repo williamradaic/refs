@@ -109,7 +109,7 @@ export function openReadingLog(work, item) {
       <label for="rr-at">Date</label><input class="field" id="rr-at" name="at" type="date" value="${today}">
       <label for="rr-status">How</label><select class="field" id="rr-status" name="status"><option value="read">Read</option>
         <option value="skimmed">Skimmed</option><option value="reading">Reading</option></select>
-      <label for="rr-context">For</label><input class="field" id="rr-context" name="context" value="${esc(state.collection ?? "")}" placeholder="project or course" spellcheck="false">
+      <label for="rr-context">For</label><input class="field" id="rr-context" name="context" value="${esc(state.collection ?? "")}" placeholder="project" spellcheck="false">
       <label for="rr-note">Takeaway</label><input class="field text" id="rr-note" name="note" placeholder="one line" autofocus></form>`,
     foot: `<span class="space"></span><button class="btn" data-close="">Cancel</button><button class="btn main" form="rereadform">Log it</button>` });
   el.querySelector("form").addEventListener("submit", async (event) => {
@@ -164,7 +164,7 @@ function findPaper({ title, about, skipId, pick }) {
 // that is not one (`path`).
 export function openAppendixPicker({ workId = null, path = null }, attach) {
   findPaper({ title: "Which paper is this the appendix of?", skipId: workId,
-    about: workId ? "It stops being a paper of its own. Its projects, courses and tags move there." : "The PDF is filed with that paper.",
+    about: workId ? "It stops being a paper of its own. Its projects and tags move there." : "The PDF is filed with that paper.",
     pick: (id) => attach(id, path ? { path } : { other_id: workId }) });
 }
 

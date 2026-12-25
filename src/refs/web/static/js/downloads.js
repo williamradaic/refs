@@ -27,12 +27,14 @@ const fileSize = (bytes) => bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3)
 const fileDate = (t) => dayShort(new Date(t * 1000).toISOString().slice(0, 10));
 const isPaper = (i) => ["paper", "maybe"].includes(i.kind);
 
-// A list of files to tick, for Downloads and the Inbox. A file that cannot be taken has no box.
+// A list of files to tick, for Downloads, shared folders and a folder to import. A file that cannot be taken has no box.
 export const pickRow = ({ key, can, kind, name, title = name, why, end = "" }) =>
   `<label class="row pick${can ? "" : " off"}"><span class="tick">${can
     ? `<input type="checkbox" data-path="${esc(key)}"${state.picked.has(key) ? " checked" : ""}>` : ""}</span>
     <span class="kind k-${kind}">${esc(DL_KIND[kind] ?? kind)}</span><span class="su" title="${esc(title)}">${esc(name)}</span>
     <span class="pr" title="${esc(why)}">${esc(why)}</span>${end}</label>`;
+// "#bets thesis" as typed in a "Projects:" field: ["bets", "thesis"].
+export const chosenProjects = (typed) => (typed ?? "").split(/[\s,]+/).map((w) => w.replace(/^#/, "")).filter(Boolean);
 export const pickTopic = (name, n, button = "", kind = "") => `<div class="topic ${kind}">${esc(name)} · ${n}${button}</div>`;
 // "Tick all", or "Untick all" when all of them are.
 export const tickAll = (n) => !n ? "" : `<button class="btn" data-pick="${state.picked.size < n ? "all" : "none"}">${
@@ -88,8 +90,8 @@ function drawDownloadsDetail() {
     <p>PDFs saved in ${esc(data.where)}, newest first. Tick the ones to bring into ${APP}. Each is then read like any new paper (${aiCost()} a PDF).</p>
     <section><h2 class="heading">Into</h2>
       <dl class="facts"><dt>Folder</dt><dd>${esc(data.dump)} <button class="link" data-dl="folder">Another…</button></dd></dl>
-      <input class="field" name="dlinto" aria-label="Projects or courses to put them in" value="${esc(state.dlInto ?? "")}"
-        placeholder="Projects or courses: #220a #bets" spellcheck="false" autocomplete="off"></section>
+      <input class="field" name="dlinto" aria-label="Projects to put them in" value="${esc(state.dlInto ?? "")}"
+        placeholder="Projects: #bets #thesis" spellcheck="false" autocomplete="off"></section>
     <section><h2 class="heading">How</h2>
       <label class="check"><input type="radio" name="dlmode" value="move"${copy ? "" : " checked"}><span>Move them out of Downloads</span></label>
       <label class="check"><input type="radio" name="dlmode" value="copy"${copy ? " checked" : ""}><span>Copy them, and leave the originals</span></label>
@@ -137,7 +139,7 @@ async function sendDownloads(names, folder, create) {
   const response = await fetch("/api/downloads/take", { method: "POST",
     headers: { "Content-Type": "application/json", "X-Refs": "1" },
     body: JSON.stringify({ names, folder, create, mode: state.dlMode, queue: state.dlQueue,
-                           collections: (state.dlInto ?? "").split(/[\s,]+/).map((w) => w.replace(/^#/, "")).filter(Boolean) }) });
+                           collections: chosenProjects(state.dlInto) }) });
   const result = await response.json();
   if (!response.ok) { sayBad(result.detail ?? "Could not take them in."); return; }
   state.picked.clear();

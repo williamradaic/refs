@@ -1,4 +1,4 @@
-/* Triage, Downloads, the Inbox and "Published since": things to decide on. */
+/* Triage, Downloads, what coauthors added, a folder to import, and "Published since": things to decide on. */
 
 /* --- rows --- a tick, what kind it is, the paper or file, and what refs says of it */
 .row.tri, .row.pick { grid-template-columns: 24px 112px minmax(0, 1fr) minmax(0, 1fr); padding: 0 4px; }

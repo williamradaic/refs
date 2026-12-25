@@ -19,7 +19,7 @@ export function filterCollectionItems(items, filter) {
   return items.filter((i) => i.read_status === filter);
 }
 
-// The bar over a project's or course's list: its title, how much is read, what to show, and
+// The bar over a project's list: its title, how much is read, what to show, and
 // Export and Cite for all of it.
 export function renderCollectionBar(state) {
   const name = state.collection, active = state.collectionFilter || "all";

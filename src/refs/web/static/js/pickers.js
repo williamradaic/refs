@@ -1,8 +1,8 @@
 // Choosing where something goes: the folder a PDF moves or is copied to, and the
-// project or course a paper is added to. Both are the same window: a field that
+// project a paper is added to. Both are the same window: a field that
 // filters, a list below it, and Enter.
 
-import { esc, get, post, termRank } from "./api.js";
+import { esc, get, post } from "./api.js";
 import { ask, NOT_ANSWERING } from "./ask.js";
 import { APP } from "./brand.js";
 import { renderDetail } from "./detail.js";
@@ -124,21 +124,16 @@ export async function fileTo(paths, folder, mode = "move", create = false) {
   return null;
 }
 
-// --- projects and courses ------------------------------------------------------------------
+// --- projects ------------------------------------------------------------------
 
 // /api/collections, kept in state.collectionList and dropped after any change.
 export const projects = async () => (state.collectionList ??= (await get("/api/collections")).collections ?? []);
 
-// The order to offer them in: this term's courses, projects, older courses,
-// and last the ones hidden from the library.
+// The order to offer them in: by name, and last the ones hidden from the sidebar.
 export function projectOrder(list) {
-  const terms = list.filter((c) => c.kind === "course" && c.term).map((c) => c.term);
-  const now = terms.sort((a, b) => termRank(b) - termRank(a))[0];
   const hidden = new Set(list.filter((c) => c.hidden).map((c) => c.name));
-  const rank = (c) => (hidden.has(c.name.split("/")[0]) ? 3
-    : c.kind === "course" && c.term === now ? 0 : c.kind === "course" ? 2 : 1);
-  return [...list].sort((a, b) => rank(a) - rank(b)
-    || (rank(a) === 2 ? termRank(b.term) - termRank(a.term) : 0) || a.name.localeCompare(b.name));
+  const away = (c) => hidden.has(c.name.split("/")[0]);
+  return [...list].sort((a, b) => away(a) - away(b) || a.name.localeCompare(b.name));
 }
 
 const NAME = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)*$/;
@@ -169,16 +164,16 @@ export async function openAddTo(ids) {
   let list = [], loading = true, choices = null;
   const pick = async (it) => {
     const name = choices.value();
-    if (!name) { it.fail("Choose a project or a course first."); return; }
+    if (!name) { it.fail("Choose a project first."); return; }
     it.busy(true);
     const wrong = await collect(ids, name).catch(() => NOT_ANSWERING);
     it.busy(false);
     if (wrong) it.fail(wrong); else it.close(name);
   };
   const it = openForm({
-    title: ids.length > 1 ? `Add ${ids.length} papers to a project or course` : "Add to a project or course",
+    title: ids.length > 1 ? `Add ${ids.length} papers to a project` : "Add to a project",
     width: 440, className: "picker",
-    body: `<input class="field" autofocus autocomplete="off" spellcheck="false" aria-label="Find a project or course"
+    body: `<input class="field" autofocus autocomplete="off" spellcheck="false" aria-label="Find a project"
         placeholder="Type a name; a new one makes a project">
       <div class="choices"></div><p class="hint">A paper can be in several. Its PDF stays where it is.</p>`,
     foot: cancelButton + button("Add", { main: true, key: "⏎" }),
@@ -186,7 +181,7 @@ export async function openAddTo(ids) {
   });
   choices = chooser({
     input: it.find("input"), box: it.find(".choices"), rows: (typed) => projectRows(list, typed),
-    empty: (typed) => (loading ? "Loading …" : typed ? "A name has letters, digits and dashes. A / makes a part, as in 219a/lit."
+    empty: (typed) => (loading ? "Loading …" : typed ? "A name has letters, digits and dashes. A / makes a part, as in thesis/lit."
       : "No projects yet. Type a name to make the first."),
   });
   it.find(".choices").addEventListener("dblclick", () => pick(it));
@@ -197,7 +192,7 @@ export async function openAddTo(ids) {
   return it.closed;
 }
 
-// Put papers into a project or course, or take them out, and update their rows
+// Put papers into a project, or take them out, and update their rows
 // where they are, so the list keeps its place. Returns what went wrong, if anything did.
 export async function collect(ids, name, add = true) {
   if (!ids.length || !name) return null;

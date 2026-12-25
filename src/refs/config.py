@@ -4,7 +4,7 @@ Defaults live in this file and are generic: nothing here assumes one person's
 folders. To change one, create `~/.config/refs/config.toml` and set only the
 keys you want to override, for example:
 
-    roots = ["phd", "papers-dump", "Theory Reading Group"]
+    roots = ["papers", "Research", "Theory Reading Group"]
 
 The lists that keep files away from the app (exclude_paths, ignore_dirs,
 no_llm, no_rename) are the exception: entries in the file are added to the
@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
-from . import cite, contexts, providers, subjects
+from . import cite, providers, subjects
 
 
 def _macos_full_name() -> str:
@@ -42,10 +42,6 @@ DEFAULTS: dict = {
     # until you choose: refs never guesses which of your folders hold papers.
     # The folders of shared collections (collections.json) are watched too.
     "roots": [],
-    # Inboxes: folders refs lists but does not index (course folders, a course
-    # site's sync folder). The Inbox view shows the papers in them that the
-    # library lacks, to take in with their course filled in.
-    "inboxes": [],
     # The quick-add folder: the one place the app is allowed to rename freely.
     "dump": "papers-dump",
     # Where the app keeps its own record files inside Dropbox. Never scanned.
@@ -73,15 +69,8 @@ DEFAULTS: dict = {
     # Project .bib files whose citation keys refs learns (bibkeys.py), so a
     # paper cited as `BLP95` in a project is found by that key too. Read only.
     # "~/..." or "/..." = a path on this Mac; anything else = inside Dropbox.
-    # `**` = any depth. List your own projects' files, not course ones: a
-    # course's .bib holds someone else's keys.
+    # `**` = any depth. List only files with your own keys.
     "bib_files": [],
-    # How folders become courses and projects (contexts.py). "folders": each
-    # folder directly inside a watched folder is one. "phd": phd/coursework/
-    # <term>/<course>, phd/research/<project>, ... Rules in `contexts` are
-    # tried first, e.g. ["Classes/{term}/{course}", "Research/{name}"].
-    "layout": "folders",
-    "contexts": [],
     # Optional. Crossref and OpenAlex allow more requests per second to clients
     # that identify themselves with an email. Empty = send none.
     "contact_email": "",
@@ -162,7 +151,6 @@ class Config:
     dropbox_root: Path          # absolute, symlinks resolved
     index_db: Path              # local SQLite index (rebuildable cache)
     roots: list[str] = field(default_factory=list)
-    inboxes: list[str] = field(default_factory=list)
     # Folders of collections shared with coauthors (collections.json), watched
     # like roots, and the collection each belongs to. Read when the settings load.
     shared_folders: list[str] = field(default_factory=list)
@@ -175,8 +163,6 @@ class Config:
     no_rename: list[str] = field(default_factory=list)
     auto_process: str = "all"
     bib_files: list[str] = field(default_factory=list)
-    layout: str = "folders"
-    contexts: list[str] = field(default_factory=list)
     notes_folder: Path | None = None     # None = notes are off
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     fields: list[str] = field(default_factory=lambda: list(DEFAULTS["fields"]))
@@ -303,7 +289,6 @@ def _build(user: dict | None = None) -> Config:
         dropbox_root=dropbox_root,
         index_db=index_db,
         roots=list(settings["roots"]),
-        inboxes=[str(f).strip("/") for f in settings["inboxes"]],
         shared_folders=sorted(shared),
         shared_collections=shared,
         dump=settings["dump"],
@@ -313,8 +298,6 @@ def _build(user: dict | None = None) -> Config:
         no_llm=list(settings["no_llm"]),
         no_rename=list(settings["no_rename"]),
         bib_files=list(settings["bib_files"]),
-        layout=_choice(settings["layout"], "layout", set(contexts.PRESETS)),
-        contexts=_rules(settings["contexts"]),
         notes_folder=_notes_folder(settings, user or {}),
         auto_process=_choice(settings["auto_process"], "auto_process", {"all", "dump", "none"}),
         embedding_model=str(settings["embedding_model"]),
@@ -408,16 +391,6 @@ def not_set_up(cfg: Config) -> str | None:
         return ("Not set up yet: no folders to watch. Run `refs init`, or open "
                 "http://refs.localhost:8377 (or `refs serve --open`), to choose them.")
     return None
-
-
-def _rules(texts: list[str]) -> list[str]:
-    """`contexts` rules, checked now so a typo is reported at once, by name."""
-    for text in texts:
-        try:
-            contexts.Rule.parse(str(text))
-        except contexts.RuleError as error:
-            raise SystemExit(f"config.toml: contexts: {error}.") from None
-    return [str(text) for text in texts]
 
 
 def _tags(settings: dict, key: str) -> list[str]:

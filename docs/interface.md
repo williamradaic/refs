@@ -75,7 +75,7 @@ A new key goes in `js/keys.js` and in `SHORTCUTS` in `js/shortcuts.js`; a test c
 | Part | Files |
 |---|---|
 | Window, sidebar, list, details | `sidebar.js`, `list.js`, `columns.js`, `detail.js`, `detail_extras.js`, `notes.js`, `record.js`, `cite.js`, `collections.js`, `searchbar.js`, `appendices.js`, `batch.js`, `keys.js`, `workspace.js`, `css/window.css`, `sidebar.css`, `list.css`, `detail.css` |
-| Triage, Downloads, Inbox | `triage.js`, `downloads.js`, `inbox.js`, `updates.js`, `css/triage.css` |
+| Triage, Downloads, From coauthors, Import a folder | `triage.js`, `downloads.js`, `inbox.js`, `folder_import.js`, `updates.js`, `css/triage.css` |
 | Menus, shortcuts, hidden sidebars, narrow windows | `menu.js`, `menus.js`, `shortcuts.js`, `panels.js`, `css/menus.css`, `shortcuts.css`, `panels.css` |
 | Settings | `settings.js`, `prefs.js`, `css/settings.css` |
 | Project colors and icons, their windows | `projects.js`, `project_windows.js`, `project-icons.js`, `css/projects.css` |

@@ -16,9 +16,9 @@ import { state } from "./state.js";
 
 // Saved at once, by prefs.js (config.PAGE_ONLY).
 const LIVE = new Set(["theme", "mode", "helper", "cite_style"]);
-const LISTS = new Set(["folders", "names", "globs", "rules", "authors", "tags"]);
+const LISTS = new Set(["folders", "globs", "authors", "tags"]);
 // Short choices are shown side by side; the others are a pop-up menu.
-const SIDE_BY_SIDE = new Set(["mode", "layout", "cite_style", "auto_process", "read_effort", "ask", "ask_effort"]);
+const SIDE_BY_SIDE = new Set(["mode", "cite_style", "auto_process", "read_effort", "ask", "ask_effort"]);
 // A thin line goes above these.
 const RULED = new Set(["dump", "cite_style", "auto_process", "embedding_model", "library_proxy"]);
 // The folder dialog each kind opens (/api/settings/folder).
@@ -289,7 +289,7 @@ function palettes(f, now) {
 // Kept in this browser (columns.js, sidebar.js), and shown in the window behind at once.
 
 const SIDE = [["library", "Library"], ["review", "Triage"], ["pinned", "Pinned"],
-  ["project", "Projects"], ["course", "Courses"], ["fields", "Fields"]];
+  ["project", "Projects"], ["fields", "Fields"]];
 export const COLUMN_NAMES = { rd: "Reading status", st: "Record status", nt: "Notes and highlights", authors: "Authors", year: "Year",
   title: "Title", abbr: "Journal", venue: "Journal, full name", in: "In", read_at: "Last read", added: "Added",
   in_refs: `Added to ${APP}`, modified: "Modified" };
@@ -300,7 +300,6 @@ function showOrHide(kind, id, on) {
   else if (kind === "section") hideSection(id, !on, true);
   else {
     if (id === "review") side.quiet = on;
-    else if (id === "past") side.past = on;
     else side.empty[id] = on;
     saveSide();
   }
@@ -313,17 +312,15 @@ function showRows() {
   const sections = SIDE.map(([id, name]) => ({ id, name, on: !side.hidden.includes(id), fixed: KEEP_SECTIONS.has(id) }));
   const quiet = [
     { id: "project", name: "Hide empty projects", on: Boolean(side.empty.project) },
-    { id: "course", name: "Hide empty courses", on: Boolean(side.empty.course) },
     { id: "review", name: "Hide empty triage lists", on: side.quiet },
-    { id: "past", name: "Hide past terms", on: Boolean(side.past) },
   ];
   const columns = layout.order.map((id) => ({ id, name: COLUMN_NAMES[id] ?? COLUMNS[id].name ?? COLUMNS[id].label,
     on: !layout.hidden.includes(id), fixed: id === "title" }));
   return row("Sidebar", ticks(sections, "section"), { group: true,
       help: "Right-click a heading in the sidebar to sort what is under it." })
     + row("Empty ones", ticks(quiet, "quiet"), { group: true,
-      help: "A hidden project or course keeps its papers, and search still finds it." })
-    + row("Projects and courses", `<div class="set-line"><button class="btn" data-set="chooser">Choose which ones show…</button></div>`,
+      help: "A hidden project keeps its papers, and search still finds it." })
+    + row("Projects", `<div class="set-line"><button class="btn" data-set="chooser">Choose which ones show…</button></div>`,
       { help: "Pin or hide many at once." })
     + row("Columns", ticks(columns, "column"), { group: true, ruled: true,
       help: "Drag a column heading in the list to move it." });

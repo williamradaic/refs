@@ -1,5 +1,5 @@
 // The page's few icons, as SVG text. They take the color of the text around them.
-// Icons of projects and courses are in projects.js.
+// Icons of projects are in projects.js.
 
 const svg = (inside, size = 12, width = 1.2) =>
   `<svg class="ic" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" fill="none" stroke="currentColor" stroke-width="${width}">${inside}</svg>`;

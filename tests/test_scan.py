@@ -64,7 +64,7 @@ def test_rename_and_move_keep_the_same_file(lib):
     lib.scan()
     before = lib.conn.execute("SELECT hash FROM paths").fetchone()["hash"]
 
-    # Rename in place, then move to a course folder: one file throughout.
+    # Rename in place, then move to a project folder: one file throughout.
     target = lib.root / READING / "someone-2024-a-paper.pdf"
     target.parent.mkdir(parents=True)
     os.rename(lib.root / "papers-dump/w32515.pdf", target)
@@ -74,7 +74,7 @@ def test_rename_and_move_keep_the_same_file(lib):
     assert report.added == [] and report.removed == []
     row = lib.conn.execute("SELECT hash, context, topic FROM paths").fetchone()
     assert row["hash"] == before
-    assert (row["context"], row["topic"]) == ("coursework/2026-fall/220a", "Demand estimation II")
+    assert (row["context"], row["topic"]) == ("2026-fall/220a", "Demand estimation II")
     assert lib.conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 1
 
 

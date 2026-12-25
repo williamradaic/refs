@@ -58,14 +58,15 @@ select the view). Never capture your real library for them.
 | `brand.py` | the app's name on the page and in notifications (the rest is called refs) |
 | `config.py` | settings: generic defaults, `~/.config/refs/config.toml`, environment |
 | `settings.py` | the settings window's back end: its sections and settings, checks a change, writes it with tomlkit (comments kept) |
-| `onboarding.py` | first run: library candidates, the folder survey, private-folder and term-rule suggestions |
-| `contexts.py` | folders → course or project (`Layout`: own rules, a preset, a generic rule per watched folder) |
-| `collection.py` | collections (courses, projects): the registry, memberships on works, the collections folders stand for |
+| `onboarding.py` | first run: library candidates, the folder survey, private-folder suggestions |
+| `contexts.py` | folders → project (`Layout`: each folder in a watched one, shared folders) |
+| `collection.py` | collections (projects): the registry, memberships on works, the collections folders stand for |
 | `looks.py` | the icon and color of each collection: the choices, and what one gets without a choice |
 | `librarybib.py` | `library.bib`, every work with its PDF and collections, rewritten by the watcher's process |
 | `library.py` | the library folder: which copy is the library's, placing a PDF there under its canonical name (journaled) |
 | `shared.py` | collections shared with coauthors: copies in their folders, recorded copies, `collect` (memberships + copies + index) |
-| `inbox.py` | papers in inbox folders (listed, not indexed) and shared folders that the library lacks; taking them in |
+| `inbox.py` | papers coauthors added to shared folders that the library lacks; taking them in |
+| `folderimport.py` | importing any folder once: its papers, judged like Downloads, and copying the ticked ones |
 | `annotations.py` | each copy's marks by author and date, flags, and the pull merge into the library copy |
 | `keep.py` | which copy of a paper to keep (marks, version, place, name) and doing it: the Copies review |
 | `access.py` | folders macOS or file permissions keep refs out of: telling that from an empty folder, and what to do about it |
@@ -179,17 +180,17 @@ A work's collections are two lists, merged wherever they are shown:
   apart from `tags` (the model's fields and topics) and `user.tags` (free tags,
   from Zotero).
 - **from folders**: each PDF's context (`contexts.py`) stands for a collection
-  of the same name, `collection.implicit()` (`phd/coursework/2026-fall/220a` →
-  `220a`, a course). These keep courses and projects working while readings
-  still live in course folders; they cannot be removed except by moving the file.
+  of the same name, `collection.implicit()` (`Research/bets` → `bets`
+  when `Research` is watched). They cannot be removed except by moving the file.
 
 `index.refresh_derived` writes the merged list, per work, into
 `files.collections` (an added column, so no rebuild), and the `#name` /
-`collection:` / `course:` / `project:` filters read it; a parent matches its
-parts. A page or CLI change updates the column at once
+`collection:` / `project:` filters read it (`course:` still works too); a
+parent matches its parts. A page or CLI change updates the column at once
 (`index.update_collections`), without a scan. `collections.json` (the
-registry) holds only details: kind, term, folder, shared, `bib_file`. A name
-can have members without an entry.
+registry) holds only details: folder, shared, `bib_file`, order, look. A name
+can have members without an entry. Until December 2026 a collection was a
+project or a course with a term; `collection.load` reads a course as a project.
 
 `library.bib` runs in the watching process only (one per Mac): the watcher
 pokes it after every pass (the first one, at start, fills the index), the page after any edit, and it
@@ -198,14 +199,11 @@ command line or another Mac. The `file` field is JabRef's `:path:PDF` with a
 path relative to the .bib; the PDF is the copy in the quick-add (library)
 folder when there is one.
 
-### Watched folders, inboxes, the library folder
+### Watched folders, the library folder
 
 `cfg.watched` is what is indexed: `roots` plus the folders of shared
 collections (read from `collections.json` when the settings load; the server
-reloads them when the registry changes them). `inboxes` are skipped by the
-walk and listed by `inbox.py` instead, judged like Downloads (hash + verdict,
-remembered while unchanged); a file read before keeps its work through the
-`files` row, which outlives its paths. The library folder is `dump`;
+reloads them when the registry changes them). The library folder is `dump`;
 `index.search` puts its copy first in every result's locations.
 
 Per file the index also keeps `marks_by` (everyone's marks by author) and

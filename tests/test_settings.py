@@ -75,24 +75,25 @@ def test_folders_from_the_dialog_are_stored_inside_the_library(lib, tmp_path):
 
 
 def test_protective_lists_store_only_additions(lib):
-    settings.save({"ignore_dirs": [".git", "admin", "Figures"], "exclude_paths": ["papers/visa"]})
+    settings.save({"no_llm": ["papers/referee"], "exclude_paths": ["papers/visa"]})
     text = lib.path.read_text()
-    assert 'ignore_dirs = ["admin"]' in text           # the defaults are not copied in
+    assert 'exclude_paths = ["papers/visa"]' in text and 'no_llm = ["papers/referee"]' in text
     cfg = config.load()
-    assert {".git", "figures", "admin"} <= cfg.ignore_dirs
     shown = {f["key"]: f for f in settings.current(cfg)["fields"]}
-    assert shown["ignore_dirs"]["value"] == ["admin"] and ".git" in shown["ignore_dirs"]["builtin"]
+    assert shown["exclude_paths"]["value"] == ["papers/visa"] and cfg.no_llm == ["papers/referee"]
+    # A list that is only in the file adds to the defaults too.
+    lib.path.write_text(text + 'ignore_dirs = ["Admin"]\n')
+    assert {".git", "figures", "admin"} <= config.load().ignore_dirs
 
 
 def test_bad_values_are_refused_and_nothing_is_written(lib):
     for change, message in [
-        ({"contexts": ["Classes/{semester}"]}, "unknown placeholder"),
-        ({"layout": "law"}, "must be one of"),
+        ({"theme": "law"}, "must be one of"),
         ({"notes_folder": str(lib.root / "no" / "such")}, "there is no folder"),
         ({"notes_folder": "paper-notes"}, "in full"),
         ({"notes_folder": str(lib.path)}, "not a folder"),
         ({"ask_monthly_cap": -1}, "0 or more"),
-        ({"no_rename": ["a/b"]}, "without slashes"),
+        ({"no_rename": ["drafts"]}, "cannot be changed here"),
         ({"index_db": "/tmp/x"}, "cannot be changed here"),
     ]:
         with pytest.raises(settings.SettingError, match=message):
@@ -120,11 +121,6 @@ def test_older_vault_settings_are_kept_until_the_folder_is_changed(lib, tmp_path
     assert "obsidian_vault" in lib.path.read_text()
     assert settings.save({"notes_folder": str(tmp_path / "n")}).notes_folder == (tmp_path / "n").resolve()
     assert "obsidian" not in lib.path.read_text()
-
-
-def test_rules_are_checked_against_the_whole_file(lib):
-    cfg = settings.save({"contexts": ["classes/{term}/{course}"], "layout": "phd"})
-    assert cfg.contexts == ["classes/{term}/{course}"] and cfg.layout == "phd"
 
 
 def test_annotation_authors_found_in_pdfs(lib, tmp_path):

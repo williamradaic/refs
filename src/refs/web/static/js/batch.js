@@ -30,7 +30,7 @@ export function clearMarks() { state.marked.clear(); paintMarks(); }
 
 // The PDF a batch action moves for each paper: the copy in the quick-add folder
 // if there is one (the usual "file it from the dump"), else the one in the
-// course or project you are looking at, else its first.
+// project you are looking at, else its first.
 export function primaryPath(item) {
   const locs = item.locations ?? [];
   const inDump = (l) => l.path === state.dump || l.path.startsWith(state.dump + "/");

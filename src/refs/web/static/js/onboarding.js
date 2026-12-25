@@ -54,7 +54,7 @@ const zoteroPdfs = () => (bringing() && ob.zotero.copy ? ob.zotero.found.pdfs : 
 const toRead = () => pdfs() + zoteroPdfs();
 // What to read, unless you chose: everything when it is free or cheap.
 const readDefault = () => (!hasKey() || toRead() * service().per_pdf <= 5 ? "all" : "dump");
-const termRules = () => (ob.survey?.term_rules ?? []).filter((r) => under(r.split("/{term}")[0], ob.roots));
+
 // Where notes go unless you chose: your Obsidian vault, or a folder in the library.
 const plainNotes = () => `${ob.library.replace(/\/+$/, "")}/${ob.info.notes_name}`;
 const notesAt = () => ob.notes ?? (ob.info.notes || ob.info.notes_in_vaults[0] || plainNotes());
@@ -117,7 +117,7 @@ const SCREENS = {
         + (none ? `<p class="warn">There are no PDFs in ${mono(home(ob.library))}. Go back to choose another folder, or tick one to start with an empty library.</p>` : "")
         + `<div class="tree">${branch(survey.tree, 0)}</div>`
         + p(ob.roots.size ? `<strong>${count(n, "PDF")}</strong> in ${count(ob.roots.size, "folder")}` : "No folder ticked yet")
-        + termRules().map((r) => dim(`Folders inside a term in ${mono(esc(r.split("/{term}")[0]))}, such as 2026-fall, become courses.`)).join(""),
+        + dim("Each folder directly inside a ticked one becomes a project."),
     };
   },
 
@@ -360,7 +360,7 @@ async function finish() {
   try { ob.startedPass = (await get("/api/changes")).last_pass; } catch { /* the save says so */ }
   const changes = {
     dropbox_root: ob.library, roots: [...ob.roots], dump: ob.dump, exclude_paths: [...ob.exclude], no_llm: [...ob.noLlm],
-    notes_folder: notesAt(), auto_process: ob.read, contexts: termRules(), ai_provider: service().provider,
+    notes_folder: notesAt(), auto_process: ob.read, ai_provider: service().provider,
   };
   const lists = ob.info.subjects.find((s) => s.name === ob.subject);
   if (lists && lists.name !== ob.info.subject) Object.assign(changes, { fields: lists.fields, methods: lists.methods });

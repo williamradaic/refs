@@ -10,12 +10,6 @@ export const $ = (id) => document.getElementById(id);
 export const esc = (text) => String(text ?? "").replace(/[&<>"]/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-const SEASONS = { winter: 0, spring: 1, summer: 2, fall: 3 };
-export const termRank = (term) => {
-  const [year, season] = String(term ?? "").split("-");
-  return term ? Number(year) * 4 + (SEASONS[season] ?? 0) : Infinity;
-};
-
 export const clock = (t) => new Date(t * 1000).toLocaleTimeString([], {
   hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });

@@ -1,4 +1,4 @@
-"""How a project or course looks: an icon and a color.
+"""How a project looks: an icon and a color.
 
 A color is one of 14 hues, each in a light, a regular and a dark shade, saved
 as its name ("teal", "teal-light", "teal-dark"). The page draws it in one tone
@@ -7,10 +7,11 @@ not change with the theme. An icon is the name of a drawing in
 web/static/js/project-icons.js.
 
 What you chose is saved with the collection (collections.json). One without a
-choice still has a look: a course is a gray graduation cap; a project gets the
-next hue no other project has, in the order they were made, and an icon that
-fits its name ("housing" a house), else the next unused one. A part looks like
-the project or course it is in.
+choice still has a look: it gets the next hue no other project has, in the
+order they were made, and an icon that fits its name ("housing" a house), else
+the next unused one. A part looks like the project it is in. (What was a
+course until December 2026 keeps its gray graduation cap until you give it
+another look.)
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ HUES = ("red", "orange", "amber", "lime", "green", "teal", "cyan", "blue",
         "indigo", "violet", "purple", "magenta", "pink", "graphite")
 SHADES = ("light", "", "dark")
 COLORS = tuple(f"{hue}-{shade}" if shade else hue for hue in HUES for shade in SHADES)
-# What a course has until you give it a color: the page's quiet text color.
+# What a former course has until you give it a color: the page's quiet text color.
 GRAY = "gray"
 
 ICONS = ("house", "credit-card", "scales", "coins", "chart-bar", "bank", "briefcase", "graduation-cap",
@@ -33,7 +34,8 @@ COURSE_ICON = "graduation-cap"
 # be easy to tell apart. Graphite is left out: it reads as "no color".
 DEALT_HUES = ("red", "amber", "cyan", "purple", "green", "blue", "pink", "orange",
               "teal", "indigo", "magenta", "lime", "violet")
-# The same for icons, for names that suggest none. The cap is for courses.
+# The same for icons, for names that suggest none. The cap is left out: it marks
+# former courses.
 DEALT_ICONS = ("star", "flag", "book-open", "key", "chart-bar", "globe-hemisphere-west", "leaf", "lightning",
                "atom", "briefcase", "coins", "scales", "brain", "flask", "rocket", "heart",
                "coffee", "house", "bank", "credit-card", "cat", "ghost", "game-controller")
@@ -93,14 +95,13 @@ def suggested_icon(name: str) -> str | None:
 
 def deal(collections: list[dict]) -> dict[str, tuple[str, str]]:
     """The (icon, color) of every collection, by name. Each needs `name`,
-    `kind`, `created_at`, and `icon` and `color` if they were chosen.
+    `created_at`, and `icon` and `color` if they were chosen.
 
     Chosen looks are taken first. The projects left are dealt theirs in the
     order they were made, so a new one never changes an older one's.
     """
     looks: dict[str, tuple[str, str]] = {}
-    tops = [c for c in collections if "/" not in c["name"]]
-    projects = [c for c in tops if c["kind"] != "course"]
+    projects = [c for c in collections if "/" not in c["name"]]
     hues = {hue: 0 for hue in DEALT_HUES}              # how many projects have each
     icons = {icon: 0 for icon in DEALT_ICONS}
     for c in projects:
@@ -126,9 +127,6 @@ def deal(collections: list[dict]) -> dict[str, tuple[str, str]]:
             if icon in icons:
                 icons[icon] += 1
         looks[c["name"]] = (icon, color)
-    for c in tops:
-        if c["kind"] == "course":
-            looks[c["name"]] = (c.get("icon") or COURSE_ICON, c.get("color") or GRAY)
     for c in collections:
         if "/" in c["name"]:
             looks[c["name"]] = looks.get(c["name"].split("/")[0], (DEALT_ICONS[0], GRAY))
