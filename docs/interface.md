@@ -38,6 +38,14 @@ Spacing is 4, 8, 12, 16 or 24px. Rows are 24px, buttons 26px, fields 28px. Shado
 
 Buttons and menu items start with a capital (“Copy citation”), and end with … when they ask something before acting. Escape everything that comes from a paper with `esc()`.
 
+## Menus, keys and hidden panels
+
+`js/menu.js` draws every menu: `openMenu({ x, y, title, items })`, or `toggleMenu(button, { items })` for one under a button. An item is `{ label, key, run }`, with `sub` for a submenu, `on` for a checkmark, `off` for one that cannot be chosen (give the reason), `danger` and `stay`. What is in the menus is `js/menus.js`. A button with `data-popup="name"` opens the menu of that name in `POPUPS`.
+
+A new key goes in `js/keys.js` and in `SHORTCUTS` in `js/shortcuts.js`; a test compares the two.
+
+`js/panels.js` keeps `data-window` (`wide`, `medium` up to 1040px, `small` up to 760px), `data-side` and `data-detail` (`shown`, `hidden`, `over`) on `<html>`, and `css/panels.css` follows them. The details may be hidden, so call `revealDetails()` before putting the keyboard or a form there.
+
 ## Files
 
 `js/state.js` holds what the page knows now, shared by every module. `app.js` only starts the page. `views.js` has `modCtx`, a small object for modules that should not import the whole page.

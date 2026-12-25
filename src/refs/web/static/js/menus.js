@@ -17,7 +17,7 @@ import {
   collect, deleteCollection, openCollectionPicker, openCollectionPlace, renameCollection,
 } from "./collections.js";
 import {
-  COLUMNS, applyLayout, layout, resetColumns, saveLayout, setSort, showColumn, visibleColumns,
+  applyLayout, layout, resetColumns, saveLayout, setSort, showColumn,
 } from "./columns.js";
 import { detailDone, detailTab, focusNote, showTab } from "./detail.js";
 import { openAppendixPicker } from "./detail_extras.js";
@@ -28,7 +28,7 @@ import { panelShows, revealDetails, togglePanel } from "./panels.js";
 import { pref, setPref } from "./prefs.js";
 import { openChooser, openPicker as openLook, openProject } from "./projects.js";
 import { changeWork, showEditor } from "./record.js";
-import { openSettings } from "./settings.js";
+import { COLUMN_NAMES, openSettings } from "./settings.js";
 import { openFilters, openShortcuts } from "./shortcuts.js";
 import {
   SORTS, SORT_CHOICES, drawSidebar, foldSection, groupOrder, hideCollections, loadSidebar, markSidebar,
@@ -256,23 +256,22 @@ function sectionMenu(el) {
 
 // --- the list's columns ---------------------------------------------------------------------
 
-const columnName = (id) => capital(COLUMNS[id].name ?? COLUMNS[id].label);
 // The menu stays open, to tick several.
 const columnItems = () => [
   ...layout.order.map((id) => {
     const on = !layout.hidden.includes(id);
-    return { label: columnName(id), on, stay: true, off: on && visibleColumns().length === 1 && "the last one stays",
+    return { label: COLUMN_NAMES[id], on, stay: true, off: id === "title" && "always there",
       run: () => showColumn(id, !on) };
   }), SEP, { label: "Reset columns", stay: true, run: resetColumns }];
 
 function columnMenu(el) {
   const id = el.dataset.col, sorted = layout.sort?.col === id ? layout.sort.dir : null;
-  return { title: columnName(id), items: [
+  return { title: COLUMN_NAMES[id], items: [
     { label: "Sort up", on: sorted === "asc", radio: true, run: () => setSort({ col: id, dir: "asc" }) },
     { label: "Sort down", on: sorted === "desc", radio: true, run: () => setSort({ col: id, dir: "desc" }) },
     { label: "Default order", on: !layout.sort, radio: true, run: () => setSort(null) },
     SEP,
-    { label: "Hide this column", off: visibleColumns().length === 1 && "the last one stays", run: () => showColumn(id, false) },
+    { label: "Hide this column", off: id === "title" && "always there", run: () => showColumn(id, false) },
     { label: "Columns", sub: columnItems },
     layout.widths[id] != null && { label: "Reset its width", run: () => { delete layout.widths[id]; saveLayout(); applyLayout(); } },
   ] };

@@ -23,6 +23,11 @@ main { grid-template-columns: var(--side-col, var(--side-w, 200px) 8px) minmax(0
 [data-detail="over"] #closedetail { display: inline-flex; position: absolute; z-index: 21; top: 12px; right: 24px; height: 22px;
   padding: 0 7px; font: 500 11px/16px var(--mono); }
 
+/* What gives way when there is less room: the footer's count, and "5 of 10 read" beside its bar. */
+[data-window="medium"] footer .count { display: none; }
+#list { container: list / inline-size; }
+@container list (max-width: 760px) { .listbar .pprog { font-size: 0; } }
+
 /* A small window: the list alone, and one button for the sidebar and the menus. */
 #narrow-menu, #panelshade { display: none; }
 [data-window="small"] #narrow-menu { display: grid; }
