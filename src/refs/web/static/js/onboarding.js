@@ -1,374 +1,465 @@
-// First-run onboarding wizard (extracted from app.js).
+// First run: a few questions, one on each screen, then the first read of the library.
+// Everything is saved at the end, through the same call as settings. onboarding.py
+// says what to offer; the look is in css/dialogs.css.
 
-import { $, aiNote, esc, get, post, say } from "./api.js";
 import { blockedHtml } from "./access.js";
+import { longRead, span, stageName, stageNumbers } from "./activity.js";
+import { $, aiNote, esc, get, post } from "./api.js";
+import { APP } from "./brand.js";
+import { button } from "./forms.js";
+import { helper } from "./helper.js";
+import { say, sayBad, sayBusy } from "./messages.js";
+import { count, sentence } from "./words.js";
+
+const STEPS = ["welcome", "library", "folders", "new", "zotero", "private", "notes", "reading", "progress"];
+const NUMBERS = { 6: "Six", 7: "Seven" };
+const SILENT = `${APP} is not answering. Try again in a moment.`;
 
 const ob = {
   step: 0, info: null, library: null, survey: null, open: new Set(),
-  roots: new Set(), dump: "papers-dump", exclude: new Set(), noLlm: new Set(),
-  notes: null, read: "dump", saving: false, startedPass: null,
+  roots: new Set(), dump: "", exclude: new Set(), noLlm: new Set(), suggested: false,
+  notes: null, ai: null, subject: null, key: "", read: "dump", readChosen: false,
+  saving: false, error: null, startedPass: null, counted: null,
   zotero: { folder: "", found: null, error: "", bring: true, copy: true },
 };
-const OB_STEPS = ["welcome", "library", "papers", "dump", "zotero", "private", "notes", "reading", "progress"];
-let obStatus = null;
-let obLibrary = null;             // how many papers and unidentified PDFs setup ended with
-// The AI service chosen here (saved with everything else at the end).
-const obAi = () => ob.info.ai_services.find((s) => s.provider === (ob.ai ?? ob.info.ai));
-const obHasKey = () => obAi().key !== "missing";
-// The subject whose fields and methods papers are tagged with (null: lists of your own).
-const obSubject = () => ob.subject ?? ob.info.subject;
-// What to read, unless you chose: everything when it is free or cheap.
-const obReadDefault = () => (!obHasKey() || obToRead() * obAi().per_pdf <= 5 ? "all" : "dump");
+let status = null;                // the last /api/changes answer, on the last screen
+let library = null;               // how many papers and unidentified PDFs setup ended with
 
-const obUnder = (path, folders) => [...folders].some((f) => path === f || path.startsWith(f + "/"));
-function obPdfs() {
+// --- what the answers come to ---------------------------------------------------------
+
+const stepName = () => STEPS[ob.step];
+// The Zotero step is there only when there is a Zotero library to bring in.
+const skipped = (name) => name === "zotero" && !ob.zotero.folder;
+const questions = () => STEPS.slice(1, -1).filter((name) => !skipped(name));
+
+// The AI service chosen here (saved with everything else at the end).
+const service = () => ob.info.ai_services.find((s) => s.provider === (ob.ai ?? ob.info.ai));
+const hasKey = () => service().key !== "missing";
+// The subject whose fields and methods papers are tagged with (null: lists of your own).
+const subject = () => ob.subject ?? ob.info.subject;
+
+const under = (path, folders) => [...folders].some((f) => path === f || path.startsWith(`${f}/`));
+function pdfs() {
   let n = 0;
   const walk = (node) => {
-    if (ob.roots.has(node.path) && !obUnder(node.path, ob.exclude)) { n += node.pdfs; return; }
+    if (ob.roots.has(node.path) && !under(node.path, ob.exclude)) { n += node.pdfs; return; }
     node.children.forEach(walk);
   };
-  if (ob.survey) walk(ob.survey.tree);
+  if (ob.survey?.tree) walk(ob.survey.tree);
   return n;
 }
-// The Zotero step is there only when there is a Zotero library to bring in.
-const obSkipped = (name) => name === "zotero" && !ob.zotero.folder;
-const obBringing = () => Boolean(ob.zotero.folder && ob.zotero.bring && ob.zotero.found);
-const obZoteroPdfs = () => (obBringing() && ob.zotero.copy ? ob.zotero.found.pdfs : 0);
-const obToRead = () => obPdfs() + obZoteroPdfs();
-const megabytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
-const obRules = () => (ob.survey?.term_rules ?? []).filter((r) => obUnder(r.split("/{term}")[0], ob.roots));
+const bringing = () => Boolean(ob.zotero.folder && ob.zotero.bring && ob.zotero.found);
+const zoteroPdfs = () => (bringing() && ob.zotero.copy ? ob.zotero.found.pdfs : 0);
+const toRead = () => pdfs() + zoteroPdfs();
+// What to read, unless you chose: everything when it is free or cheap.
+const readDefault = () => (!hasKey() || toRead() * service().per_pdf <= 5 ? "all" : "dump");
+const termRules = () => (ob.survey?.term_rules ?? []).filter((r) => under(r.split("/{term}")[0], ob.roots));
 // Where notes go unless you chose: your Obsidian vault, or a folder in the library.
-const obPlainNotes = () => `${ob.library.replace(/\/+$/, "")}/${ob.info.notes_name}`;
-const obNotes = () => ob.notes ?? (ob.info.notes || ob.info.notes_in_vaults[0] || obPlainNotes());
-const dollars = (x) => (x < 0.01 ? "under $0.01" : `about $${x < 10 ? x.toFixed(2) : Math.round(x)}`);
+const plainNotes = () => `${ob.library.replace(/\/+$/, "")}/${ob.info.notes_name}`;
+const notesAt = () => ob.notes ?? (ob.info.notes || ob.info.notes_in_vaults[0] || plainNotes());
 
-function obTree(node, depth) {
-  const kids = node.children.filter((c) => c.pdfs > 0 || depth === 0);
-  return kids.map((c) => {
-    const inside = obUnder(c.path, [...ob.roots].filter((r) => r !== c.path));
-    const checked = ob.roots.has(c.path) || inside;
-    const more = c.children.some((g) => g.pdfs > 0);
-    const opened = ob.open.has(c.path);
+const number = (n) => n.toLocaleString("en-US");
+const dollars = (x) => (x < 0.01 ? "under $0.01" : `about $${x < 10 ? x.toFixed(2) : Math.round(x)}`);
+const megabytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
+// "/Users/ana/Dropbox" is "~/Dropbox" to the person whose Mac it is.
+const home = (path) => esc(path.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, "~"));
+
+// --- the pieces of a screen --------------------------------------------------------------
+
+const p = (html) => `<p>${html}</p>`;
+const dim = (html) => `<p class="dim">${html}</p>`;
+const act = (label, attrs) => button(label, { attrs });
+const options = (rows) => `<div class="options">${rows.join("")}</div>`;
+const option = (type, attrs, on, label, note = "") => `<label class="check"><input type="${type}" ${attrs}${on ? " checked" : ""}>
+  <span>${label}${note ? ` <span class="dim">${note}</span>` : ""}</span></label>`;
+const mono = (html) => `<span class="mono">${html}</span>`;
+
+// Each screen: { title, body, next (the main button), ready (it can be pressed), says (the helper) }.
+const SCREENS = {
+  welcome: () => ({
+    title: `Set up ${APP}`, says: "welcome", next: "Start",
+    body: p(`${APP} reads the PDFs you already keep in folders, works out what each paper is, and follows along as you add, move and rename files.`)
+      + p("<strong>Your files stay where they are.</strong>")
+      + dim(`${NUMBERS[questions().length]} short questions. You can change every answer later in settings.`),
+  }),
+
+  library() {
+    const rows = [...ob.info.libraries];
+    if (!rows.some((o) => o.path === ob.library)) rows.push({ label: "Chosen", path: ob.library });
+    return {
+      title: "Where do you keep your papers?",
+      body: dim(`${APP} looks inside this folder and nowhere else. It is usually your Dropbox or iCloud Drive.`)
+        + options(rows.map((o) => option("radio", `name="library" value="${esc(o.path)}"`, o.path === ob.library,
+          esc(sentence(o.label).replace(/\.$/, "")), mono(home(o.path)))))
+        + `<div class="buttons">${act("Choose another folder…", `data-choose="library"`)}</div>`,
+    };
+  },
+
+  folders() {
+    const { survey } = ob;
+    if (!survey) return { title: "Counting your PDFs", body: dim(`Looking in ${mono(home(ob.library))}.`) + `<div class="progress busy" role="progressbar" aria-label="Counting"><span></span></div>`, ready: false };
+    if (survey.error) {
+      return { title: "That folder cannot be read", body: `<p class="bad" role="alert">${esc(sentence(survey.error))}</p>`,
+        extra: act("Try again", "data-recount"), ready: false };
+    }
+    if (survey.blocked.some((b) => !b.path)) {
+      return { title: `${APP} cannot open that folder`, body: blockedHtml(survey.blocked, survey.program, { library: ob.library, retry: false }),
+        extra: act("Try again", "data-recount"), ready: false };
+    }
+    const none = !survey.tree.pdfs && !survey.blocked.length, n = pdfs();
+    return {
+      title: "Which folders hold papers?", ready: ob.roots.size > 0,
+      body: dim(`${APP} watches the folders you tick, with everything inside them. The numbers are PDFs.`)
+        + (survey.complete ? "" : `<p class="warn">This library is large: counting stopped after ${survey.seconds} s, so the numbers are low.</p>`)
+        + blockedHtml(survey.blocked, survey.program, { retry: false })
+        + (survey.blocked.length ? `<div class="buttons">${act("Count again", "data-recount")}</div>` : "")
+        + (none ? `<p class="warn">There are no PDFs in ${mono(home(ob.library))}. Go back to choose another folder, or tick one to start with an empty library.</p>` : "")
+        + `<div class="tree">${branch(survey.tree, 0)}</div>`
+        + p(ob.roots.size ? `<strong>${count(n, "PDF")}</strong> in ${count(ob.roots.size, "folder")}` : "No folder ticked yet")
+        + termRules().map((r) => dim(`Folders inside a term in ${mono(esc(r.split("/{term}")[0]))}, such as 2026-fall, become courses.`)).join(""),
+    };
+  },
+
+  new: () => ({
+    title: "Where should new papers go?",
+    body: dim(`Papers you add in ${APP} are saved in this folder, with tidy names. ${APP} makes it if it does not exist.`)
+      + `<div class="inline"><input class="field" name="dump" value="${esc(ob.dump)}" autofocus spellcheck="false" autocomplete="off" aria-label="Folder for new papers">
+        ${act("Choose folder…", `data-choose="dump"`)}</div>`
+      + dim(`Inside ${mono(home(ob.library))}.`)
+      + (ob.zotero.folder ? "" : dim(`Coming from Zotero? Setup is the one time ${APP} can bring that library in, and it is not in the usual place on this Mac.
+        <button type="button" class="link" data-choose="zotero">Choose Zotero’s data folder…</button>`)),
+  }),
+
+  zotero() {
+    const z = ob.zotero, f = z.found, title = "Bring in your Zotero library?";
+    const other = act("Choose another folder…", `data-choose="zotero"`);
+    if (z.error) {
+      return { title, next: "Go on without it", body: `<p class="bad" role="alert">${esc(sentence(z.error))}</p>
+        <div class="buttons">${act("Try again", `data-zotero="again"`)}${other}</div>` };
+    }
+    if (!f) return { title: "Reading your Zotero library", ready: false, body: dim(`Looking in ${mono(home(z.folder))}.`)
+      + `<div class="progress busy" role="progressbar" aria-label="Reading"><span></span></div>` };
+    const row = (n, one, many) => (n ? `<li><span class="mono">${number(n)}</span> ${n === 1 ? one : many}</li>` : "");
+    const left = [f.other && `${number(f.other)} ${f.other === 1 ? "item that is" : "items that are"} not papers or books (web pages, for example)`,
+      f.loose_notes && `${count(f.loose_notes, "note")} without a reference`,
+      f.missing && `${number(f.missing)} ${f.missing === 1 ? "PDF whose file is" : "PDFs whose files are"} not on this Mac`].filter(Boolean);
+    return {
+      title,
+      body: dim(`Found in ${mono(home(z.folder))}. This is offered only now, and Zotero itself is not changed.`)
+        + `<ul class="counts">${row(f.references, "reference", "references")}${row(f.pdfs, "PDF", "PDFs")}${
+          row(f.highlights, "highlight or comment made in Zotero’s reader", "highlights and comments made in Zotero’s reader")}${
+          row(f.notes, "note", "notes")}${row(f.collections, "collection", "collections")}</ul>`
+        + dim(`Tags and citation keys come too.${left.length ? ` Left in Zotero: ${left.join("; ")}.` : ""}`)
+        + options([option("radio", `name="zotero" value="yes"`, z.bring, "Bring it in"),
+          option("radio", `name="zotero" value="no"`, !z.bring, "Start without it")])
+        + (z.bring && f.pdfs ? options([option("checkbox", `name="zotero-copy"`, z.copy, `Copy the PDFs that are only in Zotero into ${mono(esc(ob.dump))}`, `up to ${megabytes(f.bytes)}`)])
+          + (f.highlights ? dim(`Your highlights are drawn into those copies, so any PDF program shows them. PDFs already in your folders are not altered: ${APP} lists their highlights with the paper.`) : "") : "")
+        + `<div class="buttons">${other}</div>`,
+    };
+  },
+
+  private() {
+    const suggested = (ob.survey?.suggestions ?? []).filter((s) => under(s.path, ob.roots)), listed = new Set(suggested.map((s) => s.path));
+    const row = (path, kind) => option("checkbox", `data-private="${esc(path)}" data-kind="${kind}"`,
+      (kind === "no_llm" ? ob.noLlm : ob.exclude).has(path), mono(esc(path)), kind === "no_llm" ? "indexed, never sent to the AI" : "left out entirely");
+    const added = [...[...ob.exclude].map((path) => [path, "exclude"]), ...[...ob.noLlm].map((path) => [path, "no_llm"])]
+      .filter(([path]) => !listed.has(path));
+    return {
+      title: "Anything private in there?",
+      body: dim(`Leave paperwork out entirely, or let ${APP} index a folder, such as a manuscript you referee, without ever sending its text to an AI service.`)
+        + (suggested.length ? `<p class="name">Suggested from folder names</p>` : dim("No folder names suggest paperwork."))
+        + (suggested.length || added.length ? options([...suggested.map((s) => row(s.path, s.kind)), ...added.map((a) => row(...a))]) : "")
+        + `<div class="buttons">${act("Leave out a folder…", `data-choose="exclude"`)}${act("Keep a folder from the AI…", `data-choose="no_llm"`)}</div>`,
+    };
+  },
+
+  notes() {
+    const at = notesAt(), { info } = ob;
+    const places = [...new Set([...info.notes_in_vaults, plainNotes(), info.notes, at].filter(Boolean))];
+    const about = (path) => (info.notes_in_vaults.includes(path) ? "in your Obsidian vault" : path === plainNotes() ? "in the library folder" : "");
+    return {
+      title: "Where should your notes go?",
+      body: dim("One Markdown file for each paper, which any editor can open.")
+        + options([...places.map((path) => option("radio", `name="notes" value="${esc(path)}"`, path === at, mono(home(path)), about(path))),
+          option("radio", `name="notes" value=""`, !at, "No notes for now")])
+        + `<div class="buttons">${act("Choose another folder…", `data-choose="notes"`)}</div>`,
+    };
+  },
+
+  reading() {
+    const { info } = ob, ai = service(), n = toRead(), cost = n * ai.per_pdf, paid = hasKey();
+    const minutes = count(Math.max(1, Math.round((n * 4) / 60)), "minute");
+    const read = (value, label, note = "") => option("radio", `name="read" value="${value}"`, ob.read === value, label, note);
+    const where = { set: "Found in the macOS Keychain.", environment: `Taken from ${esc(ai.key_env)}.` }[ai.key];
+    return {
+      title: `How should ${APP} identify papers?`, next: ob.saving ? "Saving …" : "Finish setup", ready: !ob.saving,
+      body: dim(`With an API key, an AI service reads the first three pages of each PDF, and writes a short summary and tags. Without one, ${APP} identifies only PDFs that print a DOI, arXiv or NBER number, for free.`)
+        + `<div class="pair"><label class="stack"><span>Service</span><select class="field" name="ai">${info.ai_services.map((a) =>
+            `<option value="${esc(a.provider)}"${a === ai ? " selected" : ""}>${esc(a.label)}</option>`).join("")}</select>
+            <span class="dim">${esc(ai.model)}, about $${Number(ai.per_pdf.toPrecision(1))} a PDF</span></label>
+          <label class="stack"><span>Subject</span><select class="field" name="subject">${subject() ? "" : `<option value="" selected>Your own lists</option>`}${
+            info.subjects.map((s) => `<option${s.name === subject() ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
+            <span class="dim">Sets the fields and methods in the tags</span></label></div>${aiNote(ai.provider)}`
+        + (where ? `<div class="stack"><span>API key</span><p class="ok">${where}</p></div>`
+          : `<div class="stack"><label for="ob-key">API key, optional</label><div class="inline"><input class="field" id="ob-key" name="key" type="password" value="${esc(ob.key)}"
+              placeholder="${ai.key_prefix ? `${esc(ai.key_prefix)}…` : "Paste the key"}" autocomplete="off" spellcheck="false">${act("Check and save", "data-key")}</div>
+            <span class="dim">Kept in the macOS Keychain. <a class="link" href="${esc(ai.key_page)}" target="_blank" rel="noreferrer">Get a key</a></span></div>`)
+        + `<div class="stack"><span>Read</span>${options([
+          read("all", `${n === 1 ? "The one PDF" : `All ${zoteroPdfs() ? "of up to " : ""}${number(n)} PDFs`} now`, paid ? `${dollars(cost)}, ${minutes}` : "free"),
+          read("dump", "Only papers I add from now on"), read("none", "Nothing for now")])}</div>`
+        + (paid && ob.read === "all" && cost > info.read_cap ? `<p class="warn">That is above the monthly limit of $${info.read_cap}. Raise it in settings to read them all.</p>` : "")
+        + (ob.error ? `<p class="bad" role="alert">${esc(sentence(ob.error))}</p>` : ""),
+    };
+  },
+
+  progress() {
+    if (!ob.info.watching) {
+      return { title: "Your answers are saved", next: "Open my library",
+        body: dim(`This ${APP} does not follow your folders: it was started with --no-watch. Run <code>refs process --all</code> in Terminal to read them.`) };
+    }
+    if (!finished()) {
+      return { title: "Setting up your library", says: "reading", next: `Use ${APP} now`,
+        body: `<p id="ob-now"></p><div class="progress" id="ob-bar" role="progressbar" aria-label="Progress"><span></span></div><p class="dim" id="ob-left"></p>` };
+    }
+    const login = { running: `${APP} runs in the background and starts at login.`, installed: `${APP} is set to start at login.`,
+                    none: "Run <code>refs service install</code> in Terminal to start at login." }[ob.info.service];
+    const key = (k, what) => `<dt><kbd>${k}</kbd></dt><dd>${what}</dd>`;
+    return { title: "Your library is ready", says: status.zotero?.state === "failed" || status.blocked?.length ? "" : "ready", next: "Open my library",
+      body: `${outcome(status)}<dl class="keylist">${key("/", "Search")}${key("⏎", "Open the PDF")}${key("a", "Add a paper")}${key("?", "All the keys")}</dl>`
+        + dim(`${login} To add papers from your browser, get the <a class="link" href="/bookmarklet" target="_blank">bookmarklet</a>.`) };
+  },
+};
+
+function branch(node, depth) {
+  return node.children.filter((c) => c.pdfs > 0 || depth === 0).map((c) => {
+    const inside = under(c.path, [...ob.roots].filter((r) => r !== c.path)), on = ob.roots.has(c.path) || inside;
+    const more = c.children.some((g) => g.pdfs > 0), opened = ob.open.has(c.path);
     const refused = ob.survey.blocked.some((b) => b.path === c.path);
-    return `<div class="ob-row${c.pdfs ? "" : " dim"}" style="padding-left:${depth * 2.5}ch">
-      <button class="act ob-fold" data-ob-fold="${esc(c.path)}"${more ? "" : " disabled"}>${more ? (opened ? "▾" : "▸") : " "}</button>
-      <label><input type="checkbox" data-ob-root="${esc(c.path)}"${checked ? " checked" : ""}${inside ? " disabled" : ""}>
-      ${esc(c.name)}</label><span class="n${refused ? " bad" : ""}">${refused ? "cannot read" : c.pdfs.toLocaleString()}</span></div>`
-      + (opened ? obTree(c, depth + 1) : "");
+    return `<div class="leaf${on ? "" : " off"}" style="--depth: ${depth}">${more ? `<button type="button" data-fold="${esc(c.path)}" aria-expanded="${opened}"
+        aria-label="${opened ? "Close" : "Open"} ${esc(c.name)}">${opened ? "▾" : "▸"}</button>` : "<i></i>"}<label><input type="checkbox" data-root="${esc(c.path)}"${
+      on ? " checked" : ""}${inside ? " disabled" : ""}><span>${esc(c.name)}</span><span class="mono ${refused ? "bad" : "dim"}">${
+      refused ? "cannot read" : number(c.pdfs)}</span></label></div>${opened ? branch(c, depth + 1) : ""}`;
   }).join("");
 }
 
-function drawOnboarding() {
-  const box = $("onboard");
-  const info = ob.info;
-  const name = OB_STEPS[ob.step];
-  const back = ob.step > 1 && name !== "progress" ? `<button class="act" data-ob-back="1">back</button>` : "";
-  const next = (label = "next", disabled = false) =>
-    `<button class="act primary" data-ob-next="1"${disabled ? " disabled" : ""}>${label}</button>`;
-  const dots = OB_STEPS.slice(1, -1).filter((s) => !obSkipped(s))
-    .map((s) => `<span class="${OB_STEPS.indexOf(s) <= ob.step ? "on" : ""}">·</span>`).join("");
-  let body = "";
-
-  if (name === "welcome") {
-    body = `<h1>Set up refs</h1>
-      <p>refs indexes the PDFs you already keep in folders (Dropbox, iCloud Drive, any folder),
-      works out what each paper is, and follows the folders as you add, move and rename files.
-      Your files stay where they are.</p>
-      <p class="where">A few questions: where your papers are, what to keep private, and how
-      much to read with an AI service. Everything can be changed later under settings.</p>
-      <div class="ob-nav">${next("start")}</div>`;
-  } else if (name === "library") {
-    const options = [...info.libraries];
-    if (!options.some((o) => o.path === ob.library)) options.push({ label: "chosen", path: ob.library });
-    body = `<h1>Where do you keep your papers?</h1>
-      <p class="where">The library folder: refs looks for papers inside it, and nowhere else.
-      Usually your Dropbox or iCloud Drive.</p>
-      <div class="ob-choices">${options.map((o) => `<label><input type="radio" name="ob-lib" value="${esc(o.path)}"
-        ${o.path === ob.library ? " checked" : ""}> ${esc(o.label)} <span class="badge">${esc(o.path)}</span></label>`).join("")}</div>
-      <button class="act" data-ob-choose="library">choose another folder…</button>
-      <div class="ob-nav">${back}${next()}</div>`;
-  } else if (name === "papers") {
-    if (!ob.survey) body = `<h1>Counting PDFs …</h1><p class="where">in ${esc(ob.library)}</p>`;
-    else if (ob.survey.error) body = `<h1>That folder cannot be read</h1><p class="bad">${esc(ob.survey.error)}</p><div class="ob-nav">${back}</div>`;
-    else if (ob.survey.blocked.some((b) => !b.path)) {
-      body = `<h1>refs cannot open that folder</h1>${blockedHtml(ob.survey.blocked, ob.survey.program, { library: ob.library, retry: false })}
-        <div class="ob-nav">${back}<button class="act primary" data-ob-recount="1">try again</button></div>`;
-    } else {
-      const n = obPdfs();
-      const none = !ob.survey.tree.pdfs && !ob.survey.blocked.length;
-      body = `<h1>Which folders hold papers?</h1>
-        <p class="where">Tick the folders refs should watch; everything inside them is included.
-        Numbers are PDFs. ▸ opens a folder, so you can pick only part of it.</p>
-        ${ob.survey.complete ? "" : `<p class="bad">This library is large: counting stopped after ${ob.survey.seconds} s, so the numbers are low.</p>`}
-        ${blockedHtml(ob.survey.blocked, ob.survey.program, { retry: false })}
-        ${ob.survey.blocked.length ? `<p><button class="act" data-ob-recount="1">count again</button></p>` : ""}
-        ${none ? `<p class="bad">There are no PDFs in ${esc(ob.library)}. Go back to choose another folder, or tick one to start with an empty library.</p>` : ""}
-        <div class="ob-tree">${obTree(ob.survey.tree, 0)}</div>
-        <p class="ob-sum">${ob.roots.size ? `${n.toLocaleString()} PDFs in ${ob.roots.size} folder${ob.roots.size > 1 ? "s" : ""}` : "nothing chosen yet"}</p>
-        ${obRules().map((r) => `<p class="where">Term folders in <b>${esc(r.split("/{term}")[0])}</b>: the folders inside each term are courses, grouped by term.</p>`).join("")}
-        <div class="ob-nav">${back}${next("next", !ob.roots.size)}</div>`;
-    }
-  } else if (name === "dump") {
-    body = `<h1>Where should new papers go?</h1>
-      <p class="where">The quick-add folder. Papers you add in refs are saved here, and refs gives them tidy names. Created if it does not exist, inside the library folder.</p>
-      <div class="adder"><input id="ob-dump" value="${esc(ob.dump)}" spellcheck="false" autocomplete="off"></div>
-      ${ob.zotero.folder ? "" : `<p class="where">Coming from Zotero? Setup is the one time refs can bring that library in, and it is not in the usual place on this Mac.
-        <button class="act" data-ob-choose="zotero">choose Zotero's data folder…</button></p>`}
-      <div class="ob-nav">${back}${next()}</div>`;
-  } else if (name === "zotero") {
-    body = obZoteroHtml(back, next);
-  } else if (name === "private") {
-    const shown = (ob.survey?.suggestions ?? []).filter((s) => obUnder(s.path, ob.roots));
-    const row = (path, kind) => {
-      const set = kind === "no_llm" ? ob.noLlm : ob.exclude;
-      return `<label><input type="checkbox" data-ob-private="${esc(path)}" data-kind="${kind}"${set.has(path) ? " checked" : ""}>
-        ${esc(path)} <span class="badge">· ${kind === "no_llm" ? "index, but never send to the AI" : "leave out entirely"}</span></label>`;
-    };
-    const chosen = [...ob.exclude].map((p) => [p, "exclude"]).concat([...ob.noLlm].map((p) => [p, "no_llm"]));
-    const listed = new Set(shown.map((s) => s.path));
-    body = `<h1>Anything private in there?</h1>
-      <p class="where">Paperwork (visa, taxes, insurance) can be <b>left out entirely</b>. Confidential work (a manuscript you referee) can be indexed but <b>never sent to an AI service</b>.</p>
-      ${shown.length ? `<p>Suggested from folder names:</p>` : `<p class="where">No folder names suggest paperwork.</p>`}
-      <div class="ob-choices">${shown.map((s) => row(s.path, s.kind)).join("")}
-        ${chosen.filter(([p]) => !listed.has(p)).map(([p, k]) => row(p, k)).join("")}</div>
-      <div class="acts"><button class="act" data-ob-choose="exclude">leave out a folder…</button>
-        <button class="act" data-ob-choose="no_llm">keep a folder from the AI…</button></div>
-      <div class="ob-nav">${back}${next()}</div>`;
-  } else if (name === "notes") {
-    const at = obNotes();
-    const places = [...new Set([...info.notes_in_vaults, obPlainNotes(), info.notes, at].filter(Boolean))];
-    const about = (p) => (info.notes_in_vaults.includes(p) ? "in your Obsidian vault"
-      : p === obPlainNotes() ? "in the library folder" : "");
-    body = `<h1>Where should your notes go?</h1>
-      <p class="where">What you write about a paper in refs is saved as a Markdown file, one per paper, in a folder
-      you choose. Open them in any editor; a folder in an Obsidian vault works too. Created if it does not exist.</p>
-      <div class="ob-choices">${places.map((p) => `<label><input type="radio" name="ob-notes" value="${esc(p)}"
-        ${p === at ? " checked" : ""}> ${esc(p)}${about(p) ? ` <span class="badge">· ${about(p)}</span>` : ""}</label>`).join("")}
-        <label><input type="radio" name="ob-notes" value=""${at ? "" : " checked"}> no notes for now</label></div>
-      <button class="act" data-ob-choose="notes">choose another folder…</button>
-      <div class="ob-nav">${back}${next()}</div>`;
-  } else if (name === "reading") {
-    const n = obToRead();
-    const cost = n * obAi().per_pdf;
-    const minutes = Math.max(1, Math.round(n * 4 / 60));
-    const key = { set: "found in the macOS Keychain", environment: `from ${obAi().key_env}` }[obAi().key];
-    const option = (value, label, note) => `<label><input type="radio" name="ob-read" value="${value}"
-      ${ob.read === value ? " checked" : ""}> ${label} <span class="badge">· ${note}</span></label>`;
-    const withKey = obHasKey();
-    body = `<h1>Identifying your papers</h1>
-      <p><b>With an API key</b> for one of these services, refs sends the text of each PDF's first three pages (an image of page one for scans) to it, then checks Crossref and OpenAlex. It also writes a short summary and tags.</p>
-      <p><b>Without one</b>, refs identifies the PDFs that print a DOI, arXiv or NBER number, by asking Crossref or arXiv. Free, and no page text is sent. The rest are listed by file name until you add a key.</p>
-      <div class="label">Service</div>
-      <p><select id="ob-ai">${info.ai_services.map((a) => `<option value="${esc(a.provider)}"${a === obAi() ? " selected" : ""}>${esc(a.label)}</option>`).join("")}</select>
-        <span class="where">${esc(obAi().model)}, about $${Number(obAi().per_pdf.toPrecision(1))} a PDF</span></p>
-      ${aiNote(obAi().provider)}
-      <div class="label">${esc(obAi().company)} API key${withKey ? "" : " (optional)"}</div>
-      ${key ? `<p class="where">${esc(key)} ✓</p>` : `<p class="where">Create one at
-        <a href="${esc(obAi().key_page)}" target="_blank" rel="noreferrer">${esc(new URL(obAi().key_page).host)}</a>,
-        then paste it here (stored in the macOS Keychain).</p>
-        <div class="adder"><input id="ob-key" type="password" placeholder="${obAi().key_prefix ? `${esc(obAi().key_prefix)}…` : "paste the key"}" autocomplete="off" spellcheck="false">
-        <button class="act" data-ob-key="1">check and save</button></div>`}
-      <div class="label">Subject</div>
-      <p><select id="ob-subject">${obSubject() ? "" : `<option value="" selected>your own lists</option>`}${info.subjects.map((s) =>
-        `<option${s.name === obSubject() ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
-        <span class="where">the fields and methods the AI tags papers with; edit them under settings</span></p>
-      <div class="label">What to identify</div>
-      <div class="ob-choices">
-        ${option("all", `everything: ${obZoteroPdfs() ? "up to " : ""}${n.toLocaleString()} PDFs now`, withKey ? `${dollars(cost)}, ${minutes} min or so, then each new PDF` : "free, then each new PDF")}
-        ${option("dump", "only papers I add from now on", "the others are listed as “not identified yet”")}
-        ${option("none", "nothing for now", "read later with <code>refs process</code>")}
-      </div>
-      ${withKey && ob.read === "all" && cost > info.read_cap ? `<p class="where">Above the monthly limit ($${info.read_cap}): raise it under settings.</p>` : ""}
-      <div class="ob-nav">${back}${next(ob.saving ? "saving …" : "finish setup", ob.saving)}</div>
-      ${ob.error ? `<p class="bad">${esc(ob.error)}</p>` : ""}`;
-  } else if (name === "progress") {
-    body = obProgressHtml();
-  }
-  box.innerHTML = `<div class="ob-page"><div class="ob-dots">${dots}</div>${body}</div>`;
-}
-
-function obZoteroHtml(back, next) {
-  const z = ob.zotero;
-  const other = `<button class="act" data-ob-choose="zotero">choose another folder…</button>`;
-  if (z.error) {
-    return `<h1>Bring in your Zotero library?</h1><p class="bad">${esc(z.error)}</p>
-      <div class="acts"><button class="act" data-ob-zotero="again">try again</button>${other}</div>
-      <div class="ob-nav">${back}${next("go on without it")}</div>`;
-  }
-  if (!z.found) return `<h1>Reading your Zotero library …</h1><p class="where">in ${esc(z.folder)}</p><div class="ob-nav">${back}</div>`;
-  const f = z.found;
-  const n = (count, one, many) => (count ? `<li>${count.toLocaleString()} ${count === 1 ? one : many}</li>` : "");
-  const left = [f.other && `${f.other.toLocaleString()} ${f.other === 1 ? "item that is" : "items that are"} not papers or books (web pages, for example)`,
-    f.loose_notes && `${f.loose_notes.toLocaleString()} ${f.loose_notes === 1 ? "note" : "notes"} without a reference`,
-    f.missing && `${f.missing.toLocaleString()} ${f.missing === 1 ? "PDF whose file is" : "PDFs whose files are"} not on this Mac`].filter(Boolean);
-  return `<h1>Bring in your Zotero library?</h1>
-    <p class="where">${esc(z.folder)} ${other}</p>
-    <ul class="ob-list">
-      ${n(f.references, "reference", "references")}
-      ${n(f.pdfs, "PDF", "PDFs")}
-      ${n(f.highlights, "highlight or comment made in Zotero's reader", "highlights and comments made in Zotero's reader")}
-      ${n(f.notes, "note", "notes")}
-      ${n(f.collections, "collection", "collections")}
-    </ul>
-    <p class="where">Tags and citation keys come too. ${left.length ? `Left in Zotero: ${left.join("; ")}.` : ""}
-      This is offered only now, during setup. Zotero itself is not changed.</p>
-    <div class="ob-choices">
-      <label><input type="radio" name="ob-zotero" value="yes"${z.bring ? " checked" : ""}> bring it in</label>
-      <label><input type="radio" name="ob-zotero" value="no"${z.bring ? "" : " checked"}> start without it</label>
-    </div>
-    ${z.bring && f.pdfs ? `<div class="ob-choices"><label><input type="checkbox" data-ob-zotero-copy="1"${z.copy ? " checked" : ""}>
-      copy the PDFs that are only in Zotero into ${esc(ob.dump)} <span class="badge">· up to ${megabytes(f.bytes)}</span></label></div>
-      ${f.highlights ? `<p class="where">Your highlights are drawn into those copies, so any PDF program shows them. PDFs already in your folders are not altered: refs lists their highlights with the paper.</p>` : ""}` : ""}
-    <div class="ob-nav">${back}${next()}</div>`;
-}
-
-function obProgressHtml() {
-  const s = obStatus;
-  const p = s?.progress;
-  const finished = s && !p && !s.pending && s.last_pass && s.last_pass !== ob.startedPass;
-  if (!ob.info.watching) {
-    return `<h1>Saved</h1><p class="where">Running without the folder watcher (--no-watch). Run <code>refs process --all</code> to read.</p>
-      <div class="ob-nav"><button class="act primary" data-ob-done="1">open my library</button></div>`;
-  }
-  if (!finished) {
-    const what = !p ? "starting …"
-      : p.stage === "scanning" ? `scanning: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} PDFs`
-      : p.stage === "zotero" ? `bringing in your Zotero library: ${p.done.toLocaleString()} of ${p.total.toLocaleString()}`
-      : p.stage === "indexing" ? "building the search index (the first time, this downloads a 130 MB search model)"
-      : p.stage === "filing" ? "filing what was read and updating the index"
-      : `${s.reader === "identifiers" ? "looking up printed identifiers" : `reading with ${s.ai?.name ?? "the AI"}`}: ${p.done.toLocaleString()} of ${p.total.toLocaleString()} PDFs`;
-    const share = p && p.total ? Math.round((100 * p.done) / p.total) : 0;
-    return `<h1>Setting up your library</h1><p>${esc(what)}</p>
-      <div class="ob-bar"><span style="width:${share}%"></span></div>
-      <p class="where">You can use refs while this runs; reading continues in the background.</p>
-      <div class="ob-nav"><button class="act" data-ob-done="1">use refs now</button></div>`;
-  }
-  const login = { running: "refs runs in the background and starts at login ✓",
-                  installed: "refs is set to start at login",
-                  none: "Run <code>refs service install</code> in Terminal to start at login." }[ob.info.service];
-  return `<h1>Your library is ready</h1>
-    ${obOutcome(s)}
-    <div class="label">Next</div>
-    <ul class="ob-list">
-      <li>Search with <kbd>/</kbd>, open with <kbd>⏎</kbd>, all keys with <kbd>?</kbd>.</li>
-      <li>Add papers with the <a href="/bookmarklet" target="_blank">bookmarklet</a>, or with <kbd>a</kbd>.</li>
-      <li>${login}</li>
-    </ul>
-    <div class="ob-nav"><button class="act primary" data-ob-done="1">open my library</button></div>`;
-}
-
 // What setup ended with. A library that looks empty always says why.
-function obOutcome(s) {
-  const n = (count, one, many) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+function outcome(s) {
   let html = blockedHtml(s.blocked, ob.info.program);
   if (s.zotero?.state === "failed") {
-    html += `<div class="blocked"><p class="bad">Your Zotero library was not brought in: ${esc(s.zotero.error)}.</p>
-      <div class="acts"><button class="act" data-ob-zotero="retry">try again</button>
-        <button class="act" data-ob-zotero="skip">go on without it</button></div></div>`;
+    html += `<div class="blocked" role="alert"><p><strong class="bad">Your Zotero library was not brought in</strong></p><p>${esc(sentence(s.zotero.error))}</p>
+      <div class="buttons">${act("Try again", `data-zotero="retry"`)}${act("Go on without it", `data-zotero="skip"`)}</div></div>`;
   }
-  if (s.zotero?.state === "done") html += s.zotero.lines.map((line) => `<p>${esc(line)}</p>`).join("");
-  const { all = 0, unprocessed = 0 } = obLibrary ?? {};
-  if (all) html += `<p>${n(all, "paper", "papers")} ${s.zotero?.state === "done" ? "in your library" : "identified"}.</p>`;
+  if (s.zotero?.state === "done") html += s.zotero.lines.map((line) => p(esc(sentence(line)))).join("");
+  const { all = 0, unprocessed = 0 } = library ?? {}, done = all ? `${count(all, "paper")} ${s.zotero?.state === "done" ? "in your library" : "identified"}. ` : "";
   if (unprocessed) {
-    const why = s.held ? `They wait for your OK, because reading them costs about $${s.held.dollars.toFixed(2)}: “read them” is at the bottom of the page.`
-      : ob.read !== "all" ? "You chose not to identify them now."
-      : s.reader === "identifiers" ? "They print no DOI, arXiv or NBER number that refs could match. With an API key, an AI service can read them."
-      : "refs could not read them this time; the watcher panel (w) says why.";
-    html += `<p>${n(unprocessed, "PDF is", "PDFs are")} not identified yet. ${why}</p>
-      <p class="where">They are listed by file name at the end of “all papers”, where you can identify them any time.</p>`;
-  }
-  if (!all && !unprocessed && !s.blocked?.length) {
-    html += `<p>There are no PDFs in the folders you chose yet. Add a paper with <kbd>a</kbd>, or choose other folders under settings (<kbd>,</kbd>).</p>`;
-  }
+    const one = unprocessed === 1;
+    const why = s.held ? `${one ? "It waits" : "They wait"} for your OK, because reading ${one ? "it" : "them"} costs about $${s.held.dollars.toFixed(2)}.`
+      : ob.read !== "all" ? "You chose not to read them now."
+      : s.reader === "identifiers" ? `${one ? "It prints" : "They print"} no DOI, arXiv or NBER number that ${APP} could match. With an API key, an AI service can read ${one ? "it" : "them"}.`
+      : `${APP} could not read ${one ? "it" : "them"} this time, and folder activity (<kbd>w</kbd>) says why.`;
+    html += p(`${done}${count(unprocessed, "PDF is", "PDFs are")} not identified yet.`) + dim(`${why} You find ${one ? "it" : "them"} at the end of All papers.`);
+  } else if (done) html += p(done);
+  else if (!s.blocked?.length) html += p("There are no PDFs in the folders you chose yet. Add a paper, or choose other folders in settings.");
   return html;
 }
 
-async function obCount() {
-  ob.survey = null; drawOnboarding();
-  const answer = await fetch(`/api/onboarding/survey?root=${encodeURIComponent(ob.library)}`);
-  ob.survey = await answer.json();
-  drawOnboarding();
-}
+// --- drawing ---------------------------------------------------------------------------------
 
-async function obReadZotero() {
-  const z = ob.zotero;
-  z.found = null; z.error = ""; drawOnboarding();
-  const folder = z.folder;
-  const answer = await fetch(`/api/onboarding/zotero?folder=${encodeURIComponent(folder)}`)
-    .then((r) => r.json(), () => ({ error: "refs did not answer." }));
-  if (folder !== z.folder) return;            // another folder was chosen meanwhile
-  if (answer.error) z.error = answer.error; else z.found = answer;
-  drawOnboarding();
-}
-
-async function obFollow() {
-  while (OB_STEPS[ob.step] === "progress" && $("onboard")) {
-    try { obStatus = await get("/api/changes"); } catch {}
-    const finished = obStatus && !obStatus.progress && !obStatus.pending
-      && obStatus.last_pass && obStatus.last_pass !== ob.startedPass;
-    if (finished) { try { obLibrary = (await get("/api/sidebar")).presets; } catch {} }
-    drawOnboarding();
-    if (finished || !ob.info.watching) return;
-    await new Promise((r) => setTimeout(r, 1000));
-  }
-}
-
-async function obNext() {
-  const name = OB_STEPS[ob.step];
+let drawn = null;                 // { name, html }: the screen as it stands
+function draw() {
   const box = $("onboard");
-  if (name === "library") {
-    ob.library = box.querySelector("input[name=ob-lib]:checked")?.value ?? ob.library;
-    ob.roots.clear(); ob.open.clear();
-    ob.exclude.clear(); ob.noLlm.clear(); ob.suggested = false;
-    ob.step++;
-    return obCount();
+  if (!box) return;
+  const name = stepName(), all = questions(), at = all.indexOf(name) + 1;
+  const { title, body, says = "", next = "Continue", ready = true, extra = "" } = SCREENS[name]();
+  const html = `<div class="top"><b class="brand">${APP}</b><span class="space"></span>${at ? `<span class="dashes" aria-hidden="true">${
+      all.map((_, i) => `<i${i < at ? ` class="on"` : ""}></i>`).join("")}</span><span class="mono dim">${at} of ${all.length}</span>` : ""}</div>
+    <div class="step"><h1 tabindex="-1">${title}</h1>${says ? helper(says) : ""}${body}</div>
+    <div class="foot">${at ? `<button type="button" class="btn back" data-back>Back</button>` : ""}<span class="space"></span>${extra}
+      <button class="btn main"${ready ? "" : " disabled"}>${next}<kbd>⏎</kbd></button></div>`;
+  if (drawn?.html !== html) {
+    const form = box.firstElementChild, same = drawn?.name === name;
+    // The same screen again: the focus and the place in the tree stay where they were.
+    const parts = () => [...form.querySelectorAll("button, input, select, a")];
+    const focused = same ? parts().indexOf(document.activeElement) : -1, scrolled = same ? form.querySelector(".tree")?.scrollTop : 0;
+    form.innerHTML = html;
+    drawn = { name, html };
+    const tree = form.querySelector(".tree");
+    if (tree && scrolled) tree.scrollTop = scrolled;
+    const target = focused >= 0 ? parts()[focused] : form.querySelector("[autofocus]") ?? form.querySelector(".btn.main:enabled");
+    (target ?? form.querySelector("h1")).focus({ preventScroll: same });
+    if (!same) box.scrollTop = 0;
   }
-  if (name === "dump") {
-    ob.dump = $("ob-dump").value.trim().replace(/^\/+|\/+$/g, "") || ob.info.dump;
+  if ($("ob-now")) drawProgress();
+}
+
+function drawProgress() {
+  const now = status?.progress, { share, left } = now ? stageNumbers(now, status.now) : { share: null, left: null };
+  $("ob-now").textContent = !now ? "Starting …"
+    : `${stageName(status)}${share === null ? "" : `: ${number(now.done)} of ${number(now.total)}${now.stage === "zotero" ? "" : " PDFs"}`}`;
+  const bar = $("ob-bar");
+  bar.classList.toggle("busy", share === null);
+  bar.firstElementChild.style.width = `${Math.round((share ?? 1) * 100)}%`;
+  if (share === null) bar.removeAttribute("aria-valuenow"); else bar.setAttribute("aria-valuenow", Math.round(share * 100));
+  $("ob-left").textContent = `${left !== null && longRead(now) ? `About ${span(left >= 90 ? Math.round(left / 60) * 60 : left)} left. ` : ""}${
+    now?.stage === "indexing" ? "The first time, this downloads a 130 MB search model. " : ""}You can use ${APP} while this runs.`;
+}
+
+// --- asking the server ------------------------------------------------------------------------
+
+const askServer = (url) => fetch(url).then((r) => r.json()).catch(() => ({ error: SILENT }));
+const send = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Refs": "1" }, body: JSON.stringify(body) })
+  .then(async (response) => ({ ok: response.ok, answer: await response.json() }))
+  .catch(() => ({ ok: false, answer: { error: SILENT } }));
+
+async function countPdfs() {
+  ob.survey = null; draw();
+  const { library: asked } = ob, survey = await askServer(`/api/onboarding/survey?root=${encodeURIComponent(asked)}`);
+  if (asked !== ob.library) return;            // another folder was chosen meanwhile
+  ob.survey = survey;
+  draw();
+}
+
+async function readZotero() {
+  const z = ob.zotero, { folder } = z;
+  z.found = null; z.error = ""; draw();
+  const answer = await askServer(`/api/onboarding/zotero?folder=${encodeURIComponent(folder)}`);
+  if (folder !== z.folder) return;
+  if (answer.error) z.error = answer.error; else z.found = answer;
+  draw();
+}
+
+const finished = () => Boolean(status && !status.progress && !status.pending && status.last_pass && status.last_pass !== ob.startedPass);
+async function follow() {
+  draw();
+  while (stepName() === "progress" && $("onboard") && ob.info.watching) {
+    try { status = await get("/api/changes"); } catch { /* asked again in a second */ }
+    if (finished()) { try { library = (await get("/api/sidebar")).presets; } catch { /* the counts are left out */ } }
+    draw();
+    if (finished()) return;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+// Returns whether the key in the field works and is kept.
+async function saveKey() {
+  const ai = service();
+  sayBusy(`Checking the key with ${ai.company} …`);
+  const { ok, answer } = await send("/api/settings/key", { key: ob.key.trim(), provider: ai.provider });
+  if (!ok) { sayBad(sentence(answer.error ?? answer.detail)); return false; }
+  say("The key works. It is saved in the Keychain.");
+  ai.key = answer.key; ob.key = "";
+  if (!ob.readChosen) ob.read = readDefault();
+  draw();
+  return true;
+}
+
+async function finish() {
+  if (ob.key.trim() && !hasKey() && !await saveKey()) return;       // typed, but not checked yet
+  ob.saving = true; ob.error = null; draw();
+  try { ob.startedPass = (await get("/api/changes")).last_pass; } catch { /* the save says so */ }
+  const changes = {
+    dropbox_root: ob.library, roots: [...ob.roots], dump: ob.dump, exclude_paths: [...ob.exclude], no_llm: [...ob.noLlm],
+    notes_folder: notesAt(), auto_process: ob.read, contexts: termRules(), ai_provider: service().provider,
+  };
+  const lists = ob.info.subjects.find((s) => s.name === ob.subject);
+  if (lists && lists.name !== ob.info.subject) Object.assign(changes, { fields: lists.fields, methods: lists.methods });
+  const { ok, answer } = await send("/api/settings", { changes, approve_reads: ob.read === "all",
+    zotero_import: bringing() ? { folder: ob.zotero.folder, copy_pdfs: ob.zotero.copy } : null });
+  ob.saving = false;
+  if (!ok) { ob.error = answer.error ?? answer.detail ?? "The answers could not be saved"; draw(); return; }
+  ob.step += 1;
+  await follow();
+}
+
+// --- moving through it ---------------------------------------------------------------------------
+
+async function next() {
+  const name = stepName();
+  if (name === "library") {
+    // Another library folder: what was said about folders inside the last one no longer holds.
+    if (ob.counted !== ob.library) {
+      for (const set of [ob.roots, ob.open, ob.exclude, ob.noLlm]) set.clear();
+      ob.suggested = false; ob.counted = ob.library; ob.step += 1;
+      await countPdfs();
+      return;
+    }
+  }
+  if (name === "new") {
+    ob.dump = ob.dump.trim().replace(/^\/+|\/+$/g, "") || ob.info.dump;
     if (!ob.suggested) {
       ob.suggested = true;
       for (const s of ob.survey?.suggestions ?? []) {
-        if (s.ticked && obUnder(s.path, ob.roots)) (s.kind === "no_llm" ? ob.noLlm : ob.exclude).add(s.path);
+        if (s.ticked && under(s.path, ob.roots)) (s.kind === "no_llm" ? ob.noLlm : ob.exclude).add(s.path);
       }
     }
   }
-  if (name === "notes") {
-    // Kept only when it is not the suggestion, which follows the library folder.
-    const picked = box.querySelector("input[name=ob-notes]:checked")?.value ?? "";
-    if (picked !== obNotes()) ob.notes = picked;
-  }
-  if (name === "reading") return obFinish();
-  do ob.step++; while (obSkipped(OB_STEPS[ob.step]));
-  if (OB_STEPS[ob.step] === "zotero" && !ob.zotero.found) return obReadZotero();
-  if (OB_STEPS[ob.step] === "reading" && !ob.readChosen) {
-    ob.read = obReadDefault();
-  }
-  drawOnboarding();
+  if (name === "reading") { await finish(); return; }
+  do ob.step += 1; while (skipped(stepName()));
+  if (stepName() === "zotero" && !ob.zotero.found) { await readZotero(); return; }
+  if (stepName() === "reading" && !ob.readChosen) ob.read = readDefault();
+  draw();
 }
 
-async function obFinish() {
-  ob.read = $("onboard").querySelector("input[name=ob-read]:checked")?.value ?? ob.read;
-  ob.saving = true; ob.error = null; drawOnboarding();
-  ob.startedPass = (await get("/api/changes")).last_pass;
-  const changes = {
-    dropbox_root: ob.library, roots: [...ob.roots], dump: ob.dump,
-    exclude_paths: [...ob.exclude], no_llm: [...ob.noLlm],
-    notes_folder: obNotes(), auto_process: ob.read,
-    contexts: obRules(), ai_provider: obAi().provider,
-  };
-  const subject = ob.info.subjects.find((s) => s.name === ob.subject);
-  if (subject && subject.name !== ob.info.subject) Object.assign(changes, { fields: subject.fields, methods: subject.methods });
-  const response = await fetch("/api/settings", { method: "POST",
-    headers: { "Content-Type": "application/json", "X-Refs": "1" },
-    body: JSON.stringify({ changes, approve_reads: ob.read === "all",
-      zotero_import: obBringing() ? { folder: ob.zotero.folder, copy_pdfs: ob.zotero.copy } : null }) });
-  const answer = await response.json();
-  ob.saving = false;
-  if (!response.ok) { ob.error = answer.error; return drawOnboarding(); }
-  ob.step++;
-  obFollow();
+const DIALOGS = { library: "the library folder", notes: "a folder for your notes", dump: "a folder for new papers",
+  zotero: "the Zotero data folder (it holds zotero.sqlite)", exclude: "a folder to leave out", no_llm: "a folder to keep from the AI" };
+async function choose(kind) {
+  const { answer } = await send("/api/settings/folder", { prompt: `${APP}: ${DIALOGS[kind]}`,
+    kind: ["library", "notes", "zotero"].includes(kind) ? kind : "folders", library: ob.library });
+  if (answer.error || answer.detail) sayBad(sentence(answer.error ?? answer.detail));
+  if (!answer.path) return;
+  if (kind === "library") ob.library = answer.path;
+  else if (kind === "notes") ob.notes = answer.path;
+  else if (kind === "dump") ob.dump = answer.path;
+  else if (kind === "zotero") {
+    ob.zotero.folder = answer.path;
+    if (stepName() === "new") await next(); else await readZotero();
+    return;
+  } else (kind === "no_llm" ? ob.noLlm : ob.exclude).add(answer.path);
+  draw();
 }
 
+async function onClick(event) {
+  const el = event.target.closest("button");
+  if (!el) return;
+  const { choose: kind, fold, zotero, access } = el.dataset;
+  if ("back" in el.dataset) { do ob.step -= 1; while (skipped(stepName())); draw(); }
+  else if ("recount" in el.dataset) await countPdfs();
+  else if ("key" in el.dataset) { if (ob.key.trim()) await saveKey(); else $("ob-key").focus(); }
+  else if (kind) await choose(kind);
+  else if (fold) { if (!ob.open.delete(fold)) ob.open.add(fold); draw(); }
+  else if (zotero === "again") await readZotero();
+  else if (zotero || (access === "retry" && stepName() === "progress")) {      // on the last screen: follow the new pass
+    const before = await get("/api/changes").then((s) => s.last_pass, () => ob.startedPass);
+    if (zotero) await post("/api/onboarding/zotero", { what: zotero }).catch(() => sayBad(SILENT));
+    if (zotero !== "skip") { status = null; library = null; ob.startedPass = before; }
+    await follow();
+  }
+}
+
+function onChange({ target: el }) {
+  if (el.name === "library") ob.library = el.value;
+  else if (el.name === "notes") ob.notes = el.value;
+  else if (el.name === "subject") ob.subject = el.value || null;
+  else if (el.name === "zotero-copy") ob.zotero.copy = el.checked;
+  else if (el.name === "zotero") { ob.zotero.bring = el.value === "yes"; draw(); }
+  else if (el.name === "read") { ob.read = el.value; ob.readChosen = true; draw(); }
+  else if (el.name === "ai") {
+    ob.ai = el.value; ob.key = "";
+    if (!ob.readChosen) ob.read = readDefault();
+    draw();
+  } else if (el.dataset.root !== undefined) {
+    const path = el.dataset.root;
+    if (el.checked) {
+      for (const r of [...ob.roots]) if (r.startsWith(`${path}/`)) ob.roots.delete(r);
+      ob.roots.add(path);
+    } else ob.roots.delete(path);
+    draw();
+  } else if (el.dataset.private !== undefined) {
+    (el.dataset.kind === "no_llm" ? ob.noLlm : ob.exclude)[el.checked ? "add" : "delete"](el.dataset.private);
+  }
+}
+
+// Opens over the window when refs is not set up yet. `ctx`: { loadSidebar, search }.
 export async function maybeOnboard(ctx) {
   const info = await get("/api/onboarding");
   if (!info.needed) return;
@@ -376,102 +467,30 @@ export async function maybeOnboard(ctx) {
   ob.library = info.libraries[0]?.path ?? info.library;
   ob.dump = info.dump;
   ob.zotero.folder = info.zotero ?? "";
-  let box = $("onboard");
-  if (!box) {
-    box = document.createElement("section");
-    box.id = "onboard";
-    box.setAttribute("aria-label", "Set up refs");
-    document.querySelector("main").append(box);
-  }
-  drawOnboarding();
-
-  document.addEventListener("click", async (event) => {
-    const cur = $("onboard");
-    const el = event.target.closest("button");
-    if (!cur || !el || !cur.contains(el)) return;
-    const d = el.dataset;
-    if (d.obNext) await obNext();
-    else if (d.obRecount) await obCount();
-    else if (d.access === "retry") {            // on the last page: follow the new pass
-      obStatus = null; obLibrary = null;
-      ob.startedPass = (await get("/api/changes")).last_pass;
-      drawOnboarding(); obFollow();
-    }
-    else if (d.obZotero === "again") await obReadZotero();
-    else if (d.obZotero) {                      // on the last page: the import failed
-      const before = (await get("/api/changes")).last_pass;
-      await post("/api/onboarding/zotero", { what: d.obZotero });
-      if (d.obZotero === "retry") { obStatus = null; obLibrary = null; ob.startedPass = before; }
-      drawOnboarding(); obFollow();
-    }
-    else if (d.obBack) { do ob.step--; while (obSkipped(OB_STEPS[ob.step])); drawOnboarding(); }
-    else if (d.obFold) { ob.open.has(d.obFold) ? ob.open.delete(d.obFold) : ob.open.add(d.obFold); drawOnboarding(); }
-    else if (d.obChoose) {
-      const kind = d.obChoose;
-      if (kind === "zotero" && $("ob-dump")) ob.dump = $("ob-dump").value.trim() || ob.dump;
-      const answer = await post("/api/settings/folder", {
-        prompt: { library: "refs: the library folder", notes: "refs: a folder for your notes",
-                  zotero: "refs: the Zotero data folder (it holds zotero.sqlite)",
-                  exclude: "refs: a folder to leave out", no_llm: "refs: a folder to keep from the AI" }[kind],
-        kind: ["library", "notes", "zotero"].includes(kind) ? kind : "folders", library: ob.library });
-      if (answer.error) say(answer.error, 8000);
-      if (!answer.path) return;
-      if (kind === "library") ob.library = answer.path;
-      else if (kind === "notes") ob.notes = answer.path;
-      else if (kind === "zotero") {
-        ob.zotero.folder = answer.path;
-        if (OB_STEPS[ob.step] === "dump") return obNext();
-        return obReadZotero();
-      }
-      else (kind === "no_llm" ? ob.noLlm : ob.exclude).add(answer.path);
-      drawOnboarding();
-    } else if (d.obKey) {
-      const input = $("ob-key");
-      say(`checking the key with ${obAi().company} …`, 0);
-      const response = await fetch("/api/settings/key", { method: "POST",
-        headers: { "Content-Type": "application/json", "X-Refs": "1" }, body: JSON.stringify({ key: input.value, provider: obAi().provider }) });
-      const answer = await response.json();
-      if (!response.ok) { say(answer.error, 8000); return; }
-      say("key saved in the Keychain");
-      obAi().key = answer.key;
-      if (!ob.readChosen) ob.read = obReadDefault();
-      drawOnboarding();
-    } else if (d.obDone) {
-      cur.remove();
-      ctx.loadSidebar(); ctx.search();
-    }
+  const box = document.createElement("section");
+  box.id = "onboard";
+  box.setAttribute("aria-label", `Set up ${APP}`);
+  box.innerHTML = `<form novalidate></form>`;
+  document.body.append(box);
+  for (const el of [document.querySelector("body > header"), document.querySelector("main"), document.querySelector("body > footer")]) el.inert = true;
+  const close = () => {
+    box.remove();
+    for (const el of document.querySelectorAll("[inert]")) el.inert = false;
+    ctx.loadSidebar(); ctx.search();
+  };
+  box.addEventListener("click", onClick);
+  box.addEventListener("change", onChange);
+  box.addEventListener("input", ({ target }) => {
+    if (target.name === "dump") ob.dump = target.value;
+    if (target.name === "key") ob.key = target.value;
   });
-
-  document.addEventListener("change", (event) => {
-    const cur = $("onboard");
-    const el = event.target;
-    if (!cur || !cur.contains(el)) return;
-    if (el.id === "ob-ai") {
-      ob.ai = el.value;
-      if (!ob.readChosen) ob.read = obReadDefault();
-      return drawOnboarding();
-    }
-    if (el.id === "ob-subject") { ob.subject = el.value || null; return; }
-    if (el.dataset.obRoot !== undefined) {
-      const path = el.dataset.obRoot;
-      if (el.checked) {
-        for (const r of [...ob.roots]) if (r.startsWith(path + "/")) ob.roots.delete(r);
-        ob.roots.add(path);
-      } else ob.roots.delete(path);
-      drawOnboarding();
-    } else if (el.dataset.obPrivate !== undefined) {
-      const set = el.dataset.kind === "no_llm" ? ob.noLlm : ob.exclude;
-      el.checked ? set.add(el.dataset.obPrivate) : set.delete(el.dataset.obPrivate);
-    } else if (el.name === "ob-zotero") {
-      ob.zotero.bring = el.value === "yes"; drawOnboarding();
-    } else if (el.dataset.obZoteroCopy !== undefined) {
-      ob.zotero.copy = el.checked;
-    } else if (el.name === "ob-read") {
-      ob.read = el.value; ob.readChosen = true; drawOnboarding();
-    } else if (el.name === "ob-notes") {
-      ob.notes = el.value;
-    } else if (el.name === "ob-lib") {
-      ob.library = el.value;
-    }
+  let moving = false;                          // Enter held down, or pressed twice, goes on once
+  box.firstElementChild.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (moving || !box.querySelector(".btn.main:enabled")) return;
+    if (stepName() === "progress") { close(); return; }
+    moving = true;
+    try { await Promise.race([next(), new Promise((r) => setTimeout(r, 400))]); } finally { moving = false; }
   });
+  draw();
 }

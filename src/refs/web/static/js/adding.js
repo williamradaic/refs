@@ -3,7 +3,7 @@
 
 import { esc, get, post } from "./api.js";
 import { uploadAppendices } from "./appendices.js";
-import { dialogOpen } from "./it.js";
+import { dialogOpen } from "./dialog.js";
 import { button, cancelButton, chooser, openForm } from "./forms.js";
 import { openPaper } from "./go.js";
 import { openImport, openImportFile } from "./importer.js";
