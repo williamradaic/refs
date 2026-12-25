@@ -2,6 +2,7 @@
 
 import { follow } from "./adding.js";
 import { $, esc, get, post, say, sayBad } from "./api.js";
+import { screen } from "./empty.js";
 import { pickRow, pickTopic, takeButton, tickAll } from "./downloads.js";
 import { authorsShort, barHtml, listToken, search } from "./list.js";
 import { projectChip } from "./projects.js";
@@ -33,9 +34,9 @@ export async function showInbox(token) {
     (had ? `<button class="btn" data-inbox-had="1">${state.inboxHad ? "Hide" : "Show"} ${had} already in the library</button>` : "")
     + tickAll(waiting.length) + takeButton(`data-inbox="take"`))}</div>`;
   if (!shown.length) {
-    html += `<div class="empty">Nothing is waiting.${data.inboxes.length ? "" :
-      `<br>refs can look in course folders, or in the folder a course site syncs to.<br>
-      <button class="btn" data-open-settings="folders">Choose inbox folders…</button>`}</div>`;
+    html += screen(data.inboxes.length ? { title: "The inbox is empty", text: "Papers in your inbox folders that the library lacks show up here." }
+      : { title: "No inbox folders yet", text: "refs can look for papers in course folders, or where a course site syncs to.",
+        buttons: `<button class="btn" data-open-settings="folders">Choose folders…</button>` });
   }
   let folder = null;
   for (const item of shown) {

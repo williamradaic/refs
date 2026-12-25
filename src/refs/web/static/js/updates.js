@@ -1,6 +1,7 @@
 // Review -> published: check working papers against Crossref & OpenAlex for published upgrades.
 
 import { $, esc, get, post, proxyUrl, say, sayBad, shortDay } from "./api.js";
+import { screen } from "./empty.js";
 import { barHtml } from "./list.js";
 
 let latestData = null;
@@ -20,8 +21,8 @@ function renderUpdates(data, ctx) {
     data.checked_at ? `checked ${esc(shortDay(data.checked_at.slice(0, 10)))}` : "not checked yet",
     n ? `<button class="btn${data.items.length ? "" : " main"}" data-upd-check="1">Check ${n} working paper${n === 1 ? "" : "s"}</button>` : "")}</div>${
     data.items.length ? data.items.map((item) => updateHtml(item, ctx.state.proxy)).join("")
-      : `<div class="empty">${data.checked_at || !n ? "None of your working papers has come out in a journal since."
-        : "Check whether your working papers have come out in a journal since."}</div>`}`;
+      : screen(data.checked_at || !n ? { title: "Nothing new", text: "None of your working papers has come out in a journal since." }
+        : { title: "Not checked yet", text: "refs can look up whether your working papers have come out in a journal since." })}`;
   $("detail").innerHTML = `<div class="takein"><h1>Published since</h1>
     <p>refs looks up your working papers and drafts, and NBER, arXiv and SSRN papers, in Crossref and OpenAlex.</p>
     <p class="dim">Accept changes the journal, year, volume, pages and DOI. The citekey, projects, reading log, note and PDF stay,

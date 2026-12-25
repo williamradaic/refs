@@ -2,6 +2,7 @@
 
 import { rereadPdfs } from "./actions.js";
 import { $, esc, get, post, say, sayBad, shortDay } from "./api.js";
+import { screen } from "./empty.js";
 import { showTab } from "./detail.js";
 import { authorsShort, barHtml, listToken, search, select } from "./list.js";
 import { changeWork, showEditor } from "./record.js";
@@ -29,6 +30,12 @@ export async function undoBatch(count) {
 const TRIAGE_KINDS = { review: "Needs review", copies: "Copies", rename: "Renames" };
 export const triageRows = () => (TRIAGE_VIEWS.has(state.view) ? state.items : []);
 export const TRIAGE_VIEWS = new Set(["triage", "review", "renames", "copies"]);
+const EMPTY = {
+  all: { title: "Nothing to decide", text: "Records to check, extra copies and files to rename show up here." },
+  review: { title: "Every record checks out", text: "One that refs is not sure of shows up here." },
+  copies: { title: "No extra copies", text: "Papers stored more than once show up here." },
+  rename: { title: "Every file is well named", text: "Files that could use a better name show up here." },
+};
 const triageTicks = new Set();          // row keys ticked for "accept ticked"
 const triKey = (r) => `${r.tkind}:${r.path ?? r.work_id ?? r.id}`;
 const fileOf = (path) => path.split("/").pop();
@@ -87,11 +94,11 @@ function drawTriageList() {
   const safe = safeCopies().length, renames = of("rename"), ticked = triageTicks.size;
   $("count").textContent = [ticked && `${ticked} ticked`, state.lastBatch && "u undoes"].filter(Boolean).join(" · ") || `${rows.length} to decide`;
   let html = `<div class="listtop">${barHtml(`<h1>${t.only ? TRIAGE_KINDS[t.only] : "Triage"}</h1>`, `${rows.length} to decide`,
-    (state.lastBatch ? `<button class="btn" data-undo="${state.lastBatch}">Undo the last ${state.lastBatch} <kbd>u</kbd></button>` : "")
+    (state.lastBatch ? `<button class="btn" data-undo="${state.lastBatch}">Undo${state.lastBatch > 1 ? ` all ${state.lastBatch}` : ""} <kbd>u</kbd></button>` : "")
     + (renames ? `<button class="btn" data-tri-rename-all="1">Rename all ${renames}</button>` : "")
     + (safe ? `<button class="btn" data-apply-safe="1" title="Trash the extra copies where nothing is lost">Clear ${count(safe, "safe copy", "safe copies")}</button>` : "")
     + (ticked ? `<button class="btn main" data-tri-accept="1">Accept ${ticked} ticked <kbd>A</kbd></button>` : ""))}</div>`;
-  if (!rows.length) html += `<div class="empty">Nothing to decide${t.only ? ` in ${TRIAGE_KINDS[t.only]}` : ""}.</div>`;
+  if (!rows.length) html += screen(EMPTY[t.only] ?? EMPTY.all);
   let kind = null;
   rows.forEach((r, i) => {
     if (r.tkind !== kind) html += `<div class="topic">${TRIAGE_KINDS[kind = r.tkind]} · ${of(kind)}</div>`;

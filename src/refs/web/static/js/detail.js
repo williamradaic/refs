@@ -45,7 +45,7 @@ async function drawDetail() {
   detailAbort?.abort();
   detailAbort = null;
   const item = state.items[state.selected];
-  if (!item) { $("detail").innerHTML = ""; return; }
+  if (!item) { $("detail").innerHTML = `<p class="dim none">Select a paper to see its details.</p>`; return; }
   if (item.tkind === "rename" || item.tkind === "copies") { ++state.detailToken; drawTriagePanel(item); return; }
   const token = ++state.detailToken;        // ignore a slow answer for a row we already left
 

@@ -61,5 +61,3 @@
 .topic::after { content: none; }
 .unid { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 8px 8px 12px; color: var(--dim); }
 .unid .btn { margin: 0; }
-.empty { padding: 48px 24px; text-align: center; color: var(--dim); text-wrap: balance; }
-.empty .btn { margin-top: 12px; }

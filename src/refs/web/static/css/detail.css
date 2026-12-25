@@ -9,6 +9,7 @@
 #detail .pre { white-space: pre-wrap; }
 #detail .warn { color: var(--warn); }
 #detail .space { flex: 1; }
+#detail .none { padding-top: 40px; text-align: center; }
 .openline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 8px; }
 
 /* --- tabs --- */

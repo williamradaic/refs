@@ -5,6 +5,7 @@ import { follow } from "./adding.js";
 import { $, esc, get, say, sayBad } from "./api.js";
 import { APP } from "./brand.js";
 import { dayShort } from "./columns.js";
+import { screen } from "./empty.js";
 import { openFolderPicker } from "./pickers.js";
 import { trashFromDownloads } from "./questions.js";
 import { barHtml, listToken, search } from "./list.js";
@@ -48,8 +49,8 @@ export async function showDownloads(token) {
     $("detail").innerHTML = "";
     $("list").innerHTML = `<div class="listtop">${barHtml("<h1>Downloads</h1>")}</div>` + (data.folder
       ? blockedHtml([{ ...data.blocked, path: data.where }], data.program)
-      : `<div class="empty">There is no Downloads folder${data.setting ? ` at ${esc(data.setting)}` : ""}.<br>
-        <button class="btn" data-open-settings="folders">Choose it in Settings…</button></div>`);
+      : screen({ title: "There is no Downloads folder", text: data.setting ? `Nothing is at ${esc(data.setting)}.` : "",
+        buttons: `<button class="btn" data-open-settings="folders">Choose it in Settings…</button>` }));
     if (data.folder) setTimeout(() => { if (token === listToken) showDownloads(token); }, 2000);
     return;
   }
@@ -71,7 +72,7 @@ export async function showDownloads(token) {
     + tickAll(can) + takeButton(`data-dl="dump"`))}</div>`;
   html += blockedHtml(data.blocked ? [data.blocked] : [], data.program, { retry: false });
   if (papers.length) html += pickTopic("Papers", papers.length) + papers.map((i) => line(i)).join("");
-  else if (!data.blocked) html += `<div class="empty">No new papers in ${esc(data.folder)}.</div>`;
+  else if (!data.blocked) html += screen({ title: "No new papers in Downloads", text: "Papers you download show up here, ready to take in." });
   if (state.dlOthers && others.length) html += pickTopic("Other PDFs", others.length) + others.map((i) => line(i)).join("");
   if (had.length) {
     html += pickTopic("Already in refs", had.length, `<button class="link" data-dl-trash="*">Trash ${had.length === 1 ? "it" : `all ${had.length}`}</button>`)

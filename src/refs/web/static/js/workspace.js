@@ -5,6 +5,7 @@ import { addedToBib, copyCitations } from "./cite.js";
 import { ICONS } from "./icons.js";
 import { citeAllHtml } from "./list.js";
 import { projectTitle } from "./projects.js";
+import { clearSearch } from "./searchbar.js";
 import { count } from "./words.js";
 
 // What a project's list can show. The first four always; the others when there is something in them.
@@ -35,14 +36,14 @@ export function renderCollectionBar(state) {
 
 export async function handleWorkspaceAction(action, state, hooks) {
   const name = state.collection;
-  if (action === "clear-search") { hooks.setAdding(false); document.getElementById("q").value = state.query = ""; hooks.search(); return; }
+  if (action === "clear-search") { clearSearch(); return; }
   if (action === "cite-all") {
     copyCitations(name && !state.query ? { name } : { work_ids: state.items.map((i) => i.work_id).filter(Boolean) });
     return;
   }
   if (!name) return;
   if (action === "add") {
-    hooks.setAdding(true);
+    hooks.setAdding();
   } else if (action === "import") {
     hooks.openImport(name);
   } else if (action === "bibtex") {

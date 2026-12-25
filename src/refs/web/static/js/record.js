@@ -19,6 +19,7 @@ import { mergePapers, removePapers } from "./questions.js";
 import { workLink } from "./router.js";
 import { loadSidebar, markSidebar } from "./sidebar.js";
 import { state } from "./state.js";
+import { sentence } from "./words.js";
 import { count } from "./words.js";
 
 state.currentWork = null;
@@ -78,7 +79,7 @@ export async function changeWork(path, body, message, id = state.currentWork.id)
     body: JSON.stringify(body ?? {}),
   });
   if (!response.ok) { sayBad((await response.json()).detail ?? "That did not work."); return; }
-  say(message);
+  say(sentence(message));
   loadSidebar();
   await search(id);
 }
