@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .. import (access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads,
+from .. import (about, access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads,
                 highlights, inbox, index, ingest, keys, library, notes, notices, onboarding, organize, providers, reading, records, rename, resolve,
                 ris, settings, shared, subjects, updates, venues, works, zotero)
 from .. import ask as asking
@@ -406,6 +406,12 @@ def create_app(watch: bool = False) -> FastAPI:
         """The small window the bookmarklet opens: it receives the paper from
         the page and follows the add."""
         return FileResponse(STATIC / "capture.html")
+
+    @app.get("/api/about")
+    def about_refs() -> dict:
+        """The About window: the version, the papers, and how far you have read."""
+        with db() as conn:
+            return about.numbers(cfg, conn)
 
     @app.get("/api/bookmarklet")
     def bookmarklet_token() -> dict:
@@ -1395,7 +1401,8 @@ def create_app(watch: bool = False) -> FastAPI:
     def folders() -> dict:
         """Where a PDF can be filed (for the "file to…" picker)."""
         with db() as conn:
-            return {"folders": organize.destinations(cfg, conn)}
+            found = organize.destinations(cfg, conn)
+            return {"folders": found, "pdfs": organize.pdfs_under(conn, found)}
 
     @app.post("/api/move")
     def move(path: str = Body(embed=True), folder: str = Body(embed=True),
