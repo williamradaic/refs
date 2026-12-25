@@ -1,5 +1,9 @@
 // Shared DOM, HTTP, formatting and clipboard helpers for refs.
 
+import { say, sayBad } from "./messages.js";
+
+export { say };            // most files get it from here, with the rest
+
 export const $ = (id) => document.getElementById(id);
 
 export const esc = (text) => String(text ?? "").replace(/[&<>"]/g,
@@ -38,15 +42,6 @@ export async function post(url, body) {
   return response.json();
 }
 
-let sayTimer = null;
-export function say(text, ms = 4000) {
-  const el = $("message");
-  if (!el) return;
-  el.textContent = text;
-  clearTimeout(sayTimer);
-  if (ms) sayTimer = setTimeout(() => (el.textContent = ""), ms);
-}
-
 export async function copyText(text, message) {
   try {
     if (typeof text !== "string" && window.ClipboardItem) {
@@ -55,9 +50,9 @@ export async function copyText(text, message) {
     } else {
       await navigator.clipboard.writeText(await text);
     }
-    say(typeof message === "function" ? message(await text) : message ?? "copied");
+    say(typeof message === "function" ? message(await text) : message ?? "Copied.");
   } catch {
-    say("could not copy: the browser refused the clipboard", 8000);
+    sayBad("Could not copy: the browser refused the clipboard.");
   }
 }
 
@@ -78,7 +73,7 @@ export async function copyReference(made, message) {
     }
     say(message(await made), 6000);
   } catch {
-    say("could not copy the citation", 8000);
+    sayBad("Could not copy the citation.");
   }
 }
 

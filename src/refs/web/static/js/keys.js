@@ -1,7 +1,7 @@
 // The keyboard, and the keys named in the footer.
 
 import { act } from "./actions.js";
-import { setAdding } from "./add.js";
+import { setAdding } from "./adding.js";
 import { $, esc, post, say } from "./api.js";
 import { batchAct, clearMarks, markRow, paintMarks } from "./batch.js";
 import { copyCitations } from "./cite.js";
@@ -16,7 +16,7 @@ import { loadSidebar, markSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { TRIAGE_VIEWS, triageKey, undoBatch } from "./triage.js";
 import { REVIEW_VIEWS } from "./views.js";
-import { toggleWatchPanel } from "./watch.js";
+import { toggleWatchPanel } from "./activity.js";
 
 // --- the bottom line's keys ---------------------------------------------------------------
 // The footer lists the keys that work where you are, not one fixed set: the

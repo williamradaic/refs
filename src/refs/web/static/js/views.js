@@ -1,7 +1,7 @@
 // The views that are not a list of papers, and the clicks of the Triage pages.
 
 import { trashCopy } from "./actions.js";
-import { follow, setAdding } from "./add.js";
+import { follow, setAdding } from "./adding.js";
 import { $, post, say } from "./api.js";
 import { renderDetail } from "./detail.js";
 import { dlCount, showDownloads, trashDownloads } from "./downloads.js";

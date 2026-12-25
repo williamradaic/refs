@@ -3,12 +3,19 @@
 // filters, a list below it, and Enter.
 
 import { esc, get, post, termRank } from "./api.js";
-import { ask } from "./ask.js";
-import { button, cancelButton, chooser, openDialog } from "./dialog.js";
+import { ask, NOT_ANSWERING } from "./ask.js";
+import { renderDetail } from "./detail.js";
+import { button, cancelButton, chooser, openForm } from "./forms.js";
+import { goTo } from "./go.js";
+import { search } from "./list.js";
 import { say, sayBad } from "./messages.js";
-import { count, fileName, page, selectedId, show } from "./page.js";
+import { projectIcon } from "./projects.js";
+import { loadSidebar } from "./sidebar.js";
+import { state } from "./state.js";
+import { undoBatch } from "./triage.js";
+import { count, fileName } from "./words.js";
 
-const NOT_ANSWERING = "refs is not answering. Nothing was changed.";
+const selectedId = () => state.items[state.selected]?.id ?? null;
 
 // --- folders -----------------------------------------------------------------------------
 
@@ -37,32 +44,32 @@ export function folderRows(folders, pdfs, typed) {
 export async function openFolderPicker({ title, ok, hint, onPick }) {
   let folders = [], pdfs = {}, loading = true;
   let list = null;
-  const pick = async (dialog) => {
+  const pick = async (it) => {
     const chosen = list.value();
-    if (!chosen) { dialog.fail("Choose a folder first."); return; }
-    dialog.busy(true);
+    if (!chosen) { it.fail("Choose a folder first."); return; }
+    it.busy(true);
     const wrong = await Promise.resolve(onPick(chosen)).catch(() => NOT_ANSWERING);
-    dialog.busy(false);
-    if (wrong) dialog.fail(wrong); else dialog.close(chosen);
+    it.busy(false);
+    if (wrong) it.fail(wrong); else it.close(chosen);
   };
-  const dialog = openDialog({
-    title, width: 480, name: "picker",
+  const it = openForm({
+    title, width: 480, className: "picker",
     body: `<input class="field mono" autofocus autocomplete="off" spellcheck="false" aria-label="Find a folder" placeholder="Type to find a folder">
       <div class="choices"></div><p class="hint">${hint}</p>`,
     lead: `<span class="keyhint"><kbd>tab</kbd> new folder inside</span>`,
-    foot: cancelButton() + button(esc(ok), { main: true, key: "⏎" }),
-    onSubmit: (form, it) => pick(it),
+    foot: cancelButton + button(ok, { main: true, key: "⏎" }),
+    onSubmit: pick,
   });
-  const input = dialog.find("input");
+  const input = it.find("input");
   list = chooser({
-    input, box: dialog.find(".choices"),
+    input, box: it.find(".choices"),
     rows: (typed) => folderRows(folders, pdfs, typed),
     empty: (typed) => (loading ? "Loading your folders …"
       : typed.includes("/") ? "refs cannot make that folder: a name cannot have spaces or start with a dot."
       : "No folder has these words. For a new one, type its path with a /."),
   });
   // Double-click: this one. Tab: a new folder inside the one that is selected.
-  dialog.find(".choices").addEventListener("dblclick", () => pick(dialog));
+  it.find(".choices").addEventListener("dblclick", () => pick(it));
   input.addEventListener("keydown", (event) => {
     if (event.key !== "Tab" || event.shiftKey || !list.value() || list.value().create) return;
     event.preventDefault();
@@ -71,10 +78,10 @@ export async function openFolderPicker({ title, ok, hint, onPick }) {
   });
   list.draw();
   try { ({ folders, pdfs = {} } = await get("/api/folders")); }
-  catch { dialog.fail(NOT_ANSWERING); }
+  catch { it.fail(NOT_ANSWERING); }
   loading = false;
   list.draw();
-  return dialog.closed;
+  return it.closed;
 }
 
 // Move PDFs to a folder, or copy them there: menu, key and selection alike.
@@ -92,7 +99,7 @@ export function openMoveTo(paths, mode = "move") {
 
 // Returns what went wrong when nothing was moved, for the window to say.
 export async function fileTo(paths, folder, mode = "move", create = false) {
-  const copy = mode === "copy", { state } = page;
+  const copy = mode === "copy";
   const result = await post("/api/file-many", { paths, folder, mode, create });
   if (result.detail) return result.detail;
   const { done, refused } = result;
@@ -109,18 +116,17 @@ export async function fileTo(paths, folder, mode = "move", create = false) {
   const left = refused.length ? ` ${refused.length} stayed where they were: ${refused[0].why}.` : "";
   say(`${copy ? "Copied" : "Moved"} ${what} to ${result.folder}.${left}`, 12000, {
     tone: refused.length ? "warn" : "ok",
-    actions: page.undo ? [{ label: "Undo", key: "u", run: page.undo }] : [],
+    actions: [{ label: "Undo", key: "u", run: () => undoBatch(state.lastFiled) }],
   });
-  page.loadSidebar();
-  page.search(selectedId());
+  loadSidebar();
+  search(selectedId());
   return null;
 }
 
 // --- projects and courses ------------------------------------------------------------------
 
-let known = null;                    // /api/collections, asked for again after any change
-export const forgetProjects = () => { known = null; };
-export const projects = async () => (known ??= (await get("/api/collections")).collections ?? []);
+// /api/collections, kept in state.collectionList and dropped after any change.
+export const projects = async () => (state.collectionList ??= (await get("/api/collections")).collections ?? []);
 
 // The order to offer them in: this term's courses, projects, older courses,
 // and last the ones hidden from the library.
@@ -147,7 +153,7 @@ export function projectRows(list, typed, { except = [] } = {}) {
   const words = typed.replace(/^#/, "").toLowerCase().split(/\s+/).filter(Boolean);
   const rows = projectOrder(list).filter((c) => !except.includes(c.name) && words.every((w) => c.name.includes(w)))
     .slice(0, 60).map((c) => ({ value: c.name,
-      html: `<span class="icon">${page.projectIcon(c.name) ?? ""}</span><span class="name">${esc(c.name)}</span>
+      html: `<span class="icon">${projectIcon(c.name)}</span><span class="name">${esc(c.name)}</span>
         <span class="dim n">${count(c.works ?? 0, "paper")}</span>` }));
   const fresh = projectName(typed);
   if (fresh && !except.includes(fresh) && !list.some((c) => c.name === fresh)) {
@@ -160,44 +166,43 @@ export function projectRows(list, typed, { except = [] } = {}) {
 export async function openAddTo(ids) {
   if (!ids.length) return null;
   let list = [], loading = true, choices = null;
-  const pick = async (dialog) => {
+  const pick = async (it) => {
     const name = choices.value();
-    if (!name) { dialog.fail("Choose a project or a course first."); return; }
-    dialog.busy(true);
+    if (!name) { it.fail("Choose a project or a course first."); return; }
+    it.busy(true);
     const wrong = await collect(ids, name).catch(() => NOT_ANSWERING);
-    dialog.busy(false);
-    if (wrong) dialog.fail(wrong); else dialog.close(name);
+    it.busy(false);
+    if (wrong) it.fail(wrong); else it.close(name);
   };
-  const dialog = openDialog({
+  const it = openForm({
     title: ids.length > 1 ? `Add ${ids.length} papers to a project or course` : "Add to a project or course",
-    width: 440, name: "picker",
+    width: 440, className: "picker",
     body: `<input class="field" autofocus autocomplete="off" spellcheck="false" aria-label="Find a project or course"
         placeholder="Type a name; a new one makes a project">
       <div class="choices"></div><p class="hint">A paper can be in several. Its PDF stays where it is.</p>`,
-    foot: cancelButton() + button("Add", { main: true, key: "⏎" }),
-    onSubmit: (form, it) => pick(it),
+    foot: cancelButton + button("Add", { main: true, key: "⏎" }),
+    onSubmit: pick,
   });
   choices = chooser({
-    input: dialog.find("input"), box: dialog.find(".choices"), rows: (typed) => projectRows(list, typed),
+    input: it.find("input"), box: it.find(".choices"), rows: (typed) => projectRows(list, typed),
     empty: (typed) => (loading ? "Loading …" : typed ? "A name has letters, digits and dashes. A / makes a part, as in 219a/lit."
       : "No projects yet. Type a name to make the first."),
   });
-  dialog.find(".choices").addEventListener("dblclick", () => pick(dialog));
+  it.find(".choices").addEventListener("dblclick", () => pick(it));
   choices.draw();
-  try { list = await projects(); } catch { dialog.fail(NOT_ANSWERING); }
+  try { list = await projects(); } catch { it.fail(NOT_ANSWERING); }
   loading = false;
   choices.draw();
-  return dialog.closed;
+  return it.closed;
 }
 
 // Put papers into a project or course, or take them out, and update their rows
 // where they are, so the list keeps its place. Returns what went wrong, if anything did.
 export async function collect(ids, name, add = true) {
   if (!ids.length || !name) return null;
-  const { state } = page;
   const answer = await post("/api/collections/change", { work_ids: ids, name, add });
   if (answer.detail) { if (!add) sayBad(answer.detail); return answer.detail; }
-  forgetProjects();
+  state.collectionList = null;
   for (const item of [...state.items, ...state.marked.values()]) {
     if (answer.works[item.work_id]) Object.assign(item, answer.works[item.work_id]);
   }
@@ -209,14 +214,14 @@ export async function collect(ids, name, add = true) {
   if (add) {
     say((n ? `Added ${papers} to ${project}.` : `Already in ${project}.`) + copied + missed, 9000, {
       tone: missed ? "warn" : "ok",
-      actions: n && state.collection !== project ? [{ label: "Show", run: () => show({ collection: project }) }, ...undo] : undo });
+      actions: n && state.collection !== project ? [{ label: "Show", run: () => goTo({ collection: project }) }, ...undo] : undo });
   } else {
     say((n ? `Took ${papers} out of ${project}.` : `Not taken out of ${project}.`) + stays, 9000, { tone: n ? "ok" : "warn", actions: undo });
   }
-  page.loadSidebar();
+  loadSidebar();
   // Taken out of the project the list shows, or put back in it: the list changes.
-  if (state.collection && n && (!add || state.collection === project)) page.search(selectedId());
-  else page.renderDetail();
+  if (state.collection && n && (!add || state.collection === project)) search(selectedId());
+  else renderDetail();
   await offerSharedCopies(project, answer.shared_copies ?? []);
   return null;
 }

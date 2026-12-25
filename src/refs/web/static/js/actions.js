@@ -1,6 +1,6 @@
 // What a key or a button does to the selected paper.
 
-import { follow } from "./add.js";
+import { follow } from "./adding.js";
 import { $, post, say } from "./api.js";
 import { copyCitations, preferredCitekey, retractedNote } from "./cite.js";
 import { detailDone } from "./detail.js";
@@ -8,7 +8,7 @@ import { READ_ORDER } from "./detail_extras.js";
 import { renderList, search, select, sortItems } from "./list.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
-import { aiName, aiPerPdf } from "./watch.js";
+import { aiName, aiPerPdf } from "./activity.js";
 import { filterCollectionItems } from "./workspace.js";
 
 // --- actions (shared by keys and buttons) -------------------------------------------

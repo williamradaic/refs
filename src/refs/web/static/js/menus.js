@@ -1,7 +1,7 @@
 // Context menus.
 
 import { act, identify, rereadPdfs, trashCopy } from "./actions.js";
-import { setAdding } from "./add.js";
+import { setAdding } from "./adding.js";
 import { $, copyBibtex, copyText, esc, get, post, saveRis, say } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks, renameAppendix } from "./appendices.js";
 import { batchAct, clearMarks, markRow, paintMarks, primaryPath } from "./batch.js";

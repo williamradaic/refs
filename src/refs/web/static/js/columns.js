@@ -3,7 +3,7 @@
 import { $, esc } from "./api.js";
 import { authorsShort, renderList, sortItems } from "./list.js";
 import { GLYPH, NOTICE_TAG, noticeText, state } from "./state.js";
-import { aiName } from "./watch.js";
+import { aiName } from "./activity.js";
 
 // --- columns ---------------------------------------------------------------------
 // Each column knows its header label, default width (in characters; null = takes

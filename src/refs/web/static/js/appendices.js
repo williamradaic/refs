@@ -1,6 +1,6 @@
 // A paper's online appendices, and bringing marks over from other copies.
 
-import { follow } from "./add.js";
+import { follow } from "./adding.js";
 import { $, post, say } from "./api.js";
 import { renderDetail } from "./detail.js";
 import { search } from "./list.js";

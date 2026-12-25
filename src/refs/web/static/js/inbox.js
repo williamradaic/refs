@@ -1,11 +1,11 @@
 // Triage: papers outside the library folder that it lacks.
 
-import { follow } from "./add.js";
+import { follow } from "./adding.js";
 import { $, esc, get, post, say } from "./api.js";
 import { authorsShort, listToken, search } from "./list.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
-import { aiCost } from "./watch.js";
+import { aiCost } from "./activity.js";
 
 // --- the inbox (inbox.py) ----------------------------------------------------------------
 // Papers outside the library folder that it lacks: in inbox folders (course

@@ -1,26 +1,24 @@
-// Resilient 3-stage batch import (.bib, RIS, DOI/URL lists, or plain-text syllabi).
+// Importing a list: a .bib or RIS file, DOIs and links, or a syllabus. One window, two
+// steps: what you paste, then what refs found for each entry, before anything is added.
 
-import { $, esc, post, say } from "./api.js";
+import { esc, post } from "./api.js";
+import { projectChips, follow, wireChips } from "./adding.js";
+import { NOT_ANSWERING } from "./ask.js";
+import { button, cancelButton, openForm } from "./forms.js";
+import { goTo } from "./go.js";
+import { say } from "./messages.js";
+import { state } from "./state.js";
+import { aiPerPdf } from "./activity.js";
+import { count } from "./words.js";
 
-const imp = {
-  text: "",
-  collection: "",
-  queue: false,
-  useLlm: false,
-  downloadOa: true,
-  preview: null,
-  picked: new Set(),
-  busy: false,
-};
+// Kept while the page is open, so a window closed by mistake loses nothing.
+const list = { text: "", into: "", queue: false, free: false, pdfs: true, found: null, picked: new Set() };
 
-export function openImportView(prefillCollection = "", ctx) {
-  if (prefillCollection) imp.collection = prefillCollection;
-  ctx.state.collection = null;
-  ctx.state.context = null;
-  ctx.state.tag = null;
-  ctx.state.view = "import";
-  ctx.markSidebar();
-  ctx.search();
+export function openImport(project = "") {
+  if (project) list.into = project;
+  const it = openForm({ title: "Import a list", width: 640, className: "import", onSubmit: () => it.next() });
+  paste(it);
+  return it.closed;
 }
 
 // Not every program writes UTF-8: older exports are in the Windows character set.
@@ -32,169 +30,144 @@ async function fileText(file) {
   catch { return new TextDecoder("windows-1252").decode(bytes); }
 }
 
-// A .bib or .ris file dropped on the page: the import view with its text in it.
-export async function openImportFile(file, collection, ctx) {
-  imp.text = await fileText(file);
-  imp.preview = null;
-  imp.picked.clear();
-  openImportView(collection, ctx);
-  say(`${file.name}: press "preview & match" to go on`, 8000);
+// A .bib or .ris file dropped on the page: the window with its text in it.
+export async function openImportFile(file, project = "") {
+  list.text = await fileText(file);
+  return openImport(project);
 }
 
-export async function showImport(token, ctx) {
-  if (token !== ctx.listToken()) return;
-  ctx.state.items = [];
-  $("count").textContent = "batch import";
-  drawImport(ctx);
-}
+// --- step 1: the list ------------------------------------------------------------------
 
-const STATUS_LABEL = {
-  existing: ["■ already in refs", "ok"],
-  new_oa: ["+ new (open PDF)", "accent"],
-  new_stub: ["□ new (stub, no OA PDF)", "warn"],
-  unresolved: ["! unresolved", "bad"],
-};
-
-// What to say when registries could not be asked for some entries.
-function troubleHtml(prev) {
-  if (!prev.trouble?.length) return "";
-  const n = prev.unasked;
-  return `<div class="blocked"><p class="bad">${n} ${n === 1 ? "entry" : "entries"} could not be looked up: ${esc(prev.trouble.join("; "))}.</p>
-    <p class="where">You can import them as your file has them, or run the preview again later.</p></div>`;
-}
-
-function drawImport(ctx) {
-  const prev = imp.preview;
-  let html = `<div class="impwrap">
-    <div class="label" style="margin-top:8px">Batch import (.bib · .ris · DOIs/URLs · syllabus)</div>
-    <textarea id="imp-text" class="note imp-area" spellcheck="false"
-      placeholder="Paste a .bib or RIS file, one DOI/URL/arXiv/NBER id per line, or a syllabus reading list (or drop a .bib or .ris file anywhere on this page)…">${esc(imp.text)}</textarea>
-    <div class="dlopts" style="margin-top:8px">
-      <label>into #<input id="imp-coll" class="imp-inline" value="${esc(imp.collection)}" placeholder="e.g. 220a or bets" spellcheck="false"></label>
-      <label><input type="checkbox" id="imp-queue"${imp.queue ? " checked" : ""}> add to queue</label>
-      <label><input type="checkbox" id="imp-llm"${imp.useLlm ? " checked" : ""}> parse plain-text syllabus with the AI</label>
-      <label><input type="checkbox" id="imp-oa"${imp.downloadOa ? " checked" : ""}> download open-access PDFs</label>
-    </div>
-    <div class="acts" style="margin-top:10px">
-      <button class="act" data-imp="preview"${imp.busy ? " disabled" : ""}>${imp.busy ? "resolving …" : "preview & match"}</button>
-      <label class="act" style="cursor:pointer">load .bib or .ris file…<input type="file" id="imp-file" accept=".bib,.ris,.txt,.md" hidden></label>
-      ${prev ? `<button class="act" data-imp="clear">clear preview</button>` : ""}
-    </div>`;
-
-  if (prev) {
-    const c = prev.counts ?? {};
-    html += `<div class="bar" style="margin-top:12px">
-      <button class="act" data-imp="commit"${imp.picked.size && !imp.busy ? "" : " disabled"}>import ${imp.picked.size} selected</button>
-      <button class="act" data-imp="all">select valid</button>
-      <button class="act" data-imp="none">none</button>
-      <span class="badge">${c.existing || 0} in refs · ${c.new_oa || 0} open PDF · ${c.new_stub || 0} stubs · ${c.unresolved || 0} unresolved</span>
-    </div>`;
-    html += troubleHtml(prev);
-    if (!prev.items.length) {
-      html += `<div class="empty">Nothing parseable found in that text. Try ticking "parse plain-text syllabus with the AI" for free-form syllabi.</div>`;
-    } else {
-      for (const item of prev.items) {
-        const [badge, cls] = STATUS_LABEL[item.status] ?? [item.status, ""];
-        const unchecked = item.checked === false
-          ? ` <span class="imp-warn" title="Imported as your file has it, marked ◆ imported, not ■ verified">◆ no registry match</span>` : "";
-        const disabled = item.status === "unresolved";
-        const checked = !disabled && imp.picked.has(item.idx);
-        const who = item.authors?.length ? `${item.authors.slice(0, 3).join(", ")}${item.authors.length > 3 ? " et al." : ""}` : "";
-        const sub = [who, item.year, item.venue, item.topic ? `→ /${item.topic}` : ""].filter(Boolean).join(" · ");
-        html += `<label class="prop dl${disabled ? " off" : ""}">
-          <input type="checkbox" data-imp-idx="${item.idx}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>
-          <span class="name">${esc(item.title || "(untitled)")}</span>
-          <span class="badge"><span class="imp-${cls}">${esc(badge)}</span>${unchecked}</span>
-          <span class="who">${esc(sub || item.source_url || "")}${item.citekey ? ` · @${esc(item.citekey)}` : ""}${
-            item.note ? ` · <span class="imp-warn">${esc(item.note)}</span>` : ""}</span>
-        </label>`;
-      }
-    }
-  }
-  html += `</div>`;
-  $("list").innerHTML = html;
-
-  $("detail").innerHTML = `<div class="label">How resilient import works</div>
-    <p>1. <b>Preview & match</b> checks your library first so existing papers are simply tagged into your collection—zero duplicates.</p>
-    <p class="where" style="margin-top:8px">2. New papers are added immediately, under the citation keys of your file, so your <code>\\cite</code> commands keep working. Those that match a Crossref, OpenAlex or arXiv record are <b>■ verified</b>; the others stay as your file has them, <b>◆ imported</b>. Only reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct PDF links) download in the background.</p>
-    <p class="where" style="margin-top:8px">3. Paywalled papers become clean <b>no pdf</b> stubs in the collection—open that filter afterwards and use <b>open next 5 via proxy</b> + your bookmarklet to grab them reliably through your browser.</p>`;
-}
-
-export function wireImportEvents(ctx) {
-  $("list").addEventListener("input", (event) => {
-    if (ctx.state.view !== "import") return;
-    if (event.target.id === "imp-text") imp.text = event.target.value;
-    if (event.target.id === "imp-coll") imp.collection = event.target.value.trim().replace(/^#/, "");
+function paste(it) {
+  it.fill({
+    title: "Import a list", width: 640,
+    body: `<p>Paste a .bib or RIS file, one DOI or link per line, or a syllabus. refs checks it against your library first.</p>
+      <textarea class="field" name="text" rows="9" autofocus spellcheck="false" aria-label="The list"></textarea>
+      <div class="labeled"><span>Into</span><div>${projectChips(list.into ? [list.into] : [])}</div></div>
+      <div class="ticks">
+        <label class="check"><input type="checkbox" name="pdfs"${list.pdfs ? " checked" : ""}> Get open-access PDFs</label>
+        <label class="check"><input type="checkbox" name="queue"${list.queue ? " checked" : ""}> Put them on the queue</label>
+        <label class="check"><input type="checkbox" name="free"${list.free ? " checked" : ""}> <span>Read free-form text with the AI
+          <span class="dim">for syllabi, ${aiPerPdf() * 5 < 0.01 ? "under $0.01" : "a few cents"}</span></span></label>
+      </div>
+      <input type="file" accept=".bib,.ris,.txt,.md" hidden>`,
+    lead: button("Open a file…", { attrs: "data-file" }),
+    foot: cancelButton + button("Check the list", { main: true, key: "⌘⏎" }),
   });
-  $("list").addEventListener("change", async (event) => {
-    if (ctx.state.view !== "import") return;
-    const el = event.target;
-    if (el.id === "imp-queue") imp.queue = el.checked;
-    else if (el.id === "imp-llm") imp.useLlm = el.checked;
-    else if (el.id === "imp-oa") imp.downloadOa = el.checked;
-    else if (el.id === "imp-file" && el.files?.[0]) {
-      imp.text = await fileText(el.files[0]);
-      drawImport(ctx);
-    } else if (el.dataset.impIdx !== undefined) {
-      const idx = Number(el.dataset.impIdx);
-      el.checked ? imp.picked.add(idx) : imp.picked.delete(idx);
-      const btn = $("list").querySelector('[data-imp="commit"]');
-      if (btn) { btn.disabled = !imp.picked.size; btn.textContent = `import ${imp.picked.size} selected`; }
-    }
+  const { form } = it, area = form.elements.text, file = it.find("input[type=file]");
+  area.value = list.text;
+  const into = wireChips(it, { one: true });
+  const keep = () => {
+    list.text = area.value;
+    [list.into = ""] = into();
+    for (const name of ["pdfs", "queue", "free"]) list[name] = form.elements[name].checked;
+  };
+  form.oninput = form.onchange = keep;
+  // Enter makes a new line here, so ⌘⏎ goes on.
+  area.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); form.requestSubmit(); }
   });
-  $("list").addEventListener("click", async (event) => {
-    if (ctx.state.view !== "import") return;
-    const btn = event.target.closest("[data-imp]");
-    if (!btn) return;
-    const act = btn.dataset.imp;
-    if (act === "clear") { imp.preview = null; imp.picked.clear(); drawImport(ctx); return; }
-    if (act === "all" && imp.preview) {
-      imp.picked = new Set(imp.preview.items.filter((i) => i.status !== "unresolved").map((i) => i.idx));
-      drawImport(ctx); return;
-    }
-    if (act === "none") { imp.picked.clear(); drawImport(ctx); return; }
-    if (act === "preview") {
-      if (!imp.text.trim()) { say("paste a .bib or RIS file, DOIs/URLs, or a reading list first"); return; }
-      imp.busy = true; drawImport(ctx);
-      say("reconciling against your library and registries …", 0);
-      try {
-        const res = await post("/api/import/preview", { text: imp.text, use_llm: imp.useLlm, resolve_online: true });
-        imp.preview = res;
-        imp.picked = new Set((res.items ?? []).filter((i) => i.status !== "unresolved").map((i) => i.idx));
-        say(`found ${res.items?.length ?? 0} entries`);
-      } catch (e) {
-        say(`preview failed: ${e}`, 8000);
-      }
-      imp.busy = false; drawImport(ctx);
-      return;
-    }
-    if (act === "commit" && imp.preview) {
-      const chosen = imp.preview.items.filter((i) => imp.picked.has(i.idx));
-      if (!chosen.length) return;
-      imp.busy = true; drawImport(ctx);
-      const res = await post("/api/import/commit", {
-        items: chosen,
-        collection_name: imp.collection || null,
-        queue: imp.queue,
-        download_oa: imp.downloadOa,
-      });
-      imp.busy = false;
-      if (res.detail) { say(res.detail, 9000); drawImport(ctx); return; }
-      const targetCol = imp.collection;
-      imp.preview = null; imp.picked.clear(); imp.text = "";
-      say(`imported: ${res.tagged} existing tagged, ${res.created} new works added` +
-          (res.oa_queued ? ` (downloading ${res.oa_queued} open PDFs …)` : ""), 10000);
-      await ctx.loadSidebar();
-      if (targetCol) {
-        ctx.state.collection = targetCol;
-        ctx.state.collectionFilter = "all";
-        ctx.state.view = "all";
-        ctx.markSidebar();
-        ctx.search();
+  it.find("[data-file]").addEventListener("click", () => file.click());
+  file.addEventListener("change", async () => {
+    if (file.files[0]) { area.value = await fileText(file.files[0]); keep(); }
+  });
+  it.next = async () => {
+    keep();
+    if (!list.text.trim()) { it.fail("Paste a list first, or open a file."); return; }
+    it.busy(true);
+    const go = it.find("button[type=submit]");
+    go.firstChild.textContent = "Checking …";
+    try {
+      const found = await post("/api/import/preview", { text: list.text, use_llm: list.free, resolve_online: true });
+      if (!it.el.open) return;                              // closed meanwhile
+      if (found.detail || !found.items.length) {
+        it.fail(found.detail ?? `refs found no references in that text.${
+          list.free ? "" : " For a syllabus, tick “Read free-form text with the AI”."}`);
       } else {
-        drawImport(ctx);
+        list.found = found;
+        list.picked = new Set(found.items.filter(usable).map((i) => i.idx));
+        it.busy(false);
+        check(it);
+        return;
       }
-      if (res.job) ctx.follow(Promise.resolve({ job: res.job }), "open-access PDFs");
-    }
+    } catch { it.fail(NOT_ANSWERING); }
+    go.firstChild.textContent = "Check the list";
+    it.busy(false);
+  };
+}
+
+// --- step 2: what was found --------------------------------------------------------------
+
+const usable = (entry) => entry.status !== "unresolved";
+const FOUND = { existing: ["In refs", "dim"], new_oa: ["Open PDF", "ok"], new_stub: ["No free PDF", "warn"], unresolved: ["Not found", "bad"] };
+
+function row(entry) {
+  const [word, tone] = FOUND[entry.status] ?? [entry.status, "dim"];
+  const names = entry.authors ?? [], who = names.length > 2 ? `${names[0]} et al.` : names.join(", ");
+  const notes = [entry.note, entry.checked === false && "no registry has it, so its details stay as your file gives them",
+    entry.topic && `goes into ${list.into ? `${list.into}/` : ""}${entry.topic}`, entry.citekey && `key: ${entry.citekey}`].filter(Boolean).join("; ");
+  return `<label class="entry${usable(entry) ? "" : " off"}" title="${esc([entry.title, notes].filter(Boolean).join("\n"))}">
+    <input type="checkbox" value="${entry.idx}"${usable(entry) ? "" : " disabled"}${list.picked.has(entry.idx) ? " checked" : ""}>
+    <span class="t">${esc(entry.title || entry.source_url || "Untitled")}${entry.note || entry.checked === false ? ` <span class="warn" aria-label="${esc(notes)}">*</span>` : ""}</span>
+    <span class="dim">${esc(who)}</span><span class="dim mono">${esc(entry.year ?? "")}</span><span class="${tone}">${word}</span></label>`;
+}
+
+function check(it) {
+  const { items, counts: c, trouble, unasked } = list.found, fresh = c.new_oa + c.new_stub;
+  const parts = [c.existing && `${c.existing} ${c.existing === 1 ? "is" : "are"} already in refs`,
+    fresh && `${fresh} ${fresh === 1 ? "is" : "are"} new`, c.unresolved && `${c.unresolved} ${c.unresolved === 1 ? "was" : "were"} not found`].filter(Boolean);
+  const listed = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
+  const starred = items.some((i) => i.note || i.checked === false);
+  it.fill({
+    title: "Import a list", width: 720,
+    body: `<p>${count(items.length, "entry", "entries")}: ${listed}.</p>
+      ${trouble?.length ? `<p class="warn">${count(unasked, "entry", "entries")} could not be looked up: ${esc(trouble.join("; "))}.
+        Import them as your file has them, or go back and check the list again later.</p>` : ""}
+      <div class="entries">${items.map(row).join("")}</div>
+      <p class="dim">${list.into && c.existing ? `Papers already in refs are only added to ${esc(list.into)}. ` : c.existing ? "Papers already in refs stay as they are. " : ""}${
+        c.new_stub ? "Papers without a free PDF are listed under “No PDF yet”. " : ""}${starred ? "Point at a * to see what to check." : ""}</p>`,
+    lead: button("Back", { attrs: "data-back" }) + button("Choose none", { attrs: "data-all" }),
+    foot: cancelButton + button("Import", { main: true, key: "⏎" }),
   });
+  const go = it.find("button[type=submit]"), all = it.find("[data-all]");
+  const label = () => {
+    go.firstChild.textContent = `Import ${list.picked.size || ""}`.trim();
+    go.disabled = !list.picked.size;
+    all.textContent = list.picked.size ? "Choose none" : "Choose all";
+  };
+  label();
+  go.focus();
+  it.find(".entries").addEventListener("change", ({ target }) => {
+    list.picked[target.checked ? "add" : "delete"](Number(target.value));
+    label();
+  });
+  all.addEventListener("click", () => {
+    list.picked = new Set(list.picked.size ? [] : items.filter(usable).map((i) => i.idx));
+    for (const box of it.el.querySelectorAll(".entries input:not(:disabled)")) box.checked = list.picked.has(Number(box.value));
+    label();
+  });
+  it.find("[data-back]").addEventListener("click", () => paste(it));
+  it.next = () => commit(it, items.filter((i) => list.picked.has(i.idx)));
+}
+
+async function commit(it, chosen) {
+  if (!chosen.length) return;
+  it.busy(true);
+  const into = list.into;
+  let answer;
+  try {
+    answer = await post("/api/import/commit", { items: chosen, collection_name: into || null, queue: list.queue, download_oa: list.pdfs });
+  } catch { answer = { detail: NOT_ANSWERING }; }
+  it.busy(false);
+  if (answer.detail) { it.fail(answer.detail); return; }
+  Object.assign(list, { text: "", into: "", found: null, picked: new Set() });
+  it.close(true);
+  state.collectionList = null;
+  const { created, tagged, oa_queued: pdfs } = answer;
+  const said = [created && `Added ${count(created, "new paper")}${into ? ` to ${into}` : ""}.`,
+    tagged && (into ? `${count(tagged, "paper")} already in refs ${tagged === 1 ? "is" : "are"} in ${into} now.` : `${count(tagged, "paper")} ${tagged === 1 ? "was" : "were"} already in refs.`),
+    pdfs && `Getting ${count(pdfs, "open PDF")} …`].filter(Boolean).join(" ") || "Nothing new to import.";
+  await goTo(into ? { collection: into } : {});
+  say(said, 10000);
+  if (answer.job) follow(Promise.resolve({ job: answer.job }), "open-access PDFs", { verb: "getting" });
 }

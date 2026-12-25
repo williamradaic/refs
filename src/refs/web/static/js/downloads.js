@@ -1,13 +1,13 @@
 // Triage: PDFs waiting in Downloads.
 
 import { blockedHtml } from "./access.js";
-import { follow } from "./add.js";
+import { follow } from "./adding.js";
 import { $, esc, get, say } from "./api.js";
 import { openPicker, picker } from "./folders.js";
 import { listToken, search } from "./list.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
-import { aiCost } from "./watch.js";
+import { aiCost } from "./activity.js";
 
 // --- review: PDFs in Downloads ----------------------------------------------------------
 

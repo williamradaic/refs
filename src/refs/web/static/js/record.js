@@ -1,7 +1,7 @@
 // Editing a paper's record, and the clicks of the details panel.
 
 import { act, identify, rereadPdfs } from "./actions.js";
-import { follow } from "./add.js";
+import { follow } from "./adding.js";
 import { $, copyText, esc, post, say } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks } from "./appendices.js";
 import { batchAct, primaryPath } from "./batch.js";

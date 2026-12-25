@@ -10,7 +10,7 @@ import { pushHash } from "./router.js";
 import { state } from "./state.js";
 import { TRIAGE_VIEWS } from "./triage.js";
 import { REVIEW_VIEWS } from "./views.js";
-import { aiName, watchStatus } from "./watch.js";
+import { aiName, watchStatus } from "./activity.js";
 import { filterCollectionItems, renderCollectionBar } from "./workspace.js";
 
 // --- list ------------------------------------------------------------------------
