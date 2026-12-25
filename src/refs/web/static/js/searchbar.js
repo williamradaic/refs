@@ -8,6 +8,12 @@ import { state } from "./state.js";
 
 $("prompt").innerHTML = ICONS.search;
 
+// The window changed its size (panels.js): a small one has no room for the examples.
+const examples = $("q").placeholder;
+document.addEventListener("refs:panels", () => {
+  $("q").placeholder = document.documentElement.dataset.window === "small" ? "Search" : examples;
+});
+
 let typing;
 $("q").addEventListener("input", () => {
   state.query = $("q").value.trim();

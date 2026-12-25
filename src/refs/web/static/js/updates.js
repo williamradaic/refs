@@ -1,6 +1,6 @@
 // Review -> published: check working papers against Crossref & OpenAlex for published upgrades.
 
-import { $, esc, get, post, proxyUrl, say, shortDay } from "./api.js";
+import { $, esc, get, post, proxyUrl, say, sayBad, shortDay } from "./api.js";
 import { barHtml } from "./list.js";
 
 let latestData = null;
@@ -44,7 +44,7 @@ function updateHtml(item, proxy) {
 
 export async function handleUpdatesClick(el, ctx) {
   if (el.dataset.updCheck) {
-    say("Looking the working papers up in Crossref and OpenAlex…", 0);
+    say("Looking the working papers up in Crossref and OpenAlex …", 0);
     await ctx.follow(post("/api/updates/check", {}), "published updates");
     return true;
   }
@@ -52,15 +52,15 @@ export async function handleUpdatesClick(el, ctx) {
     const workId = el.dataset.updApply;
     const item = latestData?.items?.find((i) => i.work_id === workId);
     const res = await post("/api/updates/apply", { work_id: workId, proposed: item?.proposed ?? null });
-    if (res.detail) { say(res.detail, 9000); return true; }
-    say(`${res.work.citekey} is now in ${res.work.meta.venue} (${res.work.meta.year})`, 8000);
+    if (res.detail) { sayBad(res.detail); return true; }
+    say(`${res.work.citekey} is now in ${res.work.meta.venue} (${res.work.meta.year}).`, 8000);
     ctx.loadSidebar();
     ctx.search();
     return true;
   }
   if (el.dataset.updIgnore) {
     await post("/api/updates/ignore", { work_id: el.dataset.updIgnore, key: el.dataset.updKey });
-    say("Ignored");
+    say("Ignored.");
     ctx.loadSidebar();
     ctx.search();
     return true;

@@ -1,8 +1,8 @@
 // Editing a paper's record, and the clicks of the details panel.
 
-import { act, identify, rereadPdfs } from "./actions.js";
+import { act, identify, rereadPdfs, setRead } from "./actions.js";
 import { follow } from "./adding.js";
-import { $, copyText, esc, post, say } from "./api.js";
+import { $, copyText, esc, post, say, sayBad } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks } from "./appendices.js";
 import { batchAct, primaryPath } from "./batch.js";
 import { setCiteStyle } from "./cite.js";
@@ -13,13 +13,13 @@ import { openDialog } from "./dialog.js";
 import { takeDownloads } from "./downloads.js";
 import { takeInbox } from "./inbox.js";
 import { renderList, search, sortItems } from "./list.js";
-import { setRead } from "./menus.js";
 import { noteSaved, saveNote } from "./notes.js";
 import { collect, openAddTo, openMoveTo } from "./pickers.js";
 import { mergePapers, removePapers } from "./questions.js";
 import { workLink } from "./router.js";
 import { loadSidebar, markSidebar } from "./sidebar.js";
 import { state } from "./state.js";
+import { count } from "./words.js";
 
 state.currentWork = null;
 state.currentExtras = [];             // its appendices on disk (appendices.py)
@@ -77,7 +77,7 @@ export async function changeWork(path, body, message, id = state.currentWork.id)
     method: "POST", headers: { "Content-Type": "application/json", "X-Refs": "1" },
     body: JSON.stringify(body ?? {}),
   });
-  if (!response.ok) { say((await response.json()).detail ?? "that did not work"); return; }
+  if (!response.ok) { sayBad((await response.json()).detail ?? "That did not work."); return; }
   say(message);
   loadSidebar();
   await search(id);
@@ -89,16 +89,16 @@ $("detail").addEventListener("keydown", async (event) => {
     const val = event.target.value.trim();
     if (!val) return;
     const res = await post(`/api/work/${state.currentWork.id}/tags`, { add_user: [val] });
-    if (res.detail) { say(res.detail, 8000); return; }
+    if (res.detail) { sayBad(res.detail); return; }
     const item = state.items[state.selected];
     if (item) { item.tags = res.tags; item.user_tags = res.user_tags; }
-    say(`tagged "${val}"`);
+    say(`Tagged it ${val}.`);
     renderDetail();
   } else if (event.target.id === "appendix-link" && event.key === "Enter" && state.currentWork) {
     event.preventDefault();
     const link = event.target.value.trim();
-    if (!/^https?:\/\//i.test(link)) { say("paste a direct link to the appendix's PDF"); return; }
-    say("adding the appendix …", 0);
+    if (!/^https?:\/\//i.test(link)) { say("Paste a direct link to the appendix’s PDF."); return; }
+    say("Adding the appendix …", 0);
     follow(post("/api/add", { thing: link, appendix_of: state.currentWork.id }), "the appendix", { keepId: state.currentWork.id });
   } else if (event.target.id === "qnote" && event.key === "Enter" && state.currentWork) {
     event.preventDefault();
@@ -134,7 +134,7 @@ $("detail").addEventListener("click", async (event) => {
     const done = await post(`/api/work/${state.currentWork.id}/queue`, { on: null, priority: next });
     if (!done.detail && item) {
       Object.assign(item, done);
-      say(next ? "pinned to Up next" : "unpinned from Up next");
+      say(next ? "Pinned to Up next." : "Unpinned from Up next.");
       sortItems(); renderList(); renderDetail();
     }
   }
@@ -158,14 +158,14 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.atagRestore && state.currentWork) {
     const res = await post(`/api/work/${state.currentWork.id}/tags`, { restore_auto: true });
     const item = state.items[state.selected];
-    if (!res.detail && item) { item.tags = res.tags; say("restored hidden auto tags"); renderDetail(); }
+    if (!res.detail && item) { item.tags = res.tags; say("Brought back the tags you had hidden."); renderDetail(); }
   }
   else if (el.dataset.hlPull && state.currentWork) {
     await saveNote();
     const version = noteSaved[state.currentWork.id]?.version ?? "";
     const res = await post(`/api/work/${state.currentWork.id}/highlights/pull`, { version });
-    if (res.detail) { say(res.detail, 9000); return; }
-    say(`pulled ${res.count} highlights into ${res.note.file}`, 7000);
+    if (res.detail) { sayBad(res.detail); return; }
+    say(`Put ${count(res.count, "highlight")} in ${res.note.file}.`, 7000);
     const item = state.items[state.selected];
     if (item) item.has_note = true;
     renderList(); renderDetail();
@@ -173,21 +173,21 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.noteOpen) {
     await saveNote();
     const res = await post("/api/notes/open", { file: el.dataset.noteOpen });
-    if (res.detail) say(res.detail, 9000);
+    if (res.detail) sayBad(res.detail);
   }
   else if (el.dataset.noteSetup) openSettings("notes");
   else if (el.dataset.noteSync && state.currentWork) {
     await saveNote();
     const res = await post(`/api/work/${state.currentWork.id}/note/sync`, {});
-    if (res.detail) { say(res.detail, 9000); return; }
-    say(`synced properties on ${res.note.file}`);
+    if (res.detail) { sayBad(res.detail); return; }
+    say(`Updated the properties of ${res.note.file}.`);
     renderDetail();
   }
   else if (el.dataset.appendBib && state.currentWork) {
     const res = await post("/api/collections/append-bib", { name: el.dataset.appendBib, work_ids: [state.currentWork.id] });
-    if (res.detail) { say(res.detail, 9000); return; }
-    say(res.added?.length ? `appended @${res.added[0]} to ${res.bib_file}`
-      : `already in ${res.bib_file} as @${res.present?.[0]?.key ?? state.currentWork.citekey}`, 8000);
+    if (res.detail) { sayBad(res.detail); return; }
+    say(res.added?.length ? `Added ${res.added[0]} to ${res.bib_file}.`
+      : `Already in ${res.bib_file}, as ${res.present?.[0]?.key ?? state.currentWork.citekey}.`, 8000);
     renderDetail();
   }
   else if (el.dataset.appendixTo && state.currentWork) attachAppendix(el.dataset.appendixTo, { other_id: state.currentWork.id });
@@ -225,13 +225,11 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.act === "revert") changeWork("edit", { fields: {} }, "back to the automatic record");
   else if (el.dataset.citeStyle) setCiteStyle(el.dataset.citeStyle);
   else if (el.dataset.act === "copy-link" && state.currentWork) {
-    copyText(workLink(state.currentWork.id, state.collection), "copied direct link to this paper");
+    copyText(workLink(state.currentWork.id, state.collection), "Copied the link to this paper.");
   }
   else if (el.dataset.act === "merge" && state.currentWork) openMergePicker(state.currentWork, (otherId) => mergePapers(state.currentWork, otherId));
   else if (el.dataset.act === "appendix-of" && state.currentWork) openAppendixPicker({ workId: state.currentWork.id }, attachAppendix);
-  else if (el.dataset.act === "remove" && state.currentWork) {
-    await removePapers([{ ...state.items[state.selected], extras: state.currentExtras.length }]);
-  }
+  else if (el.dataset.act === "remove" && state.currentWork) removePapers([state.currentWork.id]);
   else if (el.dataset.act) act(el.dataset.act);
   else if (el.dataset.tag) {
     state.tag = el.dataset.tag; state.context = null; state.collection = null; state.view = "all";

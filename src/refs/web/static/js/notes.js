@@ -1,6 +1,6 @@
 // The reading note: a Markdown file, saved as you type.
 
-import { $, esc, get, say } from "./api.js";
+import { $, esc, get, sayBad } from "./api.js";
 import { backlinksHtml } from "./detail_extras.js";
 
 // --- reading notes --------------------------------------------------------------------
@@ -61,7 +61,7 @@ async function sendNote(workId, body) {
     if (response.status === 409) {
       noteConflict.add(workId);
       if (here()) noteState(`Changed in another program, so not saved. <button class="link" data-act="note-reload">Load that one, dropping mine</button>`);
-    } else say(data.detail ?? "the note was not saved", 8000);
+    } else sayBad(data.detail ?? "The note was not saved.");
     return;
   }
   noteSaved[workId] = { version: data.note.version, body };

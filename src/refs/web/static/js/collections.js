@@ -1,8 +1,7 @@
-// Projects and courses in the details panel, and the names other files know this part by.
+// Projects and courses in the details panel.
 
-import { esc } from "./api.js";
+import { esc, post, sayBad } from "./api.js";
 import { ICONS } from "./icons.js";
-import { openProject } from "./project_windows.js";
 import { projectChip } from "./projects.js";
 import { state } from "./state.js";
 
@@ -18,6 +17,8 @@ export function collectionsHtml(item) {
   }<button class="tagchip add" data-coll-add="1" aria-label="Add to a project or course" title="Add to a project or course (#)">${ICONS.plus}</button></div>`;
 }
 
-export { collect, openAddTo as openCollectionPicker } from "./pickers.js";
-export const renderNewCollection = (kind = "project", prefill = "", edit = null) =>
-  openProject(edit ? { name: edit.name, edit: true } : { kind, name: prefill });
+// Show its folder or its .bib in the Finder (what: "folder" or "bib").
+export async function openCollectionPlace(name, what) {
+  const answer = await post("/api/collections/open", { name, what });
+  if (answer.detail) sayBad(answer.detail);
+}

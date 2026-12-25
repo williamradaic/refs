@@ -1,12 +1,14 @@
 // Several papers ticked at once: the marks and the actions on all of them.
 
 import { rereadPdfs } from "./actions.js";
-import { $, post, say } from "./api.js";
+import { $, post, say, sayBad } from "./api.js";
+import { addedToBib } from "./cite.js";
 import { drawKeys } from "./keys.js";
 import { drawBar, search } from "./list.js";
 import { collect, openAddTo, openMoveTo } from "./pickers.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
+import { count } from "./words.js";
 
 // --- batch selection ------------------------------------------------------------------
 // Marked rows (state.marked) get one set of actions, in the bar over the list (list.js topBar).
@@ -48,8 +50,8 @@ export async function batchAct(name) {
   if (name === "uncollect") { collect(ids, state.collection, false); return; }
   if (name === "append-bib" && state.collection) {
     const res = await post("/api/collections/append-bib", { name: state.collection, work_ids: ids });
-    if (res.detail) { say(res.detail, 9000); return; }
-    say(`appended ${res.added?.length ?? 0} entries to ${res.bib_file} (${res.present?.length ?? 0} already present)`, 9000);
+    if (res.detail) { sayBad(res.detail); return; }
+    say(addedToBib(res), 9000);
     return;
   }
   if (name === "reread") {
@@ -70,6 +72,6 @@ export async function batchAct(name) {
       : await post(`/api/work/${item.work_id}/read`, { status: "read", context: state.collection });
     if (!done.detail) Object.assign(item, done);
   }
-  say(`${name === "queue" ? "queued" : "marked read"}: ${works.length} papers`);
+  say(name === "queue" ? `Put ${count(works.length, "paper")} on the queue.` : `Marked ${count(works.length, "paper")} read.`);
   loadSidebar(); search(state.items[state.selected]?.id ?? null);
 }

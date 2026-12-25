@@ -1,7 +1,7 @@
 // Triage: papers outside the library folder that it lacks.
 
 import { follow } from "./adding.js";
-import { $, esc, get, post, say } from "./api.js";
+import { $, esc, get, post, say, sayBad } from "./api.js";
 import { pickRow, pickTopic, takeButton, tickAll } from "./downloads.js";
 import { authorsShort, barHtml, listToken, search } from "./list.js";
 import { projectChip } from "./projects.js";
@@ -74,17 +74,17 @@ export async function takeInbox() {
   const byPath = Object.fromEntries((state.inbox?.items ?? []).map((i) => [i.path, i]));
   const choices = [...state.picked].filter((p) => byPath[p])
     .map((path) => ({ path, collections: byPath[path].suggested ? [byPath[path].suggested] : [] }));
-  if (!choices.length) { say("Tick the papers to take in first"); return; }
+  if (!choices.length) { say("Tick the papers to take in first."); return; }
   const extra = (state.inboxInto ?? "").split(/[\s,]+/).map((w) => w.replace(/^#/, "")).filter(Boolean);
-  say(`Taking ${choices.length} into the library…`, 0);
+  say(`Taking ${choices.length} into the library …`, 0);
   const answer = await post("/api/inbox/take", { choices, extra });
-  if (answer.detail) { say(answer.detail, 9000); return; }
+  if (answer.detail) { sayBad(answer.detail); return; }
   state.picked.clear();
   state.lastFiled = answer.taken.length;           // u undoes them (the journal)
   const parts = [];
   if (answer.taken.length) parts.push(`Took ${answer.taken.length} into the library`);
   if (answer.refused.length) parts.push(`${answer.refused.length} not taken (${answer.refused[0].why})`);
-  say(parts.join("; ") + (answer.jobs.length ? "; reading the new ones" : "") + ". u: undo", 12000);
+  say(parts.join("; ") + (answer.jobs.length ? "; reading the new ones" : "") + ". Press u to undo.", 12000);
   loadSidebar(); search();
   for (const job of answer.jobs) await follow(Promise.resolve({ job }), "the new PDFs");
 }

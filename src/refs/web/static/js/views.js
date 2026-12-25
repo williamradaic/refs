@@ -1,7 +1,7 @@
 // The views that are not a list of papers, and the clicks of the Triage pages.
 
 import { follow, openAddPaper } from "./adding.js";
-import { $, post, say } from "./api.js";
+import { $, post, say, sayBad } from "./api.js";
 import { batchAct } from "./batch.js";
 import { renderDetail } from "./detail.js";
 import { dlCount, showDownloads, takeDownloads, trashDownloads } from "./downloads.js";
@@ -17,6 +17,7 @@ import {
   safeCopies, showTriage, triageAcceptTicked, triageChoose, triageRename, triageRows, triageSkip, undoBatch,
 } from "./triage.js";
 import { handleUpdatesClick, showUpdates } from "./updates.js";
+import { sentence } from "./words.js";
 import { filterCollectionItems, handleWorkspaceAction } from "./workspace.js";
 
 // --- module context (shared with updates.js, importer.js, onboarding.js) ---
@@ -96,7 +97,7 @@ async function reviewClick(event) {
   else if (el.dataset.reveal) post("/api/open", { path: el.dataset.reveal, reveal: true });
   else if (el.dataset.keep) {
     await post("/api/copies/keep", { hash: el.dataset.keep });
-    say("Kept: these copies are on purpose (to undo, see Kept on purpose at the end of Copies)");
+    say("Kept. To undo, see Kept on purpose at the end of Copies.");
     loadSidebar(); search();
   }
   else if (el.dataset.applyCopies || el.dataset.applySafe) {
@@ -105,23 +106,23 @@ async function reviewClick(event) {
       : [el.dataset.applyCopies];
     // One set: you looked at it, so its "trash?" go too. All safe sets: only "trash".
     const answer = await post("/api/copies/apply", { work_ids: ids, optional: !el.dataset.applySafe });
-    if (answer.detail) { say(answer.detail, 9000); return; }
+    if (answer.detail) { sayBad(answer.detail); return; }
     const parts = [`Moved ${answer.trashed.length} ${answer.trashed.length === 1 ? "copy" : "copies"} to the Trash`];
     if (answer.renamed.length) parts.push(`renamed ${answer.renamed.length}`);
     if (answer.refused.length) parts.push(`${answer.refused.length} refused (${answer.refused[0].why})`);
-    say(parts.join("; "), 9000);
+    say(sentence(parts.join("; ")), 9000);
     loadSidebar(); search();
   }
   else if (el.dataset.merge) {
     if (!await askBringMarks(el.dataset.merge)) return;
     const answer = await post(`/api/work/${el.dataset.work}/pull`, { path: el.dataset.merge, into: el.dataset.into });
-    if (answer.detail) { say(answer.detail, 12000); return; }
-    say(`Brought ${answer.added} marks into the kept copy; now it can go`, 9000);
+    if (answer.detail) { sayBad(answer.detail); return; }
+    say(`Brought ${answer.added} marks into the kept copy. Now this one can go.`, 9000);
     search();
   }
   else if (el.dataset.unkeep) {
     await post("/api/copies/unkeep", { hash: el.dataset.unkeep });
-    say("Back in the list to review");
+    say("Back in the list to review.");
     loadSidebar(); search();
   }
   else if (el.dataset.trash) await trashCopy(el.dataset.trash);

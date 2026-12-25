@@ -1,7 +1,7 @@
 // Parts of the details panel: reading status, queue, reading log, tags, highlights,
 // appendices, and the windows that log a reading or find another paper.
 
-import { esc, get, post, say } from "./api.js";
+import { esc, get, post, say, sayBad } from "./api.js";
 import { openDialog } from "./dialog.js";
 import { ICONS } from "./icons.js";
 import { state } from "./state.js";
@@ -106,10 +106,10 @@ export function openReadingLog(work, item) {
     event.preventDefault();
     const f = Object.fromEntries([...new FormData(event.target)].map(([k, v]) => [k, String(v).trim() || null]));
     const done = await post(`/api/work/${work.id}/reads`, f);
-    if (done.detail) { say(done.detail, 8000); return; }
+    if (done.detail) { sayBad(done.detail); return; }
     Object.assign(item, done);
     el.close("done");
-    say("Logged the reading");
+    say("Logged the reading.");
     el.dispatchEvent(new CustomEvent("logged"));
   });
   return el;
@@ -165,7 +165,7 @@ export function openMergePicker(work, merge) {
 
 export async function saveQueueNote(workId, note) {
   const res = await post(`/api/work/${workId}/queue`, { on: null, note });
-  if (res.detail) { say(res.detail, 8000); return null; }
-  say(note.trim() ? "saved queue note" : "cleared queue note");
+  if (res.detail) { sayBad(res.detail); return null; }
+  say(note.trim() ? "Saved why it is queued." : "Cleared why it is queued.");
   return res;
 }

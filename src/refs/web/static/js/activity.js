@@ -141,7 +141,6 @@ export function toggleActivity(open = $("watchpanel").hidden) {
   $("watchpanel").hidden = !open;
   drawChip();
   if (!open) return;
-  $("colmenu").hidden = true;
   drawPanel();
   checkChanges();
 }
@@ -223,7 +222,10 @@ export async function checkChanges() {
     if (moved && status.message) say(status.message, 8000);
     loadSidebar();
     search(state.items[state.selected]?.id ?? null);
-  } else if (wasBlocked !== JSON.stringify(status.blocked ?? [])) renderList();
+  } else if (wasBlocked !== JSON.stringify(status.blocked ?? [])) {
+    renderList();
+    drawNotice(status);                    // the list may say it now
+  }
 }
 
 $("list").addEventListener("click", async (event) => {

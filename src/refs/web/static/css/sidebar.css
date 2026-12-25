@@ -1,10 +1,10 @@
 /* The library sidebar. */
 
-#side .label { display: flex; align-items: center; height: 24px; margin: 8px 0 0; padding: 0 8px; cursor: default; user-select: none; }
+/* A section heading; a click folds it, and while folded it ends with an arrow. */
+#side .label { display: flex; align-items: center; gap: 8px; height: 24px; margin: 8px 0 0; padding: 0 8px; cursor: pointer; user-select: none; }
 #side .label:first-child { margin-top: 3px; }
 #side .label .heading { flex: 1; margin: 0; }
-#side .label::after { content: none; }
-#side .label .tw { color: var(--dim); }
+#side .label .tw { display: inline-flex; color: var(--dim); }
 #side .label .plus { width: 20px; height: 20px; margin: 0 -4px 0 4px; border-radius: 4px; }
 #side { padding-bottom: 12px; }
 

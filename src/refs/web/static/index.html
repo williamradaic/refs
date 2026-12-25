@@ -7,7 +7,6 @@
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <!-- What each file holds, and in what order they win: docs/interface.md. -->
   <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/legacy.css">
   <link rel="stylesheet" href="/static/css/controls.css">
   <link rel="stylesheet" href="/static/css/window.css">
   <link rel="stylesheet" href="/static/css/sidebar.css">
@@ -24,11 +23,11 @@
 <body>
   <header>
     <!-- Every menu in one, for a narrow window (panels.js). -->
-    <button class="icon-btn" id="narrow-menu" aria-label="Menu" hidden></button>
+    <button class="icon-btn" id="narrow-menu" data-panel-toggle="side" aria-label="Library and menus" aria-controls="side"></button>
     <div class="brandbox">
       <!-- Home: all papers, nothing typed (list.js goHome). -->
       <a class="brand" id="brand" href="/" title="All papers">refs</a>
-      <button class="icon-btn" id="toggle-side" aria-label="Library sidebar" title="Library sidebar ([)" aria-controls="side" aria-pressed="true"></button>
+      <button class="icon-btn" id="toggle-side" data-panel-toggle="side" aria-label="Library sidebar" title="Library sidebar ([)" aria-controls="side" aria-pressed="true"></button>
     </div>
     <!-- The menu bar: every action in one place, each with its key. F10 opens it; ←/→ move between menus. -->
     <nav class="menubar" id="menubar" aria-label="Menu bar">
@@ -43,18 +42,13 @@
              placeholder="#220a   author:smith   tag:theory   year:2019">
       <kbd id="qkey">/</kbd>
     </label>
-    <span class="menuwrap">
-      <!-- Opened from View › Columns… or a column heading's menu. -->
-      <button class="act" id="colbutton" hidden>columns</button>
-      <div class="menu" id="colmenu" hidden></div>
-    </span>
-    <button class="btn" id="addbutton">Add paper… <kbd>a</kbd></button>
+    <button class="btn" id="addbutton"><span>Add<span class="rest"> paper…</span></span> <kbd>a</kbd></button>
     <!-- The folder watcher: what it is doing now; click (or w) for details. -->
     <span class="menuwrap">
       <button class="watch" id="watch" title="The folder watcher (w)"></button>
       <section class="pop watchpanel" id="watchpanel" aria-label="Folder activity" hidden></section>
     </span>
-    <button class="icon-btn" id="toggle-detail" aria-label="Details panel" title="Details panel (])" aria-controls="detail" aria-pressed="true"></button>
+    <button class="icon-btn" id="toggle-detail" data-panel-toggle="detail" aria-label="Details panel" title="Details panel (])" aria-controls="detail" aria-pressed="true"></button>
     <div class="watchbar" id="watchbar" hidden><span></span></div>
   </header>
 
@@ -64,17 +58,17 @@
     <section id="list" aria-label="Works"></section>
     <div class="split" data-pane="detail" title="Drag to resize"></div>
     <aside id="detail" aria-label="Details"></aside>
+    <!-- When the details lie over the list (panels.js). -->
+    <button class="btn" id="closedetail" data-panel-close aria-label="Close the details">esc</button>
   </main>
 
+  <div id="panelshade"></div>
   <footer>
     <!-- What the list holds, then the keys that work where you are (keys.js). Messages float over it (messages.js). -->
     <span class="count" id="count"></span>
     <span class="keys" id="keys"></span>
   </footer>
 
-  <dialog id="help">
-    <pre id="helptext"></pre>
-  </dialog>
   <script type="module" src="/static/app.js"></script>
 </body>
 </html>

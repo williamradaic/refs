@@ -2,16 +2,18 @@
 
 import { act } from "./actions.js";
 import { aiName, watchStatus } from "./activity.js";
-import { $, esc, get, say } from "./api.js";
+import { $, esc, get, say, sayBad } from "./api.js";
 import { markRow, paintMarks } from "./batch.js";
 import { COLUMNS, applyLayout, hasParts, last, layout, searchWords, visibleColumns } from "./columns.js";
 import { renderDetail } from "./detail.js";
 import { emptyHtml, listAlerts } from "./empty.js";
 import { ICONS } from "./icons.js";
+import { pickedPaper } from "./panels.js";
 import { pushHash } from "./router.js";
 import { state } from "./state.js";
 import { TRIAGE_VIEWS } from "./triage.js";
 import { REVIEW_VIEWS } from "./views.js";
+import { sentence } from "./words.js";
 import { filterCollectionItems, renderCollectionBar } from "./workspace.js";
 
 // --- list ------------------------------------------------------------------------
@@ -57,7 +59,7 @@ export async function search(keepId = null, ask = "off") {
   const controller = new AbortController();
   searchAbort = controller;
   // Asking the AI takes a few seconds: say so if the answer is slow to come.
-  const waiting = ask !== "off" && setTimeout(() => say(`asking ${aiName()} …`, 0), 400);
+  const waiting = ask !== "off" && setTimeout(() => say(`Asking ${aiName()} …`, 0), 400);
   let data;
   try {
     data = await get(url, controller.signal);
@@ -79,8 +81,8 @@ export async function search(keepId = null, ask = "off") {
   const main = state.view === "all" && !state.collection && !state.context && !state.tag;
   state.unidentified = main ? data.unidentified ?? null : null;
   state.asked = Boolean(data.asked);      // the AI chose this order: keep it unsorted
-  if (data.error) say(data.error);
-  else if (data.message) say(`✦ ${data.message}`, 9000);
+  if (data.error) sayBad(data.error);
+  else if (data.message) say(sentence(data.message), 9000);
   else if (ask !== "off") say("");
   sortItems();
   for (const item of state.items) if (state.marked.has(item.id)) state.marked.set(item.id, item);
@@ -296,6 +298,7 @@ $("list").addEventListener("click", (event) => {
   }
   select(i, false);
   if (event.metaKey || event.ctrlKey || event.shiftKey || !state.marked.size) paintMarks();
+  if (!event.metaKey && !event.ctrlKey && !event.shiftKey) pickedPaper();
 });
 // ⇧-click would otherwise select the text between the two rows.
 $("list").addEventListener("mousedown", (event) => {

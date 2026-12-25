@@ -5,7 +5,7 @@
 // classes, pc-<color>, in css/projects.css; the drawings are in project-icons.js.
 // Making and editing a project, and choosing which show: project_windows.js.
 
-import { esc, post, say } from "./api.js";
+import { esc, post, sayBad } from "./api.js";
 import { ICONS } from "./project-icons.js";
 import { state } from "./state.js";
 
@@ -192,7 +192,7 @@ async function saveLook(name, change) {
   if (mine !== clicks) return;
   if (answer.detail) {
     if (c) { const tried = { ...c }; Object.assign(c, before); repaint(name, tried); }
-    say(answer.detail, 8000);
+    sayBad(answer.detail);
     return;
   }
   if (c) {

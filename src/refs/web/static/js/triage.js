@@ -1,7 +1,7 @@
 // Triage: records to review, files to rename, papers stored twice.
 
 import { rereadPdfs } from "./actions.js";
-import { $, esc, get, post, say, shortDay } from "./api.js";
+import { $, esc, get, post, say, sayBad, shortDay } from "./api.js";
 import { showTab } from "./detail.js";
 import { authorsShort, barHtml, listToken, search, select } from "./list.js";
 import { changeWork, showEditor } from "./record.js";
@@ -13,7 +13,7 @@ export async function undoBatch(count) {
   const result = await post("/api/undo", { count });
   state.lastBatch = 0;
   state.lastFiled = 0;
-  say(`Undone: ${result.restored} of ${count}`);
+  say(`Undone: ${result.restored} of ${count}.`);
   loadSidebar(); search();
 }
 
@@ -120,7 +120,7 @@ function triageOptions(r) {
     const doable = ["safe", "optional"].includes(r.advice?.verdict), others = r.locations.length - 1;
     return [
       doable && [`Trash the other ${others === 1 ? "copy" : others}, tidy the name`, () => triageCopies([r])],
-      ["Keep every copy, on purpose", async () => { await post("/api/copies/keep", { hash: r.hash }); say("Kept on purpose"); }],
+      ["Keep every copy, on purpose", async () => { await post("/api/copies/keep", { hash: r.hash }); say("Kept on purpose."); }],
     ].filter(Boolean);
   }
   if (r.tkind === "rename") return [["Rename it", () => triageRename([r])]];
@@ -196,19 +196,19 @@ export async function triageRename(rows) {
   const result = await post("/api/renames/apply", { paths: rows.map((r) => r.path) });
   state.lastBatch = result.done ?? 0;
   rows.forEach((r) => triageTicks.delete(triKey(r)));
-  say(`Renamed ${result.done} file${result.done === 1 ? "" : "s"} · u undoes`);
+  say(`Renamed ${result.done} file${result.done === 1 ? "" : "s"}. Press u to undo.`);
   loadSidebar(); search();
 }
 async function triageCopies(rows) {
   const answer = await post("/api/copies/apply", { work_ids: rows.map((r) => r.work_id), optional: true });
-  if (answer.detail) { say(answer.detail, 9000); return; }
+  if (answer.detail) { sayBad(answer.detail); return; }
   rows.forEach((r) => triageTicks.delete(triKey(r)));
   say(`Moved ${answer.trashed.length} ${answer.trashed.length === 1 ? "copy" : "copies"} to the Trash` +
-    (answer.refused.length ? `; ${answer.refused.length} refused (${answer.refused[0].why})` : ""), 9000);
+    (answer.refused.length ? `; ${answer.refused.length} refused (${answer.refused[0].why})` : "") + ".", 9000);
 }
 export async function triageAcceptTicked() {
   const rows = state.items.filter((r) => triageTicks.has(triKey(r)));
-  if (!rows.length) { say("Tick proposals with x first"); return; }
+  if (!rows.length) { say("Tick proposals with x first."); return; }
   const copies = rows.filter((r) => r.tkind === "copies");
   if (copies.length) await triageCopies(copies);
   await triageRename(rows.filter((r) => r.tkind === "rename"));
@@ -227,7 +227,7 @@ export function triageKey(event) {
   if (key === "Enter" || /^[1-3]$/.test(key)) { triageChoose(key === "Enter" ? 1 : Number(key)); return true; }
   if (key === "s") { triageSkip(); return true; }
   if (key === "x") {
-    if (r.tkind === "review") { say("A record to review wants a look: choose with 1, 2 or e"); return true; }
+    if (r.tkind === "review") { say("A record to review wants a look: choose with 1, 2 or e."); return true; }
     toggleTick(r);
     drawTriageList(); select(state.selected + 1); return true;
   }

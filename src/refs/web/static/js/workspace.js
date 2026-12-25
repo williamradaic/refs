@@ -1,10 +1,11 @@
 // Collection workspace header: reading progress, per-collection filter pills, and direct actions.
 
-import { copyText, get, post, proxyUrl, say } from "./api.js";
-import { copyCitations } from "./cite.js";
+import { copyText, get, post, proxyUrl, say, sayBad } from "./api.js";
+import { addedToBib, copyCitations } from "./cite.js";
 import { ICONS } from "./icons.js";
 import { citeAllHtml } from "./list.js";
 import { projectTitle } from "./projects.js";
+import { count } from "./words.js";
 
 // What a project's list can show. The first four always; the others when there is something in them.
 const FILTERS = [["all", "All"], ["queued", "Queued"], ["unread", "Unread"], ["read", "Read"],
@@ -47,19 +48,16 @@ export async function handleWorkspaceAction(action, state, hooks) {
   } else if (action === "bibtex") {
     copyText(
       get(`/api/collections/bibtex?name=${encodeURIComponent(name)}`).then((d) => d.bibtex ?? ""),
-      `copied BibTeX for #${name}`
+      `Copied BibTeX for ${name}.`
     );
   } else if (action === "append-bib") {
-    say(`appending #${name} to its .bib …`, 0);
+    say(`Adding ${name} to its .bib …`, 0);
     const res = await post("/api/collections/append-bib", { name, work_ids: [] });
-    if (res.detail) { say(res.detail, 9000); return; }
-    const n = res.added?.length ?? 0;
-    const p = res.present?.length ?? 0;
-    say(n ? `appended ${n} new ${n === 1 ? "entry" : "entries"} to ${res.bib_file}${p ? ` (${p} already there)` : ""}`
-          : `all ${p} papers are already in ${res.bib_file}`, 9000);
+    if (res.detail) { sayBad(res.detail); return; }
+    say(addedToBib(res), 9000);
   } else if (action === "folder") {
     const res = await post("/api/collections/open", { name, what: "folder" });
-    if (res.detail) say(res.detail, 8000);
+    if (res.detail) sayBad(res.detail);
   } else if (action === "proxy5") {
     const stubs = (state.collectionAll ?? state.raw ?? []).filter((i) => !i.locations?.length);
     let opened = 0;
@@ -71,6 +69,6 @@ export async function handleWorkspaceAction(action, state, hooks) {
         opened++;
       }
     }
-    say(opened ? `opened ${opened} papers through your library proxy` : "none of these stubs have a DOI or URL yet", 7000);
+    say(opened ? `Opened ${count(opened, "paper")} through your library’s proxy.` : "None of these papers has a DOI or a link yet.", 7000);
   }
 }

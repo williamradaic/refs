@@ -7,7 +7,8 @@
 // The styles read those attributes. A change here is shown at once, saved, and
 // announced on `document` as "refs-pref" with detail { key, value }.
 
-import { post, say } from "./api.js";
+import { post, sayBad } from "./api.js";
+import { APP } from "./brand.js";
 
 const root = document.documentElement;
 const ATTRIBUTE = { theme: "theme", mode: "mode", helper: "helper", cite_style: "citeStyle" };
@@ -30,9 +31,9 @@ let saving = Promise.resolve();
 function save(changes, more = {}) {
   saving = saving.then(async () => {
     const answer = await post("/api/preferences", { changes, ...more });
-    if (answer.error) say(`not saved: ${answer.error}`, 8000);
+    if (answer.error) sayBad(`Not saved: ${answer.error}`);
     return answer;
-  }).catch(() => { say("not saved: refs is not answering", 8000); return { error: "offline" }; });
+  }).catch(() => { sayBad(`Not saved: ${APP} is not answering.`); return { error: "offline" }; });
   return saving;
 }
 

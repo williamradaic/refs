@@ -152,15 +152,34 @@ export function saveLayout() {
 }
 export function applyLayout() {
   const root = document.documentElement.style;
-  root.setProperty("--cols", visibleColumns().map((id) => COLUMNS[id].width === null
-    ? "minmax(160px, 1fr)"
-    // A fixed column ignores any width saved for it earlier.
-    : `${COLUMNS[id].fixed ? COLUMNS[id].width : layout.widths[id] ?? COLUMNS[id].width}px`).join(" "));
+  const ids = visibleColumns(), tight = titleRoom(ids, listWidth) < TITLE_ROOM;
+  root.setProperty("--cols", ids.map((id) => COLUMNS[id].width === null ? "minmax(160px, 1fr)"
+    : `${tight && id === "authors" ? Math.min(widthOf(id), 124) : widthOf(id)}px`).join(" "));
   if (layout.side) root.setProperty("--side-w", `${layout.side}px`);
   if (layout.detail) root.setProperty("--detail-w", `${layout.detail}px`);
 }
-export const visibleColumns = () => layout.order.filter((id) => !layout.hidden.includes(id));
+const widthOf = (id) => (COLUMNS[id].fixed ? COLUMNS[id].width : layout.widths[id] ?? COLUMNS[id].width);
+// In a narrow list, what the title needs less goes first: these leave, in this order (the one
+// you sort by last), until the title has room. They come back with the space.
+const LEAVE_FIRST = ["in_refs", "modified", "added", "read_at", "venue", "abbr"];
+const TITLE_ROOM = 180;
+let listWidth = $("list").clientWidth || Infinity;
+const titleRoom = (ids, width) => width - ids.reduce((sum, id) => sum + (widthOf(id) ?? 0), 0);
+function fitColumns(ids, width, sorted = null) {
+  const leave = LEAVE_FIRST.filter((id) => id !== sorted).concat(LEAVE_FIRST.includes(sorted) ? [sorted] : []);
+  for (const id of leave) {
+    if (titleRoom(ids, width) >= TITLE_ROOM) break;
+    ids = ids.filter((x) => x !== id);
+  }
+  return ids;
+}
+export const visibleColumns = () => fitColumns(layout.order.filter((id) => !layout.hidden.includes(id)), listWidth, layout.sort?.col);
 export let layout = loadLayout();
+new ResizeObserver(() => {
+  const before = visibleColumns().join();
+  listWidth = $("list").clientWidth;
+  if ($("listtop") && visibleColumns().join() !== before) renderList();
+}).observe($("list"));
 
 // --- header: click to sort, drag to reorder, drag the edge to resize ---------------
 
@@ -216,35 +235,21 @@ $("list").addEventListener("drop", (event) => {
   saveLayout(); applyLayout(); renderList();
 });
 
-// --- columns menu: show or hide each column -----------------------------------------
+// --- show or hide a column (the menus) ------------------------------------------------
 
-export function renderColumnMenu() {
-  $("colmenu").innerHTML = layout.order.map((id) => {
-    const shown = !layout.hidden.includes(id);
-    const name = COLUMNS[id].name ?? COLUMNS[id].label.toLowerCase();
-    return `<div data-col="${id}" class="${shown ? "" : "off"}">[${shown ? "x" : " "}] ${esc(name)}</div>`;
-  }).join("");
-}
-$("colbutton").addEventListener("click", (event) => {
-  event.stopPropagation();
-  renderColumnMenu();
-  $("colmenu").hidden = !$("colmenu").hidden;
-});
-$("colmenu").addEventListener("click", (event) => {
-  event.stopPropagation();                       // keep the menu open while toggling
-  const id = event.target.closest("[data-col]")?.dataset.col;
-  if (!id) return;
-  showColumn(id, layout.hidden.includes(id));
-  renderColumnMenu();
-});
 export function showColumn(id, on) {
-  // Never hide the last visible column.
-  if (!on && visibleColumns().length === 1) return;
+  if (!on && visibleColumns().length === 1) return;      // never the last one
   layout.hidden = on ? layout.hidden.filter((x) => x !== id) : [...new Set([...layout.hidden, id])];
   if (layout.sort && layout.hidden.includes(layout.sort.col)) { layout.sort = null; sortItems(); }
   saveLayout(); applyLayout(); renderList();
 }
-document.addEventListener("click", () => { $("colmenu").hidden = true; $("watchpanel").hidden = true; });
+// Which columns show, their order and widths as they came. The sort and the panels' widths stay.
+export function resetColumns() {
+  const { order, hidden } = structuredClone(DEFAULT_LAYOUT);
+  Object.assign(layout, { order, hidden, widths: {} });
+  if (layout.sort && hidden.includes(layout.sort.col)) { layout.sort = null; sortItems(); }
+  saveLayout(); applyLayout(); renderList();
+}
 
 // --- pane dividers -----------------------------------------------------------------
 

@@ -290,7 +290,7 @@ function palettes(f, now) {
 
 const SIDE = [["library", "Library"], ["review", "Triage"], ["pinned", "Pinned"],
   ["project", "Projects"], ["course", "Courses"], ["fields", "Fields"]];
-const COLUMN_NAMES = { rd: "Reading status", st: "Record status", nt: "Notes and highlights", authors: "Authors", year: "Year",
+export const COLUMN_NAMES = { rd: "Reading status", st: "Record status", nt: "Notes and highlights", authors: "Authors", year: "Year",
   title: "Title", abbr: "Journal", venue: "Journal, full name", in: "In", read_at: "Last read", added: "Added",
   in_refs: "Added to refs", modified: "Modified" };
 

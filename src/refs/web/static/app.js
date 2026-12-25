@@ -4,12 +4,14 @@ import { followFolders } from "./js/activity.js";
 import { openAddPaper, wireAdding } from "./js/adding.js";
 import { $ } from "./js/api.js";
 import { applyLayout } from "./js/columns.js";
-import { ICONS } from "./js/icons.js";
 import { search } from "./js/list.js";
+import { useFilter, wireMenus } from "./js/menus.js";
 import { maybeOnboard } from "./js/onboarding.js";
-import { decodeHash } from "./js/router.js";
+import { wirePanels } from "./js/panels.js";
 import { takeOverOldChoices } from "./js/prefs.js";
+import { decodeHash } from "./js/router.js";
 import { openSettings } from "./js/settings.js";
+import { wireShortcuts } from "./js/shortcuts.js";
 import { loadSidebar, markSidebar } from "./js/sidebar.js";
 import { state } from "./js/state.js";
 import { modCtx } from "./js/views.js";
@@ -25,11 +27,12 @@ import "./js/downloads.js";
 import "./js/inbox.js";
 import "./js/searchbar.js";
 import "./js/collections.js";
-import "./js/menus.js";
-import "./js/menubar.js";
 import "./js/keys.js";
 
 wireAdding();
+wireMenus();
+wirePanels();
+wireShortcuts({ useFilter });
 
 // --- start & URL hash routing ------------------------------------------------------------
 
@@ -65,9 +68,6 @@ if (params.get("q")) {
   state.query = params.get("q").trim();
   $("q").value = state.query;
 }
-$("toggle-side").innerHTML = ICONS.side(true);
-$("toggle-detail").innerHTML = ICONS.detail(true);
-$("narrow-menu").innerHTML = ICONS.lines;
 const initialWork = applyHashRoute();
 applyLayout();
 loadSidebar();

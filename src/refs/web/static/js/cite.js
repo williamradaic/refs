@@ -3,6 +3,7 @@
 import { $, copyReference, post } from "./api.js";
 import { pref, setPref } from "./prefs.js";
 import { noticeText, state } from "./state.js";
+import { count } from "./words.js";
 
 export function preferredCitekey(item) {
   if (!item?.citekey) return { key: "", alias: false };
@@ -34,6 +35,13 @@ export function appendBibTarget(item) {
   return null;
 }
 
+// What adding entries to a .bib file did (/api/collections/append-bib).
+export function addedToBib({ added = [], present = [], bib_file }) {
+  const there = present.length && `${count(present.length, "paper")} ${present.length === 1 ? "was" : "were"} there already`;
+  if (added.length) return `Added ${count(added.length, "paper")} to ${bib_file}.${there ? ` ${there}.` : ""}`;
+  return present.length === 1 ? `It is already in ${bib_file}.` : `All ${present.length} papers are already in ${bib_file}.`;
+}
+
 // Citation styles, and the one `c` copies (a setting, prefs.js).
 export const CITE_STYLES = { apa: "APA", chicago: "Chicago", aer: "AER" };
 export let citeStyle = pref("cite_style");
@@ -48,12 +56,12 @@ function drawCiteStyle(style) {
   const box = $("citation");
   if (box && state.currentCitations) box.innerHTML = state.currentCitations[style].html;
 }
-// What a "copied" message starts with (its end can be cut off) when some of those papers were retracted.
+// What a "Copied" message goes on to say when some of those papers were retracted.
 export function retractedNote(ids) {
   const flagged = state.items.filter((i) => ids.includes(i.work_id) && ["retracted", "concern"].includes(i.notices?.[0]?.kind));
   if (!flagged.length) return "";
-  return ids.length === 1 ? `careful, ${noticeText(flagged[0].notices[0])} · `
-    : `careful, ${flagged.length} retracted or doubted · `;
+  return ids.length === 1 ? ` Careful: ${noticeText(flagged[0].notices[0])}.`
+    : ` Careful: ${flagged.length} of them ${flagged.length === 1 ? "is" : "are"} retracted or doubted.`;
 }
 // Copy finished references: { work_ids } or { name } (a collection).
 export function copyCitations(which, style = citeStyle) {
@@ -64,8 +72,8 @@ export function copyCitations(which, style = citeStyle) {
   const status = state.currentWork && state.currentWork.id === ids[0] ? state.currentWork.meta.status : item?.status;
   const unsure = ids.length === 1 && ["needs-review", "extracted", "imported"].includes(status);
   return copyReference(ready ?? post("/api/citations", { style, ...which }), (made) => {
-    const count = made.count ?? 1;
-    return `${retractedNote(ids)}copied ${CITE_STYLES[style]} ${count === 1 ? "citation" : `citations for ${count} papers`}${
-      which.name ? ` in #${which.name}` : ""}${unsure ? " · no registry confirmed this record, so check it" : ""}`;
+    const n = made.count ?? 1;
+    return `Copied ${CITE_STYLES[style]} ${n === 1 ? "citation" : `citations for ${n} papers`}${
+      which.name ? ` in ${which.name}` : ""}.${retractedNote(ids)}${unsure ? " No registry confirmed this record, so check it." : ""}`;
   });
 }

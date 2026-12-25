@@ -1,7 +1,7 @@
 // The questions asked before something is removed, renamed or read again, and what is
 // done about the answer. Menus, keys and buttons all come through here.
 
-import { post } from "./api.js";
+import { get, post } from "./api.js";
 import { ask, askText } from "./ask.js";
 import { APP } from "./brand.js";
 import { search } from "./list.js";
@@ -22,9 +22,13 @@ export function byline(item) {
 
 // --- papers -------------------------------------------------------------------------------
 
-// `items`: rows of the list, or a paper's record. The PDFs go to the Trash, never further.
-export async function removePapers(items) {
-  const papers = items.filter((i) => i?.work_id);
+// Takes papers out of the library, by id. Their PDFs go to the Trash, never further.
+export async function removePapers(ids) {
+  const rows = [...state.items, ...state.marked.values()];
+  const papers = await Promise.all(ids.map(async (id) => {
+    const { appendices = [] } = await get(`/api/work/${id}`);
+    return { ...rows.find((row) => row.work_id === id), work_id: id, extras: appendices.length };
+  }));
   if (!papers.length) return false;
   const one = papers.length === 1 && papers[0];
   const files = papers.reduce((n, i) => n + (i.locations?.length ?? 0) + (i.extras ?? 0), 0);

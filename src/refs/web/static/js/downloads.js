@@ -2,7 +2,8 @@
 
 import { blockedHtml } from "./access.js";
 import { follow } from "./adding.js";
-import { $, esc, get, say } from "./api.js";
+import { $, esc, get, say, sayBad } from "./api.js";
+import { APP } from "./brand.js";
 import { dayShort } from "./columns.js";
 import { openFolderPicker } from "./pickers.js";
 import { trashFromDownloads } from "./questions.js";
@@ -10,6 +11,7 @@ import { barHtml, listToken, search } from "./list.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { aiCost } from "./activity.js";
+import { sentence } from "./words.js";
 
 // --- review: PDFs in Downloads ----------------------------------------------------------
 
@@ -117,7 +119,7 @@ export function dlCount() {
 
 export async function takeDownloads(where) {
   const names = [...state.picked];
-  if (!names.length) { say("Tick the PDFs to take in first"); return; }
+  if (!names.length) { say("Tick the PDFs to take in first."); return; }
   if (where === "folder") {
     const copy = state.dlMode === "copy";
     openFolderPicker({ title: `${copy ? "Copy" : "Move"} ${names.length === 1 ? "this PDF" : `${names.length} PDFs`} to folder`,
@@ -130,22 +132,22 @@ export async function takeDownloads(where) {
 
 async function sendDownloads(names, folder, create) {
   const copying = state.dlMode === "copy";
-  say(`${copying ? "Copying" : "Moving"} ${names.length} PDFs…`, 0);
+  say(`${copying ? "Copying" : "Moving"} ${names.length} PDFs …`, 0);
   const response = await fetch("/api/downloads/take", { method: "POST",
     headers: { "Content-Type": "application/json", "X-Refs": "1" },
     body: JSON.stringify({ names, folder, create, mode: state.dlMode, queue: state.dlQueue,
                            collections: (state.dlInto ?? "").split(/[\s,]+/).map((w) => w.replace(/^#/, "")).filter(Boolean) }) });
   const result = await response.json();
-  if (!response.ok) { say(result.detail ?? "Could not take them in", 9000); return; }
+  if (!response.ok) { sayBad(result.detail ?? "Could not take them in."); return; }
   state.picked.clear();
   const { taken, known, refused } = result;
   const parts = [];
   if (taken.length) parts.push(`${copying ? "Copied" : "Moved"} ${taken.length} into ${result.folder}`);
-  if (known.length) parts.push(`${known.length} already in refs (left in Downloads)`);
+  if (known.length) parts.push(`${known.length} already in ${APP} (left in Downloads)`);
   if (refused.length) parts.push(`${refused.length} not taken (${refused[0].name}: ${refused[0].why})`);
   search();                                   // the list without what left
-  if (!result.job) { say(parts.join("; ") || "Nothing taken in", 12000); loadSidebar(); return; }
-  say(parts.join("; ") + ". Reading…", 0);
+  if (!result.job) { say(sentence(parts.join("; ")) || "Nothing taken in.", 12000); loadSidebar(); return; }
+  say(`${parts.join("; ")}. Reading …`, 0);
   await follow(Promise.resolve({ job: result.job }), taken.length === 1 ? taken[0].to.split("/").pop()
     : `${taken.length} PDFs`);
 }
@@ -160,8 +162,8 @@ export async function trashDownloads(which) {
   const response = await fetch("/api/downloads/trash", { method: "POST",
     headers: { "Content-Type": "application/json", "X-Refs": "1" }, body: JSON.stringify({ names }) });
   const result = await response.json();
-  if (!response.ok) { say(result.detail ?? "Could not move them to the Trash", 9000); return; }
+  if (!response.ok) { sayBad(result.detail ?? "Could not move them to the Trash."); return; }
   const left = result.refused.length ? `; ${result.refused.length} kept (${result.refused[0].name}: ${result.refused[0].why})` : "";
-  say(`Moved ${result.trashed.length} to the Trash${left}`, 9000);
+  say(`Moved ${result.trashed.length} to the Trash${left}.`, 9000);
   search();
 }

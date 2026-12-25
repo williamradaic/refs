@@ -3,6 +3,8 @@
 // Two can be up at once: the last thing that happened, and a notice that stays
 // until it is dealt with (say, new PDFs waiting to be read).
 
+import { sentence } from "./words.js";
+
 const TONES = ["ok", "warn", "bad", "dim"];
 let timer = null;
 
@@ -55,7 +57,7 @@ export function say(text, ms = 4000, { tone = "ok", actions = [] } = {}) {
   later();
 }
 
-export const sayBad = (text, actions = []) => say(text, 9000, { tone: "bad", actions });
+export const sayBad = (text, actions = []) => say(sentence(text), 9000, { tone: "bad", actions });
 export const sayBusy = (text) => say(text, 0, { tone: "dim" });
 
 // The notice: drawn again only when it changes, so a button is never

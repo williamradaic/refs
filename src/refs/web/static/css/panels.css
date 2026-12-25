@@ -1,1 +1,43 @@
-/* Hidden sidebars and narrow windows. */
+/* Hidden side panels and narrow windows. js/panels.js keeps three attributes on <html>:
+   data-window = wide | medium | small, and data-side and data-detail = shown | hidden | over. */
+
+/* A hidden panel takes its divider with it, and the list fills the space. */
+[data-side="hidden"] #side, [data-side="hidden"] .split[data-pane="side"],
+[data-detail="hidden"] #detail, [data-detail="hidden"] .split[data-pane="detail"],
+[data-side="over"] .split[data-pane="side"], [data-detail="over"] .split[data-pane="detail"] { display: none; }
+main { grid-template-columns: var(--side-col, var(--side-w, 200px) 8px) minmax(0, 1fr) var(--detail-col, 8px var(--detail-w, 360px)); }
+[data-side="hidden"], [data-side="over"] { --side-col: ; }
+[data-detail="hidden"], [data-detail="over"] { --detail-col: ; }
+/* The name and the panel's button stay together when there is no sidebar above which to spread them. */
+[data-side="hidden"] .brandbox { width: auto; min-width: 0; gap: 12px; }
+
+:is(#side, #detail)[tabindex]:focus-visible { outline: 0; }
+
+/* The details, over the list. */
+[data-detail="over"] #detail {
+  position: absolute; z-index: 20; top: 0; right: 8px; bottom: 0;
+  width: min(var(--detail-w, 360px), calc(100% - 16px)); outline: 0; box-shadow: var(--popsh);
+}
+[data-detail="over"] #detail > :first-child { margin-right: 48px; }          /* room for the button */
+#closedetail { display: none; }
+[data-detail="over"] #closedetail { display: inline-flex; position: absolute; z-index: 21; top: 12px; right: 24px; height: 22px;
+  padding: 0 7px; font: 500 11px/16px var(--mono); }
+
+/* What gives way when there is less room: the footer's count, and "5 of 10 read" beside its bar. */
+[data-window="medium"] footer .count { display: none; }
+#list { container: list / inline-size; }
+@container list (max-width: 760px) { .listbar .pprog { font-size: 0; } }
+
+/* A small window: the list alone, and one button for the sidebar and the menus. */
+#narrow-menu, #panelshade { display: none; }
+[data-window="small"] #narrow-menu { display: grid; }
+[data-window="small"] :is(#toggle-side, #toggle-detail, #qkey), [data-window="small"] :is(.menubar, header .menuwrap) { display: none; }
+[data-window="small"] .brandbox { width: auto; min-width: 0; padding-left: 0; }
+[data-window="small"] #addbutton .rest { display: none; }
+[data-window="small"] .keys .more { display: none; }
+[data-window="small"] body > header { gap: 8px; }
+
+[data-window="small"][data-side="over"] #panelshade { display: block; position: fixed; z-index: 30; inset: 0; background: var(--veil); }
+[data-window="small"][data-side="over"] :is(.menubar, #side) { position: fixed; z-index: 31; left: 0; width: min(340px, 100vw - 40px); background: var(--ground); }
+[data-window="small"][data-side="over"] .menubar { display: flex; align-items: center; top: 0; height: 42px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+[data-window="small"][data-side="over"] #side { top: 42px; bottom: 0; padding: 0 8px 16px; outline: 0; box-shadow: var(--popsh); clip-path: inset(0 -40px 0 0); }

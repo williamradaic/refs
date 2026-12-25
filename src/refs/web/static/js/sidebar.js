@@ -1,11 +1,10 @@
 // The sidebar: its sections, and moving, pinning, hiding and folding what is in them.
 
-import { $, esc, get, post, say, termRank } from "./api.js";
-import { renderNewCollection } from "./collections.js";
+import { $, esc, get, post, say, sayBad, termRank } from "./api.js";
 import { ICONS, MARKS } from "./icons.js";
 import { drawKeys } from "./keys.js";
 import { search } from "./list.js";
-import { projectIcon, repaintLooks } from "./projects.js";
+import { openProject, projectIcon, repaintLooks } from "./projects.js";
 import { openSettings } from "./settings.js";
 import { state } from "./state.js";
 
@@ -293,7 +292,7 @@ export function markSidebar() {
 
 $("side").addEventListener("click", (event) => {
   const plus = event.target.closest("button[data-newcoll]");
-  if (plus) { renderNewCollection(plus.dataset.newcoll); return; }
+  if (plus) { openProject({ kind: plus.dataset.newcoll }); return; }
   const heading = event.target.closest(".label[data-section]");
   if (heading) { foldSection(heading.dataset.section); return; }
   const el = event.target.closest(".nav");
@@ -302,7 +301,7 @@ $("side").addEventListener("click", (event) => {
     openSettings(el.dataset.view === "sidebar" ? "show" : null);
     return;
   }
-  if (el.dataset.newcoll) { renderNewCollection(el.dataset.newcoll); return; }
+  if (el.dataset.newcoll) { openProject({ kind: el.dataset.newcoll }); return; }
   if (el.dataset.showHidden) {
     state.showHidden[el.dataset.showHidden] = !state.showHidden[el.dataset.showHidden];
     drawSidebar();
@@ -386,7 +385,7 @@ async function arrangeIn(group, names) {
   state.side.sort[group] = "custom";
   saveSide();
   const answer = await post("/api/collections/arrange", { names, field });
-  if (answer.detail) { say(answer.detail, 8000); loadSidebar(); return; }
+  if (answer.detail) { sayBad(answer.detail); loadSidebar(); return; }
   state.collectionList = null;
 }
 
@@ -395,10 +394,10 @@ export async function hideCollections(names, hidden = true) {
   for (const n of names) if (state.collectionInfo[n]) state.collectionInfo[n].hidden = hidden;
   saveSide();
   const answer = await post("/api/collections/hide", { names, hidden });
-  if (answer.detail) { say(answer.detail, 8000); loadSidebar(); return; }
+  if (answer.detail) { sayBad(answer.detail); loadSidebar(); return; }
   state.collectionList = null;
-  const what = names.length === 1 ? `#${names[0]}` : `${names.length} collections`;
-  say(hidden ? `hid ${what} (still found by #name)` : `${what} back in the sidebar`, 8000);
+  const what = names.length === 1 ? names[0] : `${names.length} projects and courses`;
+  say(hidden ? `Hid ${what}. Searching for #name still finds ${names.length === 1 ? "it" : "them"}.` : `${what} ${names.length === 1 ? "is" : "are"} back in the sidebar.`, 8000);
 }
 
 export async function pinCollections(names, pinned = true) {
@@ -411,9 +410,9 @@ export async function pinCollections(names, pinned = true) {
   }
   saveSide();
   const answer = await post("/api/collections/pin", { names, pinned });
-  if (answer.detail) { say(answer.detail, 8000); loadSidebar(); return; }
-  const what = names.length === 1 ? `#${names[0]}` : `${names.length} collections`;
-  say(pinned ? `pinned ${what}` : `unpinned ${what}`);
+  if (answer.detail) { sayBad(answer.detail); loadSidebar(); return; }
+  const what = names.length === 1 ? names[0] : `${names.length} projects and courses`;
+  say(`${pinned ? "Pinned" : "Unpinned"} ${what}.`);
 }
 
 export function foldSection(key, folded = !state.side.folded[key]) {
@@ -426,6 +425,6 @@ export function hideSection(key, hidden = true, quietly = false) {
   if (KEEP_SECTIONS.has(key)) return;
   state.side.hidden = hidden ? [...new Set([...state.side.hidden, key])] : state.side.hidden.filter((k) => k !== key);
   saveSide();
-  if (hidden && !quietly) say(`hid ${sectionTitle(key)} (Settings, Sidebar and list, shows it again)`, 8000);
+  if (hidden && !quietly) say(`Hid ${sectionTitle(key)}. Settings, under Sidebar and list, shows it again.`, 8000);
 }
 export const sectionTitle = (key) => state.sideSections?.find((s) => s.key === key)?.title ?? key;
