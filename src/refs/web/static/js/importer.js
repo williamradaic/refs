@@ -1,4 +1,4 @@
-// Resilient 3-stage batch import (.bib, DOI/URL lists, or plain-text syllabi).
+// Resilient 3-stage batch import (.bib, RIS, DOI/URL lists, or plain-text syllabi).
 
 import { $, esc, post, say } from "./api.js";
 
@@ -21,6 +21,24 @@ export function openImportView(prefillCollection = "", ctx) {
   ctx.state.view = "import";
   ctx.markSidebar();
   ctx.search();
+}
+
+// Not every program writes UTF-8: older exports are in the Windows character set.
+async function fileText(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const utf16 = { "255,254": "utf-16le", "254,255": "utf-16be" }[bytes.slice(0, 2).join()];
+  if (utf16) return new TextDecoder(utf16).decode(bytes);
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch { return new TextDecoder("windows-1252").decode(bytes); }
+}
+
+// A .bib or .ris file dropped on the page: the import view with its text in it.
+export async function openImportFile(file, collection, ctx) {
+  imp.text = await fileText(file);
+  imp.preview = null;
+  imp.picked.clear();
+  openImportView(collection, ctx);
+  say(`${file.name}: press "preview & match" to go on`, 8000);
 }
 
 export async function showImport(token, ctx) {
@@ -48,9 +66,9 @@ function troubleHtml(prev) {
 function drawImport(ctx) {
   const prev = imp.preview;
   let html = `<div class="impwrap">
-    <div class="label" style="margin-top:8px">Batch import (.bib · DOIs/URLs · syllabus)</div>
+    <div class="label" style="margin-top:8px">Batch import (.bib · .ris · DOIs/URLs · syllabus)</div>
     <textarea id="imp-text" class="note imp-area" spellcheck="false"
-      placeholder="Paste a .bib file, one DOI/URL/arXiv/NBER id per line, or a syllabus reading list (drop a .bib file anywhere in this box)…">${esc(imp.text)}</textarea>
+      placeholder="Paste a .bib or RIS file, one DOI/URL/arXiv/NBER id per line, or a syllabus reading list (or drop a .bib or .ris file anywhere on this page)…">${esc(imp.text)}</textarea>
     <div class="dlopts" style="margin-top:8px">
       <label>into #<input id="imp-coll" class="imp-inline" value="${esc(imp.collection)}" placeholder="e.g. 220a or bets" spellcheck="false"></label>
       <label><input type="checkbox" id="imp-queue"${imp.queue ? " checked" : ""}> add to queue</label>
@@ -59,7 +77,7 @@ function drawImport(ctx) {
     </div>
     <div class="acts" style="margin-top:10px">
       <button class="act" data-imp="preview"${imp.busy ? " disabled" : ""}>${imp.busy ? "resolving …" : "preview & match"}</button>
-      <label class="act" style="cursor:pointer">load .bib file…<input type="file" id="imp-file" accept=".bib,.txt,.md" hidden></label>
+      <label class="act" style="cursor:pointer">load .bib or .ris file…<input type="file" id="imp-file" accept=".bib,.ris,.txt,.md" hidden></label>
       ${prev ? `<button class="act" data-imp="clear">clear preview</button>` : ""}
     </div>`;
 
@@ -98,7 +116,7 @@ function drawImport(ctx) {
 
   $("detail").innerHTML = `<div class="label">How resilient import works</div>
     <p>1. <b>Preview & match</b> checks your library first so existing papers are simply tagged into your collection—zero duplicates.</p>
-    <p class="where" style="margin-top:8px">2. New papers are added immediately, under the citation keys of your .bib file, so your <code>\\cite</code> commands keep working. Those that match a Crossref, OpenAlex or arXiv record are <b>■ verified</b>; the others stay as your file has them, <b>◆ imported</b>. Only reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct PDF links) download in the background.</p>
+    <p class="where" style="margin-top:8px">2. New papers are added immediately, under the citation keys of your file, so your <code>\\cite</code> commands keep working. Those that match a Crossref, OpenAlex or arXiv record are <b>■ verified</b>; the others stay as your file has them, <b>◆ imported</b>. Only reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct PDF links) download in the background.</p>
     <p class="where" style="margin-top:8px">3. Paywalled papers become clean <b>no pdf</b> stubs in the collection—open that filter afterwards and use <b>open next 5 via proxy</b> + your bookmarklet to grab them reliably through your browser.</p>`;
 }
 
@@ -115,7 +133,7 @@ export function wireImportEvents(ctx) {
     else if (el.id === "imp-llm") imp.useLlm = el.checked;
     else if (el.id === "imp-oa") imp.downloadOa = el.checked;
     else if (el.id === "imp-file" && el.files?.[0]) {
-      imp.text = await el.files[0].text();
+      imp.text = await fileText(el.files[0]);
       drawImport(ctx);
     } else if (el.dataset.impIdx !== undefined) {
       const idx = Number(el.dataset.impIdx);
@@ -136,7 +154,7 @@ export function wireImportEvents(ctx) {
     }
     if (act === "none") { imp.picked.clear(); drawImport(ctx); return; }
     if (act === "preview") {
-      if (!imp.text.trim()) { say("paste a .bib, DOIs/URLs, or a reading list first"); return; }
+      if (!imp.text.trim()) { say("paste a .bib or RIS file, DOIs/URLs, or a reading list first"); return; }
       imp.busy = true; drawImport(ctx);
       say("reconciling against your library and registries …", 0);
       try {

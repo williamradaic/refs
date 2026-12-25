@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <!-- refs favicon: "r/" in JetBrains Mono Bold, outlined to paths (a favicon
-       cannot load web fonts). Colours from app.css: dark-theme bg, light-theme
+       cannot load web fonts). Colours from css/tokens.css: dark-theme bg, light-theme
        bg as the white, dark-theme accent for the slash. -->
   <rect width="64" height="64" rx="12" fill="#101211"/>
   <!-- Each glyph is scaled on its own (font units, y up, 1000/em, flipped):

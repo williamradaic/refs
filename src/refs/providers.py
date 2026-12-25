@@ -95,11 +95,20 @@ PROVIDERS = {p.id: p for p in [
         url="https://generativelanguage.googleapis.com/v1beta/openai"),
     Provider(
         "openrouter", "OpenRouter (open-weights models and others)", "OpenRouter", "OpenRouter",
-        "google/gemma-4-26b-a4b-it",
+        "thinkingmachines/inkling-2-mini",
         "OPENROUTER_API_KEY", "https://openrouter.ai/settings/keys", "sk-or-",
         unlisted=Price(10.0, 50.0, 1.0),
-        prices={"google/gemma-4-26b-a4b-it": Price(0.075, 0.30, 0.075),
+        # Tried in December 2026 with `refs compare` and one search each. Inkling and Qwen
+        # read 20 of 20 papers in 3 seconds each, at $0.35 and $0.28 per 1,000; Inkling also
+        # found the papers searched for, Qwen none. Models with a lower list price (gpt-oss-20b,
+        # Nemotron Lightning, Solar Mini) cost more, by writing or thinking more, or failed.
+        prices={"thinkingmachines/inkling-2-mini": Price(0.06, 0.24, 0.06),
                 "qwen/qwen4-35b-a3b": Price(0.04, 0.30, 0.04),
+                "mistralai/mistral-5-nano": Price(0.0525, 0.15, 0.0525),
+                "mistralai/mistral-5-flash": Price(0.105, 0.30, 0.105),
+                "deepseek/deepseek-v4.1-flash-1214": Price(0.15, 0.60, 0.15),
+                "google/gemma-4-26b-a4b-it": Price(0.075, 0.30, 0.075),
+                "google/gemini-3.5-flash-lite": Price(0.30, 2.50, 0.03),
                 "qwen/qwen3.8-27b": Price(0.06, 2.0, 0.06)},
         url="https://openrouter.ai/api/v1"),
 ]}
@@ -354,6 +363,9 @@ def _explain(provider: Provider, status: int, error: dict) -> str:
                 else f"a spending limit set at {provider.company} is reached")
     if status == 429:
         return f"{provider.company}'s rate limit is reached"
+    if status == 403 and provider.id == "openrouter" and "terms of service" in said.lower():
+        # Seen for Gemini, December 2026: the key and the model are fine, every request is refused.
+        return "OpenRouter does not let this account use this model (its provider's terms of service); try another"
     return f"{provider.company} answered {status}: {said or 'no reason given'}"
 
 

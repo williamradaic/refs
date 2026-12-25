@@ -3,12 +3,14 @@ PDF highlights, Obsidian sync/backlinks, WP->published updates, and resilient ba
 
 import dataclasses
 import json
+import re
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from refs import batch, bib, collection, config, highlights, index, notes, reading, resolve, scan, updates, works
+from refs import web
 from refs.web.app import create_app
 
 import pdfs
@@ -381,9 +383,12 @@ def test_web_api_endpoints_and_es_modules(env):
     hdr = {"X-Refs": "1"}
 
     # Static ES modules all serve 200
-    for asset in ("/", "/static/app.js", "/static/js/api.js", "/static/js/router.js",
-                  "/static/js/workspace.js", "/static/js/updates.js", "/static/js/importer.js",
-                  "/static/js/settings.js", "/static/js/onboarding.js", "/static/js/detail_extras.js"):
+    static = Path(web.app.__file__).parent / "static"
+    files = [f"/static/{p.relative_to(static).as_posix()}" for p in static.rglob("*") if p.is_file()]
+    page = (static / "index.html").read_text()
+    linked = re.findall(r'(?:href|src)="(/static/[^"]+)"', page)
+    assert set(linked) <= set(files) and "http" not in page          # nothing from the network
+    for asset in ("/", *files):
         assert client.get(asset).status_code == 200
 
     # 4-state reading + re-read log + queue intent

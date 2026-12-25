@@ -82,7 +82,7 @@ def test_library_candidates_and_starting_without_dropbox(tmp_path, monkeypatch):
 
 
 def test_init_in_the_terminal(library, monkeypatch, capsys):
-    answers = iter(["1", "Research Classes", "", "", "", "", "none", "n"])
+    answers = iter(["1", "Research Classes", "", "", "", "", "none", "8", "n"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     monkeypatch.setattr("refs.settings.api_key_status", lambda cfg: "set")
     assert cli.main(["init"]) == 0
@@ -91,6 +91,7 @@ def test_init_in_the_terminal(library, monkeypatch, capsys):
     assert (library / "papers-dump").is_dir()
     assert cfg.no_llm == ["Research/referee"] and cfg.auto_process == "none"
     assert cfg.contexts == ["Classes/{term}/{course}"] and cfg.notes_folder is None
+    assert cfg.fields[0] == "political history" and "archival research" in cfg.methods     # subject 8
     assert "background service was left alone" in capsys.readouterr().out
     # Set up now: init says so instead of asking again.
     assert cli.main(["init"]) == 0
@@ -98,12 +99,13 @@ def test_init_in_the_terminal(library, monkeypatch, capsys):
 
 
 def test_init_suggests_a_folder_for_notes(library, monkeypatch):
-    answers = iter(["1", "Research", "", "", "", "", "", "n"])          # Enter: the suggestion
+    answers = iter(["1", "Research", "", "", "", "", "", "", "n"])      # Enter: the suggestion
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     monkeypatch.setattr("refs.settings.api_key_status", lambda cfg: "set")
     assert cli.main(["init"]) == 0
     assert config.load().notes_folder == library / "paper-notes"
     assert (library / "paper-notes").is_dir()
+    assert "fields" not in config.config_path().read_text()             # economics, the default
 
 
 def test_page_api_for_the_first_run(library):

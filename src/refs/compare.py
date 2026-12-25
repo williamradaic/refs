@@ -61,7 +61,8 @@ def _one(cfg: Config, api, choice: providers.Choice, effort: str, info, topics: 
     started = time.monotonic()
     try:
         reading, usage = llm.read(api, choice, effort=effort, text=info.text if info.has_text else None,
-                                  image_png=info.first_page_png, pages=info.pages, known_topics=topics)
+                                  image_png=info.first_page_png, pages=info.pages, known_topics=topics,
+                                  fields=cfg.fields, methods=cfg.methods)
     except (llm.ReadingError, llm.ServiceError) as error:
         return None, getattr(error, "usage", {}), time.monotonic() - started, str(error)
     return reading, usage, time.monotonic() - started, ""

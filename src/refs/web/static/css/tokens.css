@@ -1,0 +1,225 @@
+/* The colors of the four themes, in light and dark, and the type.
+   Generated once from the approved drawings; edit it by hand from here on.
+
+   <html data-theme="paper-orange | paper-blue | bondi | harbor" data-mode="auto | light | dark">
+   The mode sets `color-scheme`, and light-dark() picks the value for it, so any element can
+   carry its own data-theme and data-mode (the theme cards in settings do).
+   What each color is for is in docs/interface.md. Small text needs 4.5:1 against what is
+   behind it: --fg, --dim, --bad, --ok and --warn have it, --ink does not in every theme. */
+
+:root, [data-mode="auto"] { color-scheme: light dark; }
+[data-mode="light"] { color-scheme: light; }
+[data-mode="dark"] { color-scheme: dark; }
+
+/* Paper orange */
+:root, [data-theme="paper-orange"] {
+  --ground: light-dark(#ede7da, #110f0c);
+  --panel: light-dark(#fdfbf6, #1a1713);
+  --line: light-dark(#e2d9c7, #302a22);
+  --edge: light-dark(#cfc4ad, #4b4336);
+  --fg: light-dark(#1f1b16, #f1ebdf);
+  --dim: light-dark(#5f5648, #b0a695);
+  --ink: light-dark(#f08419, #f59d48);
+  --inkedge: light-dark(#cf6c0e, #f59d48);
+  --onink: #2a1502;
+  --sel: light-dark(#fcdaab, #6b3d12);
+  --selfg: light-dark(#1f1b16, #ffffff);
+  --side: light-dark(#e0d7c4, #2b251d);
+  --well: light-dark(#e4dccb, #29241d);
+  --soft: light-dark(#f3ede0, #251f19);
+  --key: light-dark(#fffefb, #342e26);
+  --keyhot: light-dark(#f7f2e7, #40392f);
+  --key1: light-dark(#fffefb, #3e3831);
+  --key2: light-dark(#f7f2e8, #342e26);
+  --keyhi: light-dark(#ffffff, #4c4740);
+  --keylo: light-dark(#ede8dd, #29241e);
+  --headbg: light-dark(#f9f5ed, #1e1b17);
+  --headtick: light-dark(#e7e0d0, #302a22);
+  --grip: light-dark(#b3a894, #645c4e);
+  --griplit: light-dark(#faf9f6, #1f1d1b);
+  --pop: light-dark(#fffefb, #282521);
+  --bad: light-dark(#b3261e, #ff9d8f);
+  --ok: light-dark(#2c7d2f, #86d56c);
+  --warn: light-dark(#8a5a00, #eab765);
+  --dangerbg: light-dark(#b3261e, #ff9d8f);
+  --dangerfg: light-dark(#ffffff, #3a0d08);
+  --mbg: light-dark(#faf7ef, #29241d);
+  --mhi: light-dark(#fffefb, #342f28);
+  --mlo: light-dark(#efeadd, #231f19);
+  --msep: light-dark(#e2d9c7, #3c3831);
+  --mhot: light-dark(#f8c07f, #8e5520);
+  --mhotfg: light-dark(#1f1b16, #ffffff);
+  --mbad: light-dark(#f6d5cf, #5c2822);
+  --mbadfg: light-dark(#8a1c14, #ffd6cf);
+}
+
+/* Paper blue */
+[data-theme="paper-blue"] {
+  --ground: light-dark(#ede7da, #110f0c);
+  --panel: light-dark(#fdfbf6, #1a1713);
+  --line: light-dark(#e2d9c7, #302a22);
+  --edge: light-dark(#cfc4ad, #4b4336);
+  --fg: light-dark(#1f1b16, #f1ebdf);
+  --dim: light-dark(#5f5648, #b0a695);
+  --ink: light-dark(#0b75bd, #2a9cec);
+  --inkedge: light-dark(#0b75bd, #2a9cec);
+  --onink: light-dark(#ffffff, #03162a);
+  --sel: light-dark(#c8e5f7, #154d77);
+  --selfg: light-dark(#1f1b16, #ffffff);
+  --side: light-dark(#e0d7c4, #2b251d);
+  --well: light-dark(#e4dccb, #29241d);
+  --soft: light-dark(#f3ede0, #251f19);
+  --key: light-dark(#fffefb, #342e26);
+  --keyhot: light-dark(#f7f2e7, #40392f);
+  --key1: light-dark(#fffefb, #3e3831);
+  --key2: light-dark(#f7f2e8, #342e26);
+  --keyhi: light-dark(#ffffff, #4c4740);
+  --keylo: light-dark(#ede8dd, #29241e);
+  --headbg: light-dark(#f9f5ed, #1e1b17);
+  --headtick: light-dark(#e7e0d0, #302a22);
+  --grip: light-dark(#b3a894, #645c4e);
+  --griplit: light-dark(#faf9f6, #1f1d1b);
+  --pop: light-dark(#fffefb, #282521);
+  --bad: light-dark(#b3261e, #ff9d8f);
+  --ok: light-dark(#2c7d2f, #86d56c);
+  --warn: light-dark(#8a5a00, #eab765);
+  --dangerbg: light-dark(#b3261e, #ff9d8f);
+  --dangerfg: light-dark(#ffffff, #3a0d08);
+  --mbg: light-dark(#faf7ef, #29241d);
+  --mhi: light-dark(#fffefb, #342f28);
+  --mlo: light-dark(#efeadd, #231f19);
+  --msep: light-dark(#e2d9c7, #3c3831);
+  --mhot: light-dark(#a2cfeb, #1a6194);
+  --mhotfg: light-dark(#1f1b16, #ffffff);
+  --mbad: light-dark(#f6d5cf, #5c2822);
+  --mbadfg: light-dark(#8a1c14, #ffd6cf);
+}
+
+/* Bondi */
+[data-theme="bondi"] {
+  --ground: light-dark(#cfe4e6, #0b0f10);
+  --panel: light-dark(#fbfeff, #14191b);
+  --line: light-dark(#b9d3d7, #252c2f);
+  --edge: light-dark(#86b0b6, #3f494c);
+  --fg: light-dark(#07282e, #edeeec);
+  --dim: light-dark(#2f535a, #a5adae);
+  --ink: light-dark(#006b84, #4fc9d2);
+  --inkedge: light-dark(#006b84, #4fc9d2);
+  --onink: light-dark(#ffffff, #02262b);
+  --sel: light-dark(#ffb761, #0f4b56);
+  --selfg: light-dark(#2b1500, #ffffff);
+  --side: light-dark(#b4d6da, #0f3a42);
+  --well: light-dark(#bbd8dc, #20272a);
+  --soft: light-dark(#e4f4f6, #20272a);
+  --key: light-dark(#ffffff, #282f32);
+  --keyhot: light-dark(#edf8f9, #333b3f);
+  --key1: light-dark(#ffffff, #33393c);
+  --key2: light-dark(#ecf7f9, #282f32);
+  --keyhi: light-dark(#ffffff, #42484b);
+  --keylo: light-dark(#d1e1e3, #1f2527);
+  --headbg: light-dark(#f2fafb, #181d1f);
+  --headtick: light-dark(#c6dcdf, #252c2f);
+  --grip: light-dark(#70999f, #586264);
+  --griplit: light-dark(#f3f8f9, #1a1d1e);
+  --pop: light-dark(#ffffff, #222729);
+  --bad: light-dark(#b3261e, #ff9d8f);
+  --ok: light-dark(#2c7d2f, #86d56c);
+  --warn: light-dark(#8a5a00, #eab765);
+  --dangerbg: light-dark(#b3261e, #ff9d8f);
+  --dangerfg: light-dark(#ffffff, #3a0d08);
+  --mbg: light-dark(#f4fbfc, #20272a);
+  --mhi: light-dark(#ffffff, #2b3235);
+  --mlo: light-dark(#d9e9eb, #1b2124);
+  --msep: light-dark(#b9d3d7, #343a3d);
+  --mhot: light-dark(#b0d2da, #1f6a75);
+  --mhotfg: light-dark(#07282e, #ffffff);
+  --mbad: light-dark(#f6d5cf, #5c2822);
+  --mbadfg: light-dark(#8a1c14, #ffd6cf);
+}
+
+/* Harbor */
+[data-theme="harbor"] {
+  --ground: light-dark(#f3f5f7, #0d1117);
+  --panel: light-dark(#ffffff, #151b23);
+  --line: light-dark(#d1d9e0, #2a313a);
+  --edge: light-dark(#bcc6cf, #3d444d);
+  --fg: light-dark(#1f2328, #f0f6fc);
+  --dim: light-dark(#56606a, #9198a1);
+  --ink: light-dark(#1f6288, #82bce0);
+  --inkedge: light-dark(#1f6288, #82bce0);
+  --onink: light-dark(#ffffff, #061e2e);
+  --sel: light-dark(#cee1ef, #1d4563);
+  --selfg: light-dark(#1f2328, #ffffff);
+  --side: light-dark(#dde4e9, #212830);
+  --well: light-dark(#e3e8ed, #212830);
+  --soft: light-dark(#f0f4f6, #1c232c);
+  --key: light-dark(#ffffff, #262c36);
+  --keyhot: light-dark(#f3f5f8, #2f3742);
+  --key1: light-dark(#ffffff, #313740);
+  --key2: light-dark(#f4f7f9, #262c36);
+  --keyhi: light-dark(#ffffff, #40454e);
+  --keylo: light-dark(#e6e9ed, #1e222a);
+  --headbg: light-dark(#f9fbfb, #191f27);
+  --headtick: light-dark(#dae1e6, #2a313a);
+  --grip: light-dark(#a2acb6, #525962);
+  --griplit: light-dark(#fcfcfd, #1c1f25);
+  --pop: light-dark(#ffffff, #232930);
+  --bad: light-dark(#b3261e, #ff9d8f);
+  --ok: light-dark(#2c7d2f, #86d56c);
+  --warn: light-dark(#8a5a00, #eab765);
+  --dangerbg: light-dark(#b3261e, #ff9d8f);
+  --dangerfg: light-dark(#ffffff, #3a0d08);
+  --mbg: light-dark(#fafcfc, #212830);
+  --mhi: light-dark(#ffffff, #2c333a);
+  --mlo: light-dark(#e8ecef, #1c2229);
+  --msep: light-dark(#d1d9e0, #353b43);
+  --mhot: light-dark(#abc8da, #366382);
+  --mhotfg: light-dark(#1f2328, #ffffff);
+  --mbad: light-dark(#f6d5cf, #5c2822);
+  --mbadfg: light-dark(#8a1c14, #ffd6cf);
+}
+
+/* The same in every theme. */
+:root, [data-theme] {
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --sans: "Instrument Sans", system-ui, -apple-system, sans-serif;
+  --shade: light-dark(rgba(60, 50, 30, .06), rgba(0, 0, 0, .25));      /* under a button */
+  --inset: light-dark(rgba(60, 50, 30, .075), rgba(0, 0, 0, .22));     /* inside a field or a groove */
+  --gloss: light-dark(rgba(255, 255, 255, .38), rgba(255, 255, 255, .35));
+  --veil: rgba(0, 0, 0, .28);                                          /* behind a dialog */
+  --panelsh: 0 1px 2px light-dark(rgba(60, 50, 30, .04), rgba(0, 0, 0, .12));
+  --popsh: 0 1px 1px light-dark(rgba(60, 50, 30, .05), rgba(0, 0, 0, .2)),
+           0 4px 14px light-dark(rgba(60, 50, 30, .11), rgba(0, 0, 0, .32));
+}
+
+/* Fonts: in the package, so the page needs no network. Licences beside the files. */
+@font-face {
+  font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap;
+  src: url("/static/fonts/instrument-sans-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap;
+  src: url("/static/fonts/instrument-sans-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Instrument Sans"; font-style: italic; font-weight: 400 700; font-display: swap;
+  src: url("/static/fonts/instrument-sans-latin-ext-wght-italic.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Instrument Sans"; font-style: italic; font-weight: 400 700; font-display: swap;
+  src: url("/static/fonts/instrument-sans-latin-wght-italic.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap;
+  src: url("/static/fonts/jetbrains-mono-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap;
+  src: url("/static/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}

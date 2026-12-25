@@ -1,0 +1,591 @@
+/* What is left of the look before the redesign. Each part goes when its new file covers it;
+   nothing new belongs here, and the file goes at the end. */
+:root, [data-theme] {
+  --bg: var(--panel); --bar: var(--ground); --faint: var(--dim); --accent: var(--fg); --link: var(--fg);
+}
+
+/* Section label: small capitals with a rule running to the edge, like a
+   titled border in a terminal UI. */
+.label {
+  display: flex; align-items: center; gap: 1ch;
+  color: var(--dim); font-size: 11px; letter-spacing: .12em; text-transform: uppercase;
+  margin: 14px 0 4px;
+}
+.label::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+#side .label { padding-left: 2ch; }
+
+/* --- sidebar ------------------------------------------------------------------ */
+.nav {
+  display: flex; justify-content: space-between; gap: 1ch;
+  padding: 0 2ch; cursor: pointer; white-space: nowrap;
+  border-left: 2px solid transparent;
+}
+.nav span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.nav .n { color: var(--faint); }
+.nav:hover { background: var(--sel); }
+.nav.on { border-left-color: var(--accent); color: var(--accent); background: var(--sel); }
+.nav.on .n { color: var(--accent); }
+.nav.sub { padding-left: 4ch; }
+.group { padding: 0 2ch; color: var(--dim); }
+
+/* --- list ------------------------------------------------------------------------ */
+.row, .head {
+  display: grid;
+  grid-template-columns: var(--cols);        /* set from the saved column layout */
+  gap: 1ch; padding: 1px 2ch 1px 1ch;     /* 1ch on the left: the glyph columns come first */
+  border-left: 2px solid transparent;
+}
+/* Column headers: stay at the top while the list scrolls.
+   The header row keeps the SAME font size as the rows. Column widths are in
+   "ch" (character widths), which depend on font size, so a smaller header
+   font would make every header column narrower than its data column. The
+   small-capitals look is applied to the label inside instead. */
+.head {
+  position: sticky; top: 0; z-index: 1;
+  background: var(--bar); border-bottom: 1px solid var(--line);
+  padding-top: 4px; padding-bottom: 3px; user-select: none;
+}
+.hc { position: relative; cursor: pointer; white-space: nowrap; color: var(--dim); }
+.hc:hover { color: var(--fg); }
+.hl { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
+.hc i { font-style: normal; color: var(--accent); font-size: 9px; margin: 0 .6ch; }
+/* One-glyph columns: the glyph (or sort arrow) alone, no letter-spacing or margin. */
+.hc.glyph .hl { letter-spacing: 0; }
+.hc.glyph i { margin: 0; }
+/* Alignment by type of content: text left, numbers right, glyphs centred. */
+.left { text-align: left; }
+.right { text-align: right; }
+.center { text-align: center; }
+.hc.right .hl { margin-right: -.1em; }   /* cancel the trailing letter-spacing */
+/* The grab area on a column's right edge. */
+.grip {
+  position: absolute; top: -4px; bottom: -4px; right: -1ch; width: 1ch;
+  cursor: col-resize; border-right: 1px solid transparent;
+}
+.grip:hover, body.dragging .grip:active { border-right-color: var(--accent); }
+.row {
+  cursor: default; white-space: nowrap;
+}
+.row > span { overflow: hidden; text-overflow: ellipsis; }
+.row:hover { background: color-mix(in srgb, var(--sel) 55%, transparent); }
+.row.sel { background: var(--sel); border-left-color: var(--accent); }
+/* Rows picked for a batch action: a tint of the accent, so they stay visible
+   next to the (single) highlighted row. */
+.row.mk { background: color-mix(in srgb, var(--accent) 14%, transparent); border-left-color: var(--accent); }
+.row.mk.sel { background: color-mix(in srgb, var(--accent) 24%, var(--sel)); }
+.row .au { color: var(--fg); }
+.row .yr { color: var(--dim); }
+.row .ve, .row .ab { color: var(--dim); }
+.topic {
+  display: flex; gap: 1ch; align-items: center;
+  padding: 10px 2ch 2px 1ch; color: var(--accent); font-size: 12px;
+}
+.topic::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.empty { padding: 3em 2ch 3em 1ch; color: var(--dim); }
+/* Under the heading of the PDFs not identified yet: why, and what to do. */
+.unid { padding: 2px 2ch 6px 1ch; color: var(--dim); }
+.unid .act { margin-left: 1ch; }
+/* Folders macOS will not let refs read (js/access.js). */
+.blocked { margin: 10px 2ch 10px 1ch; padding: 8px 2ch; border-left: 2px solid var(--bad); max-width: 90ch; }
+.blocked.waiting { border-left-color: var(--accent); }
+.blocked p { margin: 0 0 6px; }
+.blocked .bad { color: var(--bad); }
+.blocked .where { color: var(--dim); }
+.blocked .path { overflow-wrap: anywhere; user-select: all; }
+
+/* Status glyphs. Shape carries the meaning as well as colour. */
+.st { text-align: center; }
+.st.verified, .st.confirmed { color: var(--dim); }
+.st.extracted { color: var(--warn); }
+.st.needs-review, .st.no-file { color: var(--bad); }
+.st.classified { color: var(--faint); }
+
+/* Reading column: ▸ queued (the accent), ◐ started (dim), ● read (full text colour). */
+.rd { text-align: center; color: var(--dim); }
+.rd.q { color: var(--accent); }
+.rd.done { color: var(--ok); }
+
+/* --- detail ------------------------------------------------------------------------ */
+#detail h1 { font-size: 15px; line-height: 1.45; font-weight: 700; margin: 4px 0 6px; text-wrap: balance; }
+#detail .who { color: var(--fg); }
+#detail .where { color: var(--dim); }
+#detail p { margin: 0; }
+.meta { display: grid; grid-template-columns: 9ch 1fr; column-gap: 1ch; }
+.meta dt { color: var(--dim); }
+.meta dd { margin: 0; overflow-wrap: anywhere; }
+.tags { display: flex; flex-wrap: wrap; gap: 0 1.5ch; }
+.tag { color: var(--link); cursor: pointer; }
+.tag:hover, a:hover { text-decoration: underline; }
+a { color: var(--link); text-decoration: none; }
+.path { color: var(--dim); overflow-wrap: anywhere; }
+.loc { margin-bottom: 8px; }
+.acts { display: flex; flex-wrap: wrap; gap: 0 2ch; }
+.act { color: var(--link); cursor: pointer; background: none; border: 0; padding: 0; font: inherit; }
+.act:hover { text-decoration: underline; }
+.act:focus-visible, #q:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+pre.bib {
+  margin: 0; padding: 8px 1.5ch; border: 1px solid var(--line);
+  font: inherit; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim);
+}
+.citation { padding: 8px 1.5ch; border: 1px solid var(--line); overflow-wrap: anywhere; }
+.cite-styles { margin-bottom: 4px; }
+.cite-styles .act { color: var(--dim); }
+.cite-styles .act.on { color: var(--accent); }
+.badge { color: var(--dim); }
+.notes { white-space: pre-wrap; color: var(--dim); }
+
+/* The reading note: a plain box that grows with its text (field-sizing), up
+   to most of the pane, then scrolls. */
+textarea.note {
+  display: block; width: 100%; box-sizing: border-box;
+  field-sizing: content; min-height: 5lh; max-height: 60vh; resize: vertical;
+  font: inherit; color: var(--fg); background: none;
+  border: 1px solid var(--line); border-radius: 0; padding: 6px 1ch; outline: 0;
+}
+textarea.note:focus { border-color: var(--accent); }
+textarea.note::placeholder { color: var(--faint); }
+.note-bar { margin-top: 4px; align-items: baseline; }
+.note-bar .badge { overflow-wrap: anywhere; }
+
+/* The edit form: labels in a narrow column, fields as underlined inputs. */
+.edit { margin-top: 8px; padding: 8px 0 4px; border-top: 1px solid var(--line); }
+.edit label { display: grid; grid-template-columns: 9ch 1fr; column-gap: 1ch; align-items: baseline; }
+.edit label span { color: var(--dim); }
+.edit input, .edit select {
+  font: inherit; color: var(--fg); background: none; min-width: 0;
+  border: 0; border-bottom: 1px solid var(--line); padding: 1px 0; outline: 0; border-radius: 0;
+}
+.edit input:focus, .edit select:focus { border-bottom-color: var(--accent); }
+.edit .acts { margin-top: 8px; }
+.st.imported { color: var(--dim); }
+
+dialog {
+  background: var(--bg); color: var(--fg); border: 1px solid var(--fg);
+  padding: 14px 3ch; font: inherit;
+}
+dialog pre { margin: 0; font: inherit; }
+
+/* Narrow windows: drop the detail pane's fixed width, then the sidebar. */
+@media (max-width: 820px) {
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto; }
+  #side, .split { display: none; }
+  #detail { border-top: 1px solid var(--line); max-height: 45vh; }
+  footer .keys { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .row, .nav { transition: background-color 60ms linear; }
+}
+
+/* Dropping a PDF anywhere on the window adds it: show a frame while dragging. */
+body.dropping::after {
+  content: "drop the PDF to add it";
+  position: fixed; inset: 10px; z-index: 10;
+  display: grid; place-items: center;
+  border: 1px dashed var(--accent); color: var(--accent);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  font-size: 15px; letter-spacing: .08em; pointer-events: none;
+}
+header .act { white-space: nowrap; }
+
+/* The columns menu: a plain list of [x] toggles under its button. */
+.menuwrap { position: relative; }
+.menu {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 5;
+  background: var(--bg); border: 1px solid var(--fg); padding: 6px 0; min-width: 22ch;
+}
+.menu div { padding: 0 2ch; cursor: pointer; white-space: nowrap; }
+.menu div:hover { background: var(--sel); }
+.menu .off { color: var(--dim); }
+.row .da { color: var(--dim); }
+
+/* --- review views and the "file to…" picker --- */
+.bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 0 2ch; padding: 4px 2ch;
+       background: var(--bg); border-bottom: 1px solid var(--line); }
+.topic.folder .act, .copyset .topic .act { margin-left: 1ch; }
+.prop { display: grid; grid-template-columns: 3ch minmax(0, 2fr) minmax(0, 3fr); column-gap: 1ch;
+        padding: 1px 2ch; cursor: pointer; }
+.prop:hover { background: color-mix(in srgb, var(--sel) 55%, transparent); }
+.prop input { margin: 0; accent-color: var(--accent); }
+.prop .old { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prop .new { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prop .who { grid-column: 2 / 4; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* downloads view: name and date on one line, the verdict below */
+.prop.dl { grid-template-columns: 3ch minmax(10ch, 1fr) minmax(0, max-content); }
+.prop.dl .trash { grid-column: 3; grid-row: 2; justify-self: end; }
+.prop.dl:has(.trash) .who { grid-column: 2 / 3; }
+.prop.dl .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prop.dl .about { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prop.dl .who.paper { color: var(--dim); }
+.prop.dl.off { cursor: default; }
+.prop.dl.off .name { color: var(--faint); }
+.bar .act, .bar .where { white-space: nowrap; }
+.dlopts { display: flex; flex-wrap: wrap; gap: 0 2ch; margin-top: 6px; color: var(--dim); }
+.dlopts input { accent-color: var(--accent); }
+details.kept { margin-top: 1.5em; }
+details.kept > summary { cursor: pointer; }
+.copy { display: flex; justify-content: space-between; gap: 2ch; padding: 1px 2ch 1px 4ch; }
+/* The Copies review's recommendation (keep.py): per copy, the action, then
+   its name, details and reason stacked, the buttons on a line of their own,
+   so the narrow list pane never squeezes the name. */
+.copyset .advice { padding: 0 2ch 2px 4ch; color: var(--dim); }
+.copyset .copy { display: grid; grid-template-columns: 7ch minmax(0, 1fr); column-gap: 1ch;
+                 padding: 3px 2ch 3px 4ch; }
+.copy .do { grid-column: 1; }
+.copy .what { grid-column: 2; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.copy .what .where, .copy .what .why { font-size: 12px; color: var(--dim); }
+.copy .what .why { font-style: italic; }
+.copyset .copy .acts { grid-column: 2; display: flex; flex-wrap: wrap; gap: 0 1.5ch; }
+.do-kept { color: var(--ok); }
+.do-trash { color: var(--dim); }
+.do-trashq { color: var(--warn); }
+.do-merge, .do-keep { color: var(--link); }
+.copy .path { overflow-wrap: anywhere; }
+.copy .acts { flex-wrap: nowrap; }
+.picker .pick { width: 100%; margin-top: 4px; font: inherit; color: var(--fg); background: transparent;
+                border: 0; border-bottom: 1px solid var(--line); outline: 0; padding: 2px 0; }
+.picker .pick:focus { border-bottom-color: var(--accent); }
+.picker .choice { color: var(--link); cursor: pointer; overflow-wrap: anywhere; }
+.picker .choice:hover > span, .picker .choice.new:hover { text-decoration: underline; }
+/* The choice Enter takes (moved with ↑/↓), and the "+" for a new folder inside one. */
+.picker .choice { display: flex; gap: 1ch; align-items: baseline; padding-left: 1ch; border-left: 2px solid transparent; }
+.picker .choice > span { flex: 1; }
+.picker .choice.at { border-left-color: var(--accent); background: var(--sel); }
+.picker .choice.new { color: var(--link); }
+.picker .choice .inside { visibility: hidden; padding: 0 .6ch; }
+/* The collection box (app.js openCollectionPicker): same look as the folder box. */
+.picker .opt { display: flex; gap: 1ch; align-items: baseline; padding-left: 1ch; cursor: pointer;
+               color: var(--link); border-left: 2px solid transparent; overflow-wrap: anywhere; }
+.picker .opt > span:first-child { flex: 1; }
+.picker .opt:hover > span:first-child, .picker .opt.new:hover { text-decoration: underline; }
+.picker .opt.at { border-left-color: var(--accent); background: var(--sel); }
+.picker .opt.new { color: var(--link); }
+.edit .tickline input { accent-color: var(--accent); margin: 0 1ch 0 0; }
+#detail .chips .tag { cursor: pointer; }
+/* A copy's marks (annotations.py): ⚑ when it has marks the library copy lacks. */
+.loc .marks { color: var(--dim); font-size: 12px; }
+.loc .marks.flagged { color: var(--warn); }
+.loc .marks .act { margin-left: 1ch; }
+.picker .choice:hover .inside, .picker .choice.at .inside { visibility: visible; }
+#detail code { color: var(--fg); }
+
+/* The AI's reason for ranking the selected paper (search answered by ask.py). */
+#detail .why { margin: 0 0 6px; color: var(--accent, #8a6d1f); font-size: 0.92em; }
+
+/* --- settings (the "settings" view; app.js drawSettings) --- */
+.settings { padding-bottom: 3em; container-type: inline-size; }
+.setting { display: grid; grid-template-columns: minmax(16ch, 26ch) minmax(0, 1fr); column-gap: 2ch;
+           padding: 6px 2ch 6px 1ch; }
+.setting .name { color: var(--fg); }
+.setting .edit-it { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 2ch; min-width: 0; }
+.setting .help, .setting .bad { grid-column: 2; margin: 2px 0 0; color: var(--dim); font-size: 12px; }
+.setting .bad, .bar .bad, #detail .bad { color: var(--bad); }
+.setting.has-bad .name { color: var(--bad); }
+.setting input, .setting select, #ob-ai, #ob-subject, #detail .adder input {
+  font: inherit; color: var(--fg); background: none; min-width: 0; flex: 1 1 24ch;
+  border: 0; border-bottom: 1px solid var(--line); padding: 1px 0; outline: 0; border-radius: 0;
+}
+.setting input:focus, .setting select:focus, #ob-ai:focus, #ob-subject:focus, #detail .adder input:focus { border-bottom-color: var(--accent); }
+.setting select { flex: 0 1 auto; max-width: 100%; }
+.setting input[type="checkbox"] { flex: none; accent-color: var(--accent); margin: 0 1ch 0 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 2px 1ch; width: 100%; }
+.chip { border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.chip.fixed { color: var(--dim); border-bottom-style: dotted; }
+.chip .act { margin-left: 0.5ch; }
+.adder { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 2ch; width: 100%; }
+.found { display: grid; width: 100%; margin-top: 4px; }
+.found label { cursor: pointer; }
+.setup { margin: 8px 2ch 0 1ch; color: var(--warn); }
+.act:disabled { color: var(--faint); cursor: default; text-decoration: none; }
+/* A narrow list pane (its usual width): each label above its field. */
+@container (max-width: 620px) {
+  .setting { grid-template-columns: minmax(0, 1fr); padding-top: 8px; }
+  .setting .name { color: var(--dim); }
+  .setting .help, .setting .bad { grid-column: 1; }
+}
+
+/* --- first run (app.js, onboarding): one question per screen, over the panes --- */
+#onboard { position: absolute; inset: 0; z-index: 5; background: var(--bg); overflow-y: auto; }
+.ob-page { max-width: 76ch; margin: 0 auto; padding: 28px 2ch 48px; }
+.ob-page h1 { font-size: 16px; font-weight: 700; margin: 8px 0 10px; }
+.ob-page p { margin: 0 0 10px; }
+.ob-page .where, .ob-page .badge { color: var(--dim); }
+.ob-page .bad { color: var(--bad); }
+.ob-page a { color: var(--link); }
+.ob-dots { color: var(--faint); letter-spacing: 0.4ch; font-size: 18px; line-height: 1; }
+.ob-dots .on { color: var(--accent); }
+.ob-choices { display: grid; gap: 3px; margin: 10px 0; }
+.ob-choices label { cursor: pointer; overflow-wrap: anywhere; }
+.ob-choices input, .ob-row input { accent-color: var(--accent); margin: 0 1ch 0 0; }
+.ob-tree { margin: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+           padding: 4px 0; max-height: 52vh; overflow-y: auto; }
+.ob-row { display: flex; align-items: baseline; gap: 0.5ch; }
+.ob-row label { flex: 1; cursor: pointer; overflow-wrap: anywhere; }
+.ob-row .n { color: var(--dim); font-variant-numeric: tabular-nums; }
+.ob-row.dim label { color: var(--faint); }
+.ob-fold { width: 2ch; text-align: center; }
+.ob-sum { color: var(--accent); }
+.ob-nav { display: flex; gap: 3ch; margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
+.ob-nav .primary { font-weight: 700; }
+.ob-page .adder input { font: inherit; color: var(--fg); background: none; flex: 1 1 30ch; min-width: 0;
+  border: 0; border-bottom: 1px solid var(--line); padding: 1px 0; outline: 0; }
+.ob-page .adder input:focus { border-bottom-color: var(--accent); }
+.ob-bar { height: 3px; background: var(--line); margin: 6px 0 12px; }
+.ob-bar span { display: block; height: 100%; background: var(--ok); transition: width 0.4s; }
+.ob-list { padding-left: 2ch; margin: 6px 0; }
+.ob-list li { margin: 3px 0; }
+
+/* Footer notice: reading that waits for you (app.js renderNotice). */
+.notice { color: var(--warn); white-space: nowrap; flex: none; }
+/* With a notice showing, the key hints give way (they are also under "?"). */
+footer .keys { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+footer:has(.notice:not(:empty)) .keys { display: none; }
+.notice .act { margin-left: 1ch; }
+
+/* --- the folder watcher (app.js renderWatch) ---------------------------------------- */
+header { position: relative; }
+.watch { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.watch .dot { color: var(--ok); }
+.watch.off .dot { color: var(--faint); }
+.watch.busy { color: var(--accent); }
+.watch.busy .dot { color: var(--accent); }
+/* A thin bar along the header's bottom edge while a pass runs. Without a count
+   (indexing, filing) it is a moving stripe instead of a fill. */
+.watchbar { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; overflow: hidden; }
+.watchbar span { display: block; height: 100%; background: var(--ok); transition: width 0.6s; }
+.watchbar.unknown span { width: 30% !important; }
+@media (prefers-reduced-motion: no-preference) {
+  .watchbar.unknown span { animation: sweep 1.4s ease-in-out infinite; }
+}
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.watchpanel { width: min(76ch, calc(100vw - 4ch)); padding: 8px 2ch; cursor: default;
+              max-height: 70vh; overflow-y: auto; white-space: normal; }
+.watchpanel div { padding: 0; cursor: default; white-space: normal; }
+.watchpanel div:hover { background: none; }
+.watchpanel .label { margin-top: 10px; }
+.watchpanel .label:first-child { margin-top: 0; }
+.watchpanel .now { overflow-wrap: anywhere; }
+.watchpanel .path { color: var(--dim); overflow-wrap: anywhere; }
+.watchpanel .ob-bar { margin: 6px 0 4px; }
+.wlog { display: grid; grid-template-columns: 6ch 10ch minmax(0, 1fr); column-gap: 1ch; }
+.wlog > span { padding: 1px 0; overflow-wrap: anywhere; }
+.wlog .t { color: var(--faint); font-variant-numeric: tabular-nums; }
+.wlog .read { color: var(--ok); }
+.wlog .review { color: var(--warn); }
+.wlog .failed { color: var(--bad); }
+.wlog .skipped, .wlog .scan { color: var(--dim); }
+.wlog .sub { color: var(--dim); font-size: 12px; }
+
+/* --- the sidebar: hidden collections, moving projects --- */
+.nav.hid { color: var(--faint); }                     /* a hidden collection, shown on request */
+.nav.hid .n { color: var(--faint); }
+.nav.more { color: var(--dim); padding-left: 4ch; }
+.nav[data-top] { cursor: grab; }
+.nav.dragged { opacity: .45; }
+/* Where a dragged project would land: a rule above or below the one under the pointer. */
+.nav.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.nav.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* --- context menus: same look as the columns menu, at the pointer --- */
+.ctx {
+  position: fixed; z-index: 20; min-width: 26ch; max-width: 52ch;
+  background: var(--bg); border: 1px solid var(--fg); padding: 4px 0;
+  user-select: none;
+}
+.ctxtitle {
+  padding: 0 2ch 3px; margin-bottom: 3px; border-bottom: 1px solid var(--line);
+  color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ctxitem { display: flex; justify-content: space-between; gap: 3ch; padding: 0 2ch; cursor: pointer; white-space: nowrap; }
+.ctxitem.at { background: var(--sel); color: var(--accent); }
+.ctxitem.danger { color: var(--bad); }
+.ctxitem.off { color: var(--faint); cursor: default; }
+.ctxitem kbd { margin: 0; color: var(--dim); border: 0; padding: 0; background: none; }
+.ctx hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; }
+/* What the open menu is about. */
+.ctxon { outline: 1px dashed var(--accent); outline-offset: -1px; }
+
+/* Section headings fold: the arrow shows on hover, or while folded. The
+   sort, when not the section's usual one, follows the title. */
+#side .label.fold { cursor: pointer; user-select: none; }
+#side .label.fold:hover { color: var(--fg); }
+.label .tw { font-style: normal; display: inline-block; width: 2ch; margin-left: -2ch; opacity: 0; }
+#side .label.fold:hover .tw, #side .label.folded .tw { opacity: 1; }
+.label .sortname { text-transform: none; letter-spacing: 0; color: var(--faint); }
+
+/* The sidebar page: one row per collection. */
+.sbrow {
+  /* Name takes the room; the rest shrink (and cut off) when the pane is narrow. */
+  display: grid; grid-template-columns: 4ch 5ch minmax(10ch, 1fr) minmax(0, 12ch) minmax(0, 7ch) minmax(0, 13ch) minmax(0, 14ch);
+  column-gap: 1ch; padding: 1px 2ch; align-items: center;
+}
+.sbrow:hover:not(.sbhead) { background: color-mix(in srgb, var(--sel) 55%, transparent); }
+.sbrow input { margin: 0; accent-color: var(--accent); }
+.sbrow .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sbrow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sbrow .dim { color: var(--dim); }
+.sbrow.hid .tag { color: var(--faint); }
+.sbhead { color: var(--dim); font-size: 11px; letter-spacing: .1em; text-transform: uppercase;
+          border-bottom: 1px solid var(--line); padding-top: 4px; padding-bottom: 3px; }
+.sbfilter { background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--fg);
+            font: inherit; outline: 0; width: 16ch; }
+.sbsec { display: flex; flex-wrap: wrap; align-items: center; gap: 0 2ch; padding: 3px 0;
+         border-bottom: 1px solid var(--line); }
+.sbsec b { font-weight: 500; min-width: 12ch; }
+.sbsec select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); font: inherit; }
+.sbsec input { accent-color: var(--accent); }
+/* A narrow middle pane drops the dates, then kind and count, rather than cut them. */
+#list { container-type: inline-size; }
+@container (max-width: 620px) {
+  .sbrow { grid-template-columns: 4ch 5ch minmax(10ch, 1fr) minmax(0, 12ch) minmax(0, 7ch); }
+  .sbrow > :nth-child(n+6) { display: none; }
+}
+@container (max-width: 360px) {
+  .sbrow { grid-template-columns: 4ch 5ch minmax(0, 1fr); }
+  .sbrow > :nth-child(n+4) { display: none; }
+}
+
+/* --- collection workspace header ------------------------------------------------------- */
+.wsbar {
+  padding: 8px 2ch 6px 1ch;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.wstop { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1.5ch; }
+.wstitle { font-weight: 700; color: var(--fg); font-size: 14px; }
+.wsprog { margin-left: auto; color: var(--dim); font-size: 12px; }
+.wsacts { display: flex; flex-wrap: wrap; gap: 0 2ch; margin-top: 3px; font-size: 12px; }
+.wspills { display: flex; flex-wrap: wrap; gap: 4px 1ch; margin-top: 6px; }
+.pill {
+  background: none; border: 1px solid var(--line); color: var(--dim);
+  font: inherit; font-size: 11px; padding: 0 0.8ch; cursor: pointer;
+}
+.pill:hover { border-color: var(--fg); color: var(--fg); }
+.pill.on { border-color: var(--accent); color: var(--accent); background: var(--sel); }
+.pill .n { color: var(--faint); margin-left: 0.3ch; }
+.pill.on .n { color: var(--accent); }
+
+/* --- reading strip, reading log & queue intent ----------------------------------------- */
+.rdstrip { margin: 10px 0 6px; padding: 6px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.rdpills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0.7ch; }
+.qbar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 1.5ch; margin-top: 6px; font-size: 12px; }
+.qpin-on { font-weight: 700; }
+.qnote {
+  flex: 1 1 20ch; min-width: 14ch; font: inherit; color: var(--fg); background: none;
+  border: 0; border-bottom: 1px solid var(--line); padding: 1px 0; outline: 0;
+}
+.qnote:focus { border-bottom-color: var(--accent); }
+.readlog { margin-top: 6px; font-size: 12px; color: var(--dim); }
+.row .ntc { font-size: 11px; margin-right: 1ch; color: var(--bad); }       /* retracted, or an expression of concern */
+.row .ntc.corrected { color: var(--warn); }
+.row .apx { color: var(--accent); font-size: 11px; margin-left: 1ch; }   /* the paper has an appendix */
+.row .qhint { color: var(--dim); font-size: 12px; margin-left: 1ch; }
+.nt { text-align: center; color: var(--dim); font-size: 12px; }
+.nt.has { color: var(--accent); }
+
+/* --- personal & auto tags -------------------------------------------------------------- */
+.chip.utag { border-bottom-color: var(--accent); }
+.chip.atag .act { opacity: 0.35; }
+.chip.atag:hover .act { opacity: 1; }
+
+/* --- PDF highlights & backlinks between notes ------------------------------------------ */
+.backlinks { margin-top: 6px; font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+.hlbox { margin-top: 2px; }
+.hlbox > summary { cursor: pointer; font-size: 12px; user-select: none; }
+.hllist { margin-top: 6px; display: grid; gap: 6px; }
+.hlrow { display: flex; gap: 0.8ch; align-items: baseline; font-size: 12px; }
+.hlp { color: var(--dim); flex: none; min-width: 4ch; font-variant-numeric: tabular-nums; }
+.hldot { display: inline-block; width: 7px; height: 7px; flex: none; align-self: center; }
+.hlbody { min-width: 0; overflow-wrap: anywhere; }
+.hlq { color: var(--fg); }
+.hlc { color: var(--accent); margin-top: 2px; font-style: italic; }
+
+/* --- compact single-copy file row ------------------------------------------------------ */
+.filebar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1.5ch; }
+.filebar .path { font-size: 12px; margin-left: auto; }
+
+/* --- published updates & batch import -------------------------------------------------- */
+.updgrid {
+  display: grid; grid-template-columns: 7ch minmax(0, 1fr); gap: 2px 1ch;
+  padding: 2px 2ch 4px 4ch; font-size: 12px;
+}
+.updpub { color: var(--ok); overflow-wrap: anywhere; }
+.impwrap { padding: 4px 2ch 3em 2ch; }
+.imp-area { min-height: 8lh; max-height: 32vh; font-size: 12px; }
+.imp-inline {
+  background: none; border: 0; border-bottom: 1px solid var(--line);
+  color: var(--fg); font: inherit; outline: 0; width: 18ch; padding: 0 2px;
+}
+.imp-inline:focus { border-bottom-color: var(--accent); }
+.imp-ok { color: var(--ok); }
+.imp-accent { color: var(--accent); }
+.imp-warn { color: var(--warn); }
+.imp-bad { color: var(--bad); }
+.danger-act { color: var(--bad); }
+
+/* --- the detail pane: a fixed header, then four tabs ------------------------------ */
+/* The paper's keys under its citation: citekey y · bibtex b · pdf ⏎. */
+#detail .keyline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 2ch; margin: 4px 0 2px; }
+#detail .keyline > span { white-space: nowrap; }
+#detail .keyline kbd, #detail .recline kbd, #detail .banner kbd { margin: 0 0 0 .6ch; }
+.act.plain { color: var(--fg); }
+.faint { color: var(--faint); }
+.dtabs {
+  display: flex; gap: 1.5ch; margin: 12px 0 2px; white-space: nowrap; overflow: hidden;
+  border-bottom: 1px solid var(--line);
+}
+.dtab {
+  background: none; border: 0; padding: 0 0 3px; font: inherit; cursor: pointer;
+  color: var(--dim); border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.dtab:hover { color: var(--fg); }
+.dtab.on { color: var(--accent); border-bottom-color: var(--accent); }
+.dtab .k { color: var(--faint); }
+.dtab.on .k { color: inherit; }
+.dtab .n { color: var(--dim); }
+.dtab .n.has { color: var(--accent); }
+.dtab .n.bad { color: var(--bad); }
+.dpanel { display: none; }
+.dpanel.on { display: block; }
+/* The overview's last line: the record in brief. */
+.recline { color: var(--dim); margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--line); }
+/* Something on the record wants a decision. */
+.banner { padding: 3px 1ch; margin: 8px 0 0; font-size: 12px; }
+.banner { border: 1px solid var(--line); }
+.banner.bad { border: 1px solid var(--bad); color: var(--bad); background: color-mix(in srgb, var(--bad) 7%, transparent); }
+.banner .act { margin-left: 1ch; }
+
+/* --- the menu bar ------------------------------------------------------------------- */
+.menubar { display: flex; margin: 0 1ch 0 0; }
+.mb {
+  background: none; border: 0; font: inherit; color: var(--fg); cursor: default;
+  padding: 0 1ch;
+}
+.mb u { text-decoration-color: var(--accent); text-underline-offset: 2px; }
+.mb:hover, .mb.ctxon { background: var(--fg); color: var(--bg); outline: 0; }
+@media (max-width: 1100px) { .menubar .mb { padding: 0 .6ch; } }
+
+/* --- triage: one layout for every queue ------------------------------------------------ */
+.row.tri { grid-template-columns: 2ch 12ch minmax(0, 1fr) minmax(0, 1.1fr); white-space: nowrap; cursor: default; }
+.row.tri > span { overflow: hidden; text-overflow: ellipsis; }
+.row.tri .tick { color: var(--accent); text-align: center; }
+.row.tri .prop { color: var(--dim); }
+.kind.k-review { color: var(--bad); }
+.kind.k-copies { color: var(--warn); }
+.kind.k-rename { color: var(--dim); }
+.trihead { padding: 8px 2ch 2px 1ch; color: var(--dim); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
+.tripanel { margin-bottom: 6px; }
+.tripanel .copyset .topic { display: none; }      /* the panel's heading already names the paper */
+.trichoices { display: flex; flex-direction: column; align-items: flex-start; }
+.tri-opt {
+  background: none; border: 0; border-left: 2px solid transparent; font: inherit; color: var(--link);
+  padding: 1px 1ch; cursor: pointer; text-align: left; width: 100%;
+}
+.tri-opt:hover { background: var(--sel); }
+.tri-opt.first { background: var(--sel); border-left-color: var(--accent); }
+.tri-opt kbd { margin: 0 .6ch; }
+.tri-opt kbd:first-child { margin-left: 0; }
+.trichoices .where { margin-top: 6px; }
+
+/* How a search result matched (the ≈ column): quiet, except the AI's picks. */
+.mt { color: var(--faint); text-align: center; }
+.mt.ai { color: var(--accent); }
