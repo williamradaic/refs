@@ -2,7 +2,7 @@
 
 export const state = {
   query: "",          // what is typed in the search bar
-  view: "all",        // sidebar preset: all | queue | unread | reading | skimmed | read | review | wanted | notices | updates | import | renames | copies | downloads | inbox | settings | sidebar
+  view: "all",        // sidebar preset: all | queue | unread | reading | skimmed | read | review | wanted | notices | updates | import | renames | copies | downloads | inbox
   context: null,      // selected folder key, e.g. "referee/econometrica"
   collection: null,   // selected collection (course or project), e.g. "220a" or "219a/public-economics"
   collectionFilter: "all", // per-collection filter pill: all | queued | unread | reading | skimmed | read | wanted

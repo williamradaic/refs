@@ -212,7 +212,7 @@ Everything can be changed later under **settings** (`,`). Run `refs doctor` anyt
 
 ## Choosing the AI service
 
-Under *settings → AI* you pick whose model reads your papers and ranks unsure searches, each on your own key:
+Under *settings → AI service* you pick whose model reads your papers and ranks unsure searches, each on your own key:
 
 | Service | Model unless you name another | About, per PDF |
 | --- | --- | --- |
@@ -228,7 +228,10 @@ Under *settings → AI* you pick whose model reads your papers and ranks unsure 
 ## Settings, Folder Rules, Costs & Privacy
 
 ### Settings
-Settings live in `~/.config/refs/config.toml` and can be edited on the **settings** page (`,`) or by hand (comments are preserved). Every change is validated before saving and applies immediately.
+Settings live in `~/.config/refs/config.toml` and can be edited in the **settings** window (`,`) or by hand (comments are preserved). Every change is validated before saving and applies immediately. *AI service* and *Search* also show what refs has spent this month.
+
+#### Appearance
+Four palettes (`theme = "paper-orange"`, `"paper-blue"`, `"bondi"` or `"harbor"`), each with a light and a dark version. `mode = "auto"` follows the Mac; `"light"` and `"dark"` stay put, and `t` switches between the two. `cite_style` (`apa`, `chicago` or `aer`) is what `c` copies.
 
 #### Folder rules
 If you keep papers in existing course or project folders, `refs` also derives implicit collections from folder paths, tried in order:
@@ -240,7 +243,7 @@ If you keep papers in existing course or project folders, `refs` also derives im
 | `material_dirs` | Folder names treated as course material (slides, handouts) rather than papers. |
 
 #### Fields and methods
-The AI tags each paper with one or two broad fields and up to two methods, chosen from two lists. They start as economics; pick another subject during setup, or edit them under *settings → Fields and methods* (`fields` and `methods` in the file). *Use the lists for…* fills in a ready-made pair to start from. New papers follow a change. Papers already read keep their tags until you select them and choose *re-read PDFs*, which costs the same as reading them did.
+The AI tags each paper with one or two broad fields and up to two methods, chosen from two lists. They start as economics; pick another subject during setup, or edit them under *settings → Fields and methods* (`fields` and `methods` in the file). *Start from* fills in a ready-made pair to start from. New papers follow a change. Papers already read keep their tags until you select them and choose *re-read PDFs*, which costs the same as reading them did.
 
 ### Costs & guardrails
 - **Reading new PDFs**: Sends only the text of the first three pages (an image of page 1 for scans) to the AI service you chose, and to no other — roughly **$0.001 per paper** with Claude Haiku, billed to your own API key.
@@ -249,7 +252,7 @@ The AI tags each paper with one or two broad fields and up to two methods, chose
 
 ### Privacy & safety
 - **Never sent to AI**: Filenames, your notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to the AI*).
-- **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. The weekly retraction check sends the DOIs in your library to Crossref. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
+- **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. The weekly retraction check sends the DOIs in your library to Crossref. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings → Paper sources*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
 - **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1` and uses a per-Mac token for the bookmarklet.
 - **Non-destructive file handling**: `refs` only renames files automatically in your quick-add/library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero.
 

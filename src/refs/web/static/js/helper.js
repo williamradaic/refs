@@ -72,8 +72,6 @@ export function draw(mood, size = 1) {
 
 // --- where it speaks ---------------------------------------------------------------------
 
-export const helperShown = () => document.documentElement.dataset.helper !== "off";
-
 const words = (text) => esc(text.replace("{name}", HELPER.name))
   .replace(/`([^`]+)`/g, `<span class="mono">$1</span>`);
 

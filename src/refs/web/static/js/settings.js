@@ -1,290 +1,528 @@
-// Settings view (extracted from app.js): edits ~/.config/refs/config.toml via /api/settings.
+// The settings window. What each setting is, says and accepts comes from
+// settings.py (/api/settings); this file lays the sections out.
+//
+// Two kinds of change. How things look (LIVE below, and the whole "Sidebar and
+// list" section) is saved as you click. Everything else is a draft until "Save
+// changes", because it can start a scan, and is checked as a whole.
 
 import { $, aiNote, clock, esc, get, post, say } from "./api.js";
+import { HELPER } from "./brand.js";
+import { COLUMNS, layout, showColumn } from "./columns.js";
+import { openDialog } from "./dialog.js";
+import { pref, setPref } from "./prefs.js";
+import { openChooser } from "./projects.js";
+import { KEEP_SECTIONS, hideSection, loadSidebar, saveSide } from "./sidebar.js";
+import { state } from "./state.js";
 
-const settings = { data: null, draft: {}, error: null, authors: null };
-const LIST_KINDS = new Set(["folders", "names", "globs", "rules", "authors", "tags"]);
+// Saved at once, by prefs.js (config.PAGE_ONLY).
+const LIVE = new Set(["theme", "mode", "helper", "cite_style"]);
+const LISTS = new Set(["folders", "names", "globs", "rules", "authors", "tags"]);
+// Short choices are shown side by side; the others are a pop-up menu.
+const SIDE_BY_SIDE = new Set(["mode", "layout", "cite_style", "auto_process", "read_effort", "ask", "ask_effort"]);
+// A thin line goes above these.
+const RULED = new Set(["dump", "cite_style", "auto_process", "embedding_model", "library_proxy"]);
+// The folder dialog each kind opens (/api/settings/folder).
+const DIALOG = { library: "library", folders: "folders", folder: "folder", notes: "notes", local: "local" };
 
-const sValue = (f) => (f.key in settings.draft ? settings.draft[f.key] : f.value);
-const sDirty = () => Object.keys(settings.draft).length > 0;
+const st = {
+  data: null,          // what /api/settings said
+  draft: {},           // changed, not saved: key → value
+  typed: {},           // typed in an "Add…" box, not added yet: key → text
+  error: null,         // { key, message } of the last save that failed
+  authors: null,       // names found in the PDFs, once asked for
+  section: "look",     // the one shown, remembered while the page is open
+  newKey: false,       // replacing an API key that is already stored
+  saving: false,
+};
 
-function sSet(key, value, redraw = true) {
-  const field = settings.data.fields.find((f) => f.key === key);
-  if (JSON.stringify(value) === JSON.stringify(field.value)) delete settings.draft[key];
-  else settings.draft[key] = value;
-  if (settings.error?.key === key) settings.error = null;
-  if (redraw) return drawSettings();
-  const n = Object.keys(settings.draft).length;
-  const save = $("list").querySelector("[data-s-save]");
-  if (save) { save.disabled = !n; save.textContent = `save changes${n ? ` (${n})` : ""}`; }
-  const name = $("list").querySelector(`[data-field="${key}"] .name`);
-  if (name) name.innerHTML = esc(field.label) + (key in settings.draft ? `<span class="badge"> · changed</span>` : "");
+const box = () => $("settings");
+const field = (key) => st.data.fields.find((f) => f.key === key);
+const value = (key) => (key in st.draft ? st.draft[key] : field(key).value);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// --- opening and closing ------------------------------------------------------------
+
+function makeWindow() {
+  const dialog = document.createElement("dialog");
+  dialog.id = "settings";
+  dialog.className = "dialog settings-window";
+  dialog.setAttribute("aria-label", "Settings");
+  dialog.addEventListener("click", onClick);
+  dialog.addEventListener("change", onChange);
+  dialog.addEventListener("input", onInput);
+  dialog.addEventListener("keydown", onKey);
+  dialog.addEventListener("cancel", (event) => { event.preventDefault(); closeSettings(); });
+  let pressed = false;         // a drag that starts in a field and ends outside is not a click outside
+  dialog.addEventListener("pointerdown", (event) => { pressed = event.target === dialog; });
+  dialog.addEventListener("click", (event) => { if (pressed && event.target === dialog) closeSettings(); });
+  document.body.append(dialog);
+  return dialog;
 }
 
-export async function showSettings(token, ctx) {
-  const data = await get("/api/settings");
-  if (token !== ctx.listToken()) return;
-  ctx.state.items = [];
-  $("count").textContent = "settings";
-  settings.data = data;
-  drawSettings();
+// `section`: an id of settings.SECTIONS, or a setting's key, to show it.
+export async function openSettings(section = null) {
+  const dialog = box() ?? makeWindow();
+  if (!dialog.open) dialog.showModal();
+  if (!st.data) dialog.innerHTML = `<div class="set-wait" role="status">Reading the settings…</div>`;
+  const fresh = await get("/api/settings").catch(() => ({ error: "refs is not answering." }));
+  if (!dialog.open) return;
+  st.data = fresh;
+  st.newKey = false;
+  if (section && !fresh.error) st.section = field(section)?.section ?? section;
+  draw();
+  $("set-body")?.focus({ preventScroll: true });
 }
 
-// The AI service picked on the page, saved or not. A model belongs to its
-// service, so picking another service starts with that one's own default.
-const sPicked = (key) => sValue(settings.data.fields.find((f) => f.key === key));
-const sAi = () => settings.data.ai_services.find((a) => a.provider === sPicked("ai_provider"));
-const sModel = () => ("ai_model" in settings.draft || !("ai_provider" in settings.draft) ? sPicked("ai_model") : "");
-
-function sCost(ai) {
-  const model = sModel() || ai.default_model;
-  if (model !== ai.model) return "";               // its price is known once saved
-  const cost = `about $${Number(ai.per_pdf.toPrecision(1))} a PDF`;
-  if (ai.listed) return cost;
-  return ai.provider === "openrouter" ? "OpenRouter reports its cost after each call; until then refs assumes the highest price"
-    : `refs does not know its price and counts it as ${cost}, so the monthly limits stop early`;
+export async function closeSettings() {
+  const n = changes();
+  if (n && !(await discardThem(n))) return;
+  forget();
+  box().close();
 }
 
-function sField(f) {
-  const value = sValue(f);
-  const changed = f.key in settings.draft ? `<span class="badge"> · changed</span>` : "";
-  const bad = settings.error?.key === f.key ? `<p class="bad">${esc(settings.error.message)}</p>` : "";
-  const choose = (kind) => `<button class="act" data-s-choose="${esc(f.key)}" data-kind="${kind}">choose…</button>`;
-  let edit = "";
+const discardThem = (n) => new Promise((done) => openDialog({
+  title: n === 1 ? "Discard the change?" : `Discard the ${n} changes?`,
+  body: `<p>${n === 1 ? "It is" : "They are"} not saved yet.</p>`, width: 360,
+  foot: `<span class="space"></span><button class="btn" data-close="" autofocus>Keep editing</button>
+    <button class="btn danger" data-close="yes">Discard</button>`,
+  onClose: (answer) => done(answer === "yes"),
+}));
 
-  if (f.kind === "choice") {
-    edit = `<select data-s-key="${esc(f.key)}">${f.choices.map((c) =>
-      `<option value="${esc(c)}"${c === value ? " selected" : ""}>${esc(f.labels[c] ?? c)}</option>`).join("")}</select>`;
-  } else if (f.key === "ai_model") {
-    const ai = sAi();
-    edit = `<input data-s-key="ai_model" type="text" list="s-models" value="${esc(sModel())}"
-      placeholder="${esc(ai.default_model)}" spellcheck="false" autocomplete="off">
-      <datalist id="s-models">${ai.models.map((m) => `<option value="${esc(m)}">`).join("")}</datalist>
-      <span class="where">${sCost(ai)}</span>`;
-  } else if (f.kind === "notes") {
-    const vaults = settings.data.notes_folders.filter((v) => v !== value);
-    edit = `<input data-s-key="${esc(f.key)}" type="text" value="${esc(value)}"
-      placeholder="${esc(f.placeholder)}" spellcheck="false" autocomplete="off"> ${choose("notes")}
-      ${vaults.map((v) => `<button class="act" data-s-use="${esc(f.key)}" data-value="${esc(v)}"
-        title="a folder in your Obsidian vault">use ${esc(v)}</button>`).join(" ")}`;
-  } else if (LIST_KINDS.has(f.kind)) {
-    const chips = f.builtin.map((v) => `<span class="chip fixed" title="built in: always on">${esc(v)}</span>`);
-    value.forEach((v, i) => chips.push(`<span class="chip">${v === "" ? "<i>(no name)</i>" : esc(v)}<button
-      class="act" data-s-remove="${esc(f.key)}" data-index="${i}" title="remove">×</button></span>`));
-    edit = `<div class="chips">${chips.join("") || `<span class="where">none</span>`}</div>
-      <div class="adder"><input data-s-add="${esc(f.key)}" placeholder="${esc(f.placeholder || "add…")}"
-        spellcheck="false" autocomplete="off">
-      ${f.kind === "folders" ? choose("folders") : ""}
-      ${f.key === "fields" ? sSubjects() : ""}
-      ${f.kind === "authors" ? `<button class="act" data-s-authors="1">find names in my PDFs</button>` : ""}</div>`;
-    if (f.kind === "authors" && settings.authors) edit += sAuthors(value);
-  } else {
-    const type = f.kind === "number" ? "number" : "text";
-    edit = `<input data-s-key="${esc(f.key)}" type="${type}" value="${esc(value)}"
-      placeholder="${esc(f.placeholder)}" spellcheck="false" autocomplete="off"${type === "number" ? ` min="0" step="0.5"` : ""}>
-      ${f.kind === "library" ? choose("library") : f.kind === "folder" ? choose("folder") : ""}`;
-  }
-  return `<div class="setting${bad ? " has-bad" : ""}" data-field="${esc(f.key)}">
-    <div class="name">${esc(f.label)}${changed}</div>
-    <div class="edit-it">${edit}</div>
-    <p class="help">${esc(f.help)}</p>${bad}</div>`;
+function forget() { st.draft = {}; st.typed = {}; st.error = null; }
+
+// --- the draft ----------------------------------------------------------------------
+
+const changes = () => new Set([...Object.keys(st.draft), ...Object.keys(st.typed)]).size;
+
+function put(key, next) {
+  if (same(next, field(key).value)) delete st.draft[key];
+  else st.draft[key] = next;
+  if (st.error?.key === key) st.error = null;
 }
 
-// Ready-made lists for a subject: they replace both lists on the page, unsaved.
-function sSubjects() {
-  return `<select data-s-subject="1" aria-label="Use a subject's fields and methods">
-    <option value="">use the lists for…</option>
-    ${settings.data.subjects.map((s) => `<option>${esc(s.name)}</option>`).join("")}</select>`;
-}
-
-function sAuthors(value) {
-  if (!settings.authors.length) return `<p class="where">no highlights or notes found in your PDFs.</p>`;
-  return `<div class="found">${settings.authors.slice(0, 12).map((a) =>
-    `<label><input type="checkbox" data-s-author="${esc(a.name)}"${value.includes(a.name) ? " checked" : ""}>
-      ${a.name ? esc(a.name) : "<i>(no name)</i>"} <span class="badge">· ${a.files} files, ${a.marks} marks</span></label>`).join("")}</div>`;
-}
-
-function drawSettings() {
-  const data = settings.data;
-  if (!data) return;
-  if (data.error) {
-    $("list").innerHTML = `<div class="empty">The settings file has a mistake: ${esc(data.error)}
-      Fix it in a text editor, then reload this page.</div>`;
-    return;
-  }
-  const n = Object.keys(settings.draft).length;
-  let html = `<div class="bar">
-    <button class="act" data-s-save="1"${n ? "" : " disabled"}>save changes${n ? ` (${n})` : ""}</button>
-    ${n ? `<button class="act" data-s-discard="1">discard</button>` : ""}
-    ${settings.error && !settings.error.key ? `<span class="bad">${esc(settings.error.message)}</span>` : ""}
-  </div>`;
-  if (data.not_set_up) html += `<p class="setup">${esc(data.not_set_up)}</p>`;
-  let group = null;
-  for (const f of data.fields) {
-    if (f.group !== group) html += `<div class="topic"><span>${esc(group = f.group)}</span></div>`;
-    html += sField(f);
-  }
-  const scroll = $("list").scrollTop;
-  const focused = document.activeElement?.dataset?.sAdd;
-  $("list").innerHTML = `<div class="settings">${html}</div>`;
-  $("list").scrollTop = scroll;
-  if (focused) $("list").querySelector(`[data-s-add="${focused}"]`)?.focus();
-
-  const ai = sAi();
-  const key = { set: "stored in the macOS Keychain", environment: `from ${ai.key_env}`,
-                missing: "not set: refs identifies only PDFs that print a DOI, arXiv or NBER number" }[ai.key];
-  $("detail").innerHTML = `<div class="label">Settings</div>
-    <p>Saved in <code>${esc(data.file)}</code>. Comments you write there are kept; the previous
-    version is kept as <code>config.toml.bak</code>.</p>
-    <p class="where" style="margin-top:8px">Saving applies the changes at once and rescans the
-    watched folders. Folders are inside the library folder; "choose…" opens the Finder dialog.</p>
-    <div class="label">${esc(ai.company)} API key</div>
-    <p class="${ai.key === "missing" ? "bad" : "where"}">${esc(key)}</p>
-    <div class="adder"><input id="s-key" type="password" placeholder="${ai.key_prefix ? `${esc(ai.key_prefix)}…` : "paste the key"}" autocomplete="off" spellcheck="false">
-      <button class="act" data-s-key-save="1">${ai.key === "missing" ? "save key" : "replace key"}</button></div>
-    <p class="where" style="margin-top:6px"><a href="${esc(ai.key_page)}" target="_blank" rel="noreferrer">Get a key</a>.
-    refs uses it to read new PDFs and to rank unsure searches. It is never shown again or written to a file.</p>
-    ${aiNote(ai.provider)}
-    ${openalexHtml(data.openalex)}`;
-}
-
-function openalexHtml(o) {
-  if (!o) return "";
-  const state = { set: "stored in the macOS Keychain", environment: "from OPENALEX_API_KEY",
-                  missing: "not set: about 100 searches a day" }[o.key];
-  const until = o.limited_until ? `<p class="bad">Today's allowance is used up until ${esc(clock(o.limited_until))}.</p>` : "";
-  return `<div class="label">OpenAlex key (optional)</div>
-    <p class="where">${esc(state)}</p>${until}
-    <div class="adder"><input id="s-oakey" type="password" placeholder="OpenAlex key" autocomplete="off" spellcheck="false">
-      <button class="act" data-s-oakey="save">${o.key === "missing" ? "save key" : "replace key"}</button>
-      ${o.key === "set" ? `<button class="act" data-s-oakey="remove">remove</button>` : ""}</div>
-    <p class="where" style="margin-top:6px">refs asks OpenAlex about papers Crossref does not settle. A
-    <a href="${esc(o.page)}" target="_blank" rel="noreferrer">free key</a> allows ten times more searches a day,
-    which helps when you bring in a few hundred papers at once.</p>`;
-}
-
-async function saveOpenalexKey(key) {
-  say(key ? "checking the key with OpenAlex …" : "removing the key …", 0);
-  const answer = await post("/api/settings/openalex-key", { key });
-  if (!answer.openalex) { say(answer.error ?? "could not save the key", 8000); return; }
-  settings.data.openalex = answer.openalex;
-  say(key ? "OpenAlex key saved in the Keychain" : "OpenAlex key removed");
-  drawSettings();
-}
-
-async function saveSettings(ctx) {
-  for (const input of $("list").querySelectorAll("input[data-s-add]")) if (input.value.trim()) sAddTyped(input);
-  if (!sDirty()) return;
-  say("saving …", 0);
-  const response = await fetch("/api/settings", { method: "POST",
-    headers: { "Content-Type": "application/json", "X-Refs": "1" },
-    body: JSON.stringify({ changes: settings.draft }) });
-  const answer = await response.json();
-  if (!response.ok) {
-    settings.error = { key: answer.key ?? null, message: answer.error ?? "could not save" };
-    say(answer.error ?? "could not save", 8000);
-    drawSettings();
-    $("list").querySelector(".has-bad")?.scrollIntoView({ block: "center" });
-    return;
-  }
-  const retagged = "fields" in settings.draft || "methods" in settings.draft;
-  settings.data = answer;
-  settings.draft = {};
-  settings.error = null;
-  drawSettings();
-  say(retagged ? "saved. New papers get the new tags; papers already read keep theirs" : "saved. Rescanning with the new settings …",
-    retagged ? 6000 : undefined);
-  setTimeout(ctx.loadSidebar, 1500);
-}
-
-function sAddTyped(input) {
-  const key = input.dataset.sAdd;
-  const text = input.value.trim();
+// What was typed in an "Add…" box joins its list.
+function addTyped(key) {
+  const text = (st.typed[key] ?? "").trim();
+  delete st.typed[key];
   if (!text) return;
-  const field = settings.data.fields.find((f) => f.key === key);
-  input.value = "";
-  if (field.kind === "tags") {
-    const have = new Set(sValue(field).map((v) => v.toLowerCase()));
-    const names = text.split(",").map((v) => v.trim().replace(/\s+/g, " "))
-      .filter((v) => v && !have.has(v.toLowerCase()) && have.add(v.toLowerCase()));
-    sSet(key, [...sValue(field), ...names]);
+  const now = value(key);
+  if (field(key).kind !== "tags") { put(key, [...now.filter((v) => v !== text), text]); return; }
+  const have = new Set(now.map((v) => v.toLowerCase()));
+  const names = text.split(",").map((v) => v.trim().replace(/\s+/g, " "))
+    .filter((v) => v && !have.has(v.toLowerCase()) && have.add(v.toLowerCase()));
+  put(key, [...now, ...names]);
+}
+
+async function save() {
+  for (const key of Object.keys(st.typed)) addTyped(key);
+  if (!changes() || st.saving) { draw(); return; }
+  st.saving = true;
+  drawFoot();
+  let ok = false, answer;
+  try {
+    const response = await fetch("/api/settings", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-Refs": "1" }, body: JSON.stringify({ changes: st.draft }) });
+    ok = response.ok;
+    answer = await response.json();
+  } catch { answer = { error: "refs is not answering." }; }
+  st.saving = false;
+  if (!ok) {
+    st.error = { key: answer.key ?? null, message: answer.error ?? "The change could not be saved." };
+    const where = answer.key && field(answer.key)?.section;
+    if (where) st.section = where;
+    draw();
+    box().querySelector(".set-row.bad")?.scrollIntoView({ block: "center" });
     return;
   }
-  sSet(key, [...sValue(field).filter((v) => v !== text), text]);
+  const retagged = "fields" in st.draft || "methods" in st.draft;
+  forget();
+  st.data = answer;
+  draw();
+  say(retagged ? "Saved. New papers get the new tags; papers already read keep theirs."
+    : "Saved. Checking the folders with the new settings…", 6000);
+  setTimeout(loadSidebar, 1500);
 }
 
-export function wireSettingsEvents(ctx) {
-  $("list").addEventListener("click", async (event) => {
-    const el = event.target.closest("button");
-    if (!el || ctx.state.view !== "settings") return;
-    const d = el.dataset;
-    if (d.sSave) await saveSettings(ctx);
-    else if (d.sDiscard) { settings.draft = {}; settings.error = null; drawSettings(); }
-    else if (d.sRemove) {
-      const field = settings.data.fields.find((f) => f.key === d.sRemove);
-      sSet(d.sRemove, sValue(field).filter((_, i) => i !== Number(d.index)));
-    }
-    else if (d.sUse) sSet(d.sUse, d.value);
-    else if (d.sChoose) {
-      const field = settings.data.fields.find((f) => f.key === d.sChoose);
-      say("choose a folder in the Finder dialog …", 0);
-      const answer = await post("/api/settings/folder", { prompt: `refs: ${field.label}`, kind: d.kind });
-      say(answer.error ?? (answer.path ? "" : "nothing chosen"));
-      if (!answer.path) return;
-      if (d.kind === "folders") sSet(field.key, [...sValue(field).filter((v) => v !== answer.path), answer.path]);
-      else sSet(field.key, answer.path);
-    }
-    else if (d.sAuthors) {
-      say("reading the highlights in your PDFs …", 0);
-      settings.authors = (await get("/api/settings/authors")).authors;
-      say(`${settings.authors.length} names found`);
-      drawSettings();
-    }
-  });
+// --- drawing ------------------------------------------------------------------------
 
-  $("list").addEventListener("change", (event) => {
-    const el = event.target;
-    if (ctx.state.view !== "settings") return;
-    if (el.dataset.sKey) {
-      const field = settings.data.fields.find((f) => f.key === el.dataset.sKey);
-      if (field.key === "ai_provider") delete settings.draft.ai_model;
-      sSet(field.key, field.kind === "number" ? Number(el.value) : el.value, field.key.startsWith("ai_"));
-    } else if (el.dataset.sSubject) {
-      const subject = settings.data.subjects.find((s) => s.name === el.value);
-      if (!subject) return;
-      sSet("fields", [...subject.fields], false);
-      sSet("methods", [...subject.methods]);
-    } else if (el.dataset.sAuthor !== undefined) {
-      const field = settings.data.fields.find((f) => f.kind === "authors");
-      const name = el.dataset.sAuthor;
-      const now = sValue(field).filter((v) => v !== name);
-      sSet(field.key, el.checked ? [...now, name] : now);
-    }
-  });
+function draw() {
+  const dialog = box(), data = st.data;
+  if (data.error) {
+    dialog.innerHTML = `<div class="set-main"><button class="set-esc" data-set="close" aria-label="Close settings">esc</button>
+      <header class="set-head"><h1>The settings cannot be read</h1><p>Correct the file in a text editor, then open the settings again.</p></header>
+      <div class="set-body" id="set-body" tabindex="-1"><p class="set-bad" role="alert">${esc(data.error)}</p>
+      <div class="set-line"><button class="btn" data-set="file">Open the file</button>
+        <button class="btn" data-set="reveal">Show in Finder</button></div></div></div>`;
+    return;
+  }
+  const scroll = $("set-body")?.dataset.section === st.section ? $("set-body").scrollTop : 0;
+  const focus = focusMark();
+  let nav = "", group = null;
+  for (const s of data.sections) {
+    if (s.group !== group) nav += `<h2>${esc(group = s.group)}</h2>`;
+    nav += `<button data-set-section="${s.id}"${s.id === st.section ? ` aria-current="page"` : ""}>${esc(s.title)}</button>`;
+  }
+  const section = data.sections.find((s) => s.id === st.section) ?? data.sections[0];
+  const rows = { show: showRows, file: fileRows }[section.id]?.()
+    ?? data.fields.filter((f) => f.section === section.id).map(fieldRow).join("");
+  dialog.innerHTML = `<nav class="set-nav" aria-label="Settings sections">
+      <div class="set-name"><span aria-hidden="true">,</span> settings</div>${nav}</nav>
+    <div class="set-main">
+      <button class="set-esc" data-set="close" aria-label="Close settings">esc</button>
+      <header class="set-head"><h1>${esc(section.title)}</h1><p>${esc(section.intro)}</p></header>
+      <div class="set-body" id="set-body" tabindex="-1" data-section="${section.id}">
+        ${data.not_set_up && section.id === "folders" ? `<p class="set-warn">refs is not set up yet: choose the folders that hold your papers.</p>` : ""}
+        ${section.id === "subjects" ? subjectRow() : ""}${section.id === "sources" ? openalexRow() : ""}${rows}
+      </div>
+      <div class="set-foot" id="set-foot" hidden></div>
+    </div>`;
+  $("set-body").scrollTop = scroll;
+  drawFoot();
+  restoreFocus(focus);
+}
 
-  $("list").addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && event.target.dataset?.sAdd) { event.preventDefault(); sAddTyped(event.target); }
-  });
+function drawFoot() {
+  const foot = $("set-foot"), n = changes();
+  if (!foot) return;
+  foot.hidden = !n;
+  // The error of a setting is shown beside it; one about the whole file, here.
+  const general = st.error && !st.error.key ? `<span class="set-bad" role="alert">${esc(st.error.message)}</span>` : "";
+  foot.innerHTML = `<span class="set-count" role="status">${general || `${n === 1 ? "1 change" : `${n} changes`}. Saving rescans your folders.`}</span>
+    <button class="btn plain" data-set="discard"${st.saving ? " disabled" : ""}>Discard</button>
+    <button class="btn main" data-set="save"${st.saving ? " disabled" : ""}>${st.saving ? "Saving…" : "Save changes"}</button>`;
+}
 
-  $("detail").addEventListener("click", async (event) => {
-    const openalex = event.target.closest("[data-s-oakey]")?.dataset.sOakey;
-    if (openalex === "remove") { await saveOpenalexKey(""); return; }
-    if (openalex === "save") {
-      if ($("s-oakey").value.trim()) await saveOpenalexKey($("s-oakey").value);
-      return;
-    }
-    if (!event.target.closest("[data-s-key-save]")) return;
-    const input = $("s-key"), ai = sAi();
-    say(`checking the key with ${ai.company} …`, 0);
-    const response = await fetch("/api/settings/key", { method: "POST",
-      headers: { "Content-Type": "application/json", "X-Refs": "1" },
-      body: JSON.stringify({ key: input.value, provider: ai.provider }) });
-    const answer = await response.json();
-    input.value = "";
-    if (!response.ok) { say(answer.error, 8000); return; }
+// A redraw replaces the control in use: remember which it was, by its data-* names.
+function focusMark() {
+  const el = document.activeElement;
+  if (!el || !box().contains(el) || el.id === "set-body") return null;
+  const names = [...el.attributes].filter((a) => a.name.startsWith("data-"));
+  return names.length ? { at: names.map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join(""),
+    from: el.selectionStart, to: el.selectionEnd } : null;
+}
+function restoreFocus(mark) {
+  const el = mark && box().querySelector(mark.at);
+  if (!el) { if (mark) $("set-body").focus({ preventScroll: true }); return; }
+  el.focus({ preventScroll: true });
+  if (typeof mark.from === "number" && el.type !== "number") try { el.setSelectionRange(mark.from, mark.to); } catch {}
+}
+
+// One line of a section: its name on the left, the control and a few words on the right.
+function row(label, control, { key = "", help = "", error = "", ruled = false, group = false } = {}) {
+  return `${ruled ? `<hr class="set-rule">` : ""}<div class="set-row${error ? " bad" : ""}"${key ? ` data-row="${esc(key)}"` : ""}>
+    <div class="set-label"${key ? ` id="set-l-${esc(key)}"` : ""}>${esc(label)}:</div>
+    <div class="set-edit"${group ? ` role="group"${key ? ` aria-labelledby="set-l-${esc(key)}"` : ""}` : ""}>${control}
+      ${error ? `<p class="set-bad" role="alert"${key ? ` id="set-e-${esc(key)}"` : ""}>${esc(error)}</p>` : ""}
+      ${help ? `<div class="set-help">${help}</div>` : ""}</div></div>`;
+}
+
+function fieldRow(f) {
+  const error = st.error?.key === f.key ? st.error.message : "";
+  const named = `aria-labelledby="set-l-${esc(f.key)}"${error ? ` aria-invalid="true" aria-describedby="set-e-${esc(f.key)}"` : ""}`;
+  const options = { key: f.key, help: esc(f.help), error, ruled: RULED.has(f.key) };
+  const now = LIVE.has(f.key) ? pref(f.key) : value(f.key);
+
+  if (f.key === "theme") return row(f.label, palettes(f, now), { ...options, group: true });
+  if (f.kind === "flag") return row(f.label, `<label class="set-tick"><input type="checkbox" data-set-flag="${esc(f.key)}"${
+    now ? " checked" : ""}>Show ${esc(HELPER.name)}</label>`, options);
+  if (f.key === "ai_provider") return row(f.label, popup(f, now, named), { ...options, help: esc(f.help) + aiNote(now) }) + keyRow();
+  if (f.key === "ai_model") return modelRow(f, named, options);
+  if (f.kind === "choice") return SIDE_BY_SIDE.has(f.key)
+    ? row(f.label, segments(f, now), { ...options, group: true }) : row(f.label, popup(f, now, named), options);
+  if (f.kind === "number") {
+    const spent = st.data.spending?.[f.key === "read_monthly_cap" ? "read" : "ask"];
+    return row(f.label, `<div class="set-line"><span class="set-unit" aria-hidden="true">$</span>
+      <input class="field set-num" type="number" min="0" step="0.5" data-set-key="${esc(f.key)}" value="${esc(now)}" ${named}>
+      ${spent === undefined ? "" : `<span class="set-dim">${dollars(spent)} used this month</span>`}</div>`, options);
+  }
+  if (LISTS.has(f.kind)) return row(f.label, listEditor(f, now, named), options);
+
+  const vaults = f.kind === "notes" ? st.data.notes_folders.filter((v) => v !== now) : [];
+  return row(f.label, `<div class="set-line"><input class="field" type="text" data-set-key="${esc(f.key)}" value="${esc(now)}"
+      placeholder="${esc(f.placeholder)}" spellcheck="false" autocomplete="off" ${named}>${chooser(f)}</div>${
+    vaults.length ? `<div class="set-line">${vaults.map((v) => `<button class="btn" data-set-use="${esc(f.key)}" data-value="${esc(v)}"
+      title="A folder in your Obsidian vault">Use ${esc(v)}</button>`).join("")}</div>` : ""}`, options);
+}
+
+const dollars = (n) => (n > 0 && n < 0.01 ? "Under $0.01" : `$${n.toFixed(2)}`);
+const chooser = (f) => (DIALOG[f.kind] ? `<button class="btn" data-set-choose="${esc(f.key)}" aria-label="Choose: ${esc(f.label)}">Choose folder…</button>` : "");
+
+const segments = (f, now) => `<div class="seg">${f.choices.map((c) =>
+  `<button data-set-pick="${esc(f.key)}" data-value="${esc(c)}" aria-pressed="${c === now}">${esc(f.labels[c] ?? c)}</button>`).join("")}</div>`;
+
+const popup = (f, now, named) => `<span class="set-select"><select class="field" data-set-key="${esc(f.key)}" ${named}>${f.choices.map((c) =>
+  `<option value="${esc(c)}"${c === now ? " selected" : ""}>${esc(f.labels[c] ?? c)}</option>`).join("")}</select></span>`;
+
+// Chips, and a box to add one more.
+function listEditor(f, now, named) {
+  const chips = [...f.builtin.map((v) => `<span class="tagchip fixed" title="Built in, always on">${esc(v)}</span>`),
+    ...now.map((v, i) => `<span class="tagchip">${v === "" ? "<i>no name</i>" : esc(v)}<button data-set-remove="${esc(f.key)}"
+      data-index="${i}" aria-label="Remove ${esc(v || "marks with no name")}">×</button></span>`)];
+  const find = f.kind === "authors" ? `<button class="btn" data-set="authors">Find names in my PDFs</button>` : "";
+  return `${chips.length ? `<div class="set-chips">${chips.join("")}</div>` : ""}
+    <div class="set-line"><input class="field" type="text" data-set-add="${esc(f.key)}" value="${esc(st.typed[f.key] ?? "")}"
+      placeholder="${esc(f.placeholder)}" spellcheck="false" autocomplete="off" ${named}>${
+      chooser(f) || find || `<button class="btn" data-set-added="${esc(f.key)}">Add</button>`}</div>${
+      f.kind === "authors" && st.authors ? foundAuthors(now) : ""}`;
+}
+
+function foundAuthors(now) {
+  if (!st.authors.length) return `<p class="set-dim">No highlights or notes in your PDFs yet.</p>`;
+  const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  return `<div class="set-found">${st.authors.slice(0, 12).map((a) => `<label class="set-tick"><input type="checkbox"
+    data-set-author="${esc(a.name)}"${now.includes(a.name) ? " checked" : ""}>${a.name ? esc(a.name) : "<i>no name</i>"}
+    <span class="set-dim">${count(a.files, "file")}, ${count(a.marks, "mark")}</span></label>`).join("")}</div>`;
+}
+
+// --- Appearance ---------------------------------------------------------------------
+
+// Each card is a small window drawn with that palette's own colors.
+function palettes(f, now) {
+  const bars = (...widths) => widths.map((w) => `<i style="width:${w}%"></i>`).join("");
+  return `<div class="set-palettes">${f.choices.map((c) => `<button data-set-pick="theme" data-value="${esc(c)}" aria-pressed="${c === now}">
+    <span class="mini" aria-hidden="true" data-theme="${esc(c)}" data-mode="${esc(pref("mode"))}"><span class="mini-side">${bars(80, 95, 65)}</span>
+      <span class="mini-list">${bars(70)}<b>${bars(82)}</b>${bars(60, 74)}</span><span class="mini-more"><u></u></span></span>
+    ${esc(f.labels[c])}</button>`).join("")}</div>`;
+}
+
+// --- Sidebar and list ---------------------------------------------------------------
+// Kept in this browser (columns.js, sidebar.js), and shown in the window behind at once.
+
+const SIDE = [["library", "Library"], ["review", "Triage"], ["pinned", "Pinned"],
+  ["project", "Projects"], ["course", "Courses"], ["fields", "Fields"]];
+const COLUMN_NAMES = { rd: "Reading status", st: "Record status", nt: "Notes and highlights", authors: "Authors", year: "Year",
+  title: "Title", abbr: "Journal", venue: "Journal, full name", in: "In", read_at: "Last read", added: "Added",
+  in_refs: "Added to refs", modified: "Modified" };
+
+function showOrHide(kind, id, on) {
+  const side = state.side;
+  if (kind === "column") showColumn(id, on);
+  else if (kind === "section") hideSection(id, !on, true);
+  else {
+    if (id === "review") side.quiet = on;
+    else if (id === "past") side.past = on;
+    else side.empty[id] = on;
+    saveSide();
+  }
+}
+
+function showRows() {
+  const ticks = (items, kind) => `<div class="set-ticks">${items.map((i) => `<label class="set-tick${i.fixed ? " off" : ""}"><input
+    type="checkbox" data-set-show="${kind}" data-value="${esc(i.id)}"${i.on ? " checked" : ""}${i.fixed ? " disabled" : ""}>${esc(i.name)}</label>`).join("")}</div>`;
+  const side = state.side;
+  const sections = SIDE.map(([id, name]) => ({ id, name, on: !side.hidden.includes(id), fixed: KEEP_SECTIONS.has(id) }));
+  const quiet = [
+    { id: "project", name: "Hide empty projects", on: Boolean(side.empty.project) },
+    { id: "course", name: "Hide empty courses", on: Boolean(side.empty.course) },
+    { id: "review", name: "Hide empty triage lists", on: side.quiet },
+    { id: "past", name: "Hide past terms", on: Boolean(side.past) },
+  ];
+  const columns = layout.order.map((id) => ({ id, name: COLUMN_NAMES[id] ?? COLUMNS[id].name ?? COLUMNS[id].label,
+    on: !layout.hidden.includes(id), fixed: id === "title" }));
+  return row("Sidebar", ticks(sections, "section"), { group: true,
+      help: "Right-click a heading in the sidebar to sort what is under it." })
+    + row("Empty ones", ticks(quiet, "quiet"), { group: true,
+      help: "A hidden project or course keeps its papers, and search still finds it." })
+    + row("Projects and courses", `<div class="set-line"><button class="btn" data-set="chooser">Choose which ones show…</button></div>`,
+      { help: "Pin or hide many at once." })
+    + row("Columns", ticks(columns, "column"), { group: true, ruled: true,
+      help: "Drag a column heading in the list to move it." });
+}
+
+// --- Fields and methods -------------------------------------------------------------
+
+function subjectRow() {
+  const on = st.data.subjects.find((s) => same(s.fields, value("fields")) && same(s.methods, value("methods")));
+  return row("Start from", `<span class="set-select"><select class="field" data-set-subject="1" aria-labelledby="set-l-subject">
+    ${on ? "" : `<option value="">Your own lists</option>`}${st.data.subjects.map((s) =>
+      `<option${s === on ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select></span>`,
+    { key: "subject", help: "Replaces both lists below with ready-made ones." });
+}
+
+// --- AI service ---------------------------------------------------------------------
+
+const service = () => st.data.ai_services.find((a) => a.provider === value("ai_provider"));
+// A model belongs to its service: another service starts with its own default.
+const model = () => ("ai_model" in st.draft || !("ai_provider" in st.draft) ? value("ai_model") : "");
+
+function keyRow() {
+  const ai = service();
+  const get_ = `Never shown again or written to a file. <a href="${esc(ai.key_page)}" target="_blank" rel="noreferrer">Get a key</a>`;
+  const stored = { set: "Stored in the macOS Keychain", environment: `From ${ai.key_env}` }[ai.key];
+  if (stored && !st.newKey) {
+    return row("API key", `<div class="set-line"><span class="set-ok" aria-hidden="true"></span><span class="set-grow">${esc(stored)}</span>
+      <button class="btn" data-set="newkey">Replace…</button></div>`, { key: "ai_key", help: get_ });
+  }
+  const error = st.error?.key === "ai_key" ? st.error.message : "";
+  return row("API key", `<div class="set-line"><input class="field" type="password" id="set-key" data-secret="ai" aria-labelledby="set-l-ai_key"
+      placeholder="${ai.key_prefix ? `${esc(ai.key_prefix)}…` : "Paste the key"}" autocomplete="off" spellcheck="false">
+      <button class="btn" data-set="savekey">Check and save</button>${stored ? `<button class="btn plain" data-set="oldkey">Cancel</button>` : ""}</div>
+      ${stored || error ? "" : `<p class="set-warn">No key yet. refs identifies only PDFs that print a DOI, arXiv or NBER number.</p>`}`,
+    { key: "ai_key", help: get_, error });
+}
+
+function modelRow(f, named, options) {
+  const ai = service(), typed = model();
+  const each = `about $${Number(ai.per_pdf.toPrecision(1))} a PDF`;
+  // The price that came with the settings is that of the saved model.
+  const known = (typed || ai.default_model) === ai.model;
+  const cost = !known ? "" : ai.listed ? each
+    : ai.provider === "openrouter" ? "OpenRouter reports its cost after each call; until then refs assumes the highest price"
+      : `refs does not know its price and counts it as ${each}, so the monthly limits stop early`;
+  const help = typed ? `${cost ? `${cost[0].toUpperCase()}${cost.slice(1)}. ` : ""}${f.help}`
+    : `Empty means ${ai.default_model}${cost ? `, ${cost}` : ""}. ${f.help}`;
+  return row(f.label, `<input class="field" type="text" data-set-key="ai_model" list="set-models" value="${esc(typed)}"
+      placeholder="${esc(ai.default_model)}" spellcheck="false" autocomplete="off" ${named}>
+    <datalist id="set-models">${ai.models.map((m) => `<option value="${esc(m)}">`).join("")}</datalist>`, { ...options, help: esc(help) });
+}
+
+async function saveKey() {
+  const input = $("set-key"), ai = service(), key = input.value.trim();
+  if (!key) { input.focus(); return; }
+  const button = box().querySelector(`[data-set="savekey"]`);
+  button.disabled = true;
+  button.textContent = "Checking…";
+  let answer;
+  try { answer = await post("/api/settings/key", { key, provider: ai.provider }); }
+  catch { answer = { error: "refs is not answering." }; }
+  if (answer.key) {
     ai.key = answer.key;
-    say(`${ai.company} key saved in the Keychain`
-      + ("ai_provider" in settings.draft ? "; save changes to start using it" : ""), 6000);
-    drawSettings();
-  });
+    st.newKey = false;
+    if (st.error?.key === "ai_key") st.error = null;
+    say(`${ai.company} key saved in the Keychain${"ai_provider" in st.draft ? ". Save the changes to start using it" : ""}.`, 6000);
+  } else st.error = { key: "ai_key", message: answer.error ?? "The key could not be saved." };
+  draw();
 }
+
+// --- Paper sources ------------------------------------------------------------------
+
+function openalexRow() {
+  const o = st.data.openalex;
+  if (!o) return "";
+  const error = st.error?.key === "openalex" ? st.error.message : "";
+  const stored = { set: "Stored in the macOS Keychain", environment: "From OPENALEX_API_KEY" }[o.key];
+  const until = o.limited_until ? `<p class="set-warn">Today’s allowance is used up until ${esc(clock(o.limited_until))}.</p>` : "";
+  const line = stored && !error ? `<span class="set-ok" aria-hidden="true"></span><span class="set-grow">${esc(stored)}</span>
+      ${o.key === "set" ? `<button class="btn" data-set="dropalex">Remove</button>` : ""}`
+    : `<input class="field" type="password" id="set-alex" data-secret="openalex" aria-labelledby="set-l-openalex" placeholder="Optional"
+        autocomplete="off" spellcheck="false"><button class="btn" data-set="savealex">Save key</button>`;
+  return row("OpenAlex key", `<div class="set-line">${line}</div>${until}`, { key: "openalex", error,
+    help: `A <a href="${esc(o.page)}" target="_blank" rel="noreferrer">free key</a> allows ten times more searches a day, for when you bring in a few hundred papers at once.` });
+}
+
+async function saveOpenalex(key) {
+  let answer;
+  try { answer = await post("/api/settings/openalex-key", { key }); }
+  catch { answer = { error: "refs is not answering." }; }
+  if (answer.openalex) {
+    st.data.openalex = answer.openalex;
+    if (st.error?.key === "openalex") st.error = null;
+    say(key ? "OpenAlex key saved in the Keychain." : "OpenAlex key removed.");
+  } else st.error = { key: "openalex", message: answer.error ?? "The key could not be saved." };
+  draw();
+}
+
+// --- Settings file ------------------------------------------------------------------
+
+const fileRows = () => row("Location", `<div class="set-line"><code class="set-grow">${esc(st.data.file)}</code>
+    <button class="btn" data-set="file">Open</button><button class="btn" data-set="reveal">Show in Finder</button></div>`,
+  { help: "Comments you write there are kept. The previous version is saved as <code>config.toml.bak</code>." });
+
+// --- events -------------------------------------------------------------------------
+
+async function onClick(event) {
+  const el = event.target.closest("button");
+  if (!el) return;
+  const d = el.dataset;
+  if (d.setSection) { st.section = d.setSection; st.newKey = false; draw(); }
+  else if (d.setPick) {
+    if (LIVE.has(d.setPick)) setPref(d.setPick, d.value);
+    else put(d.setPick, d.value);
+    draw();
+  }
+  else if (d.setRemove) { put(d.setRemove, value(d.setRemove).filter((_, i) => i !== Number(d.index))); draw(); }
+  else if (d.setAdded) { addTyped(d.setAdded); draw(); }
+  else if (d.setUse) { put(d.setUse, d.value); draw(); }
+  else if (d.setChoose) await chooseFolder(field(d.setChoose));
+  else if (d.set) await ACTIONS[d.set]?.(el);
+}
+
+const ACTIONS = {
+  close: closeSettings,
+  save,
+  discard: () => { forget(); draw(); },
+  newkey: () => { st.newKey = true; draw(); $("set-key").focus(); },
+  oldkey: () => { st.newKey = false; if (st.error?.key === "ai_key") st.error = null; draw(); },
+  savekey: saveKey,
+  savealex: () => { const key = $("set-alex").value.trim(); return key ? saveOpenalex(key) : $("set-alex").focus(); },
+  dropalex: () => saveOpenalex(""),
+  file: () => post("/api/settings/file", {}),
+  reveal: () => post("/api/settings/file", { reveal: true }),
+  chooser: openChooser,
+  authors: async (button) => {
+    button.disabled = true;
+    button.textContent = "Reading your highlights…";
+    st.authors = (await get("/api/settings/authors").catch(() => ({}))).authors ?? [];
+    draw();
+  },
+};
+
+async function chooseFolder(f) {
+  const answer = await post("/api/settings/folder", { prompt: `${f.label}:`, kind: DIALOG[f.kind],
+    ...(f.key !== "dropbox_root" && "dropbox_root" in st.draft ? { library: st.draft.dropbox_root } : {}) })
+    .catch(() => ({ error: "refs is not answering." }));
+  if (answer.error) st.error = { key: f.key, message: answer.error };
+  else if (!answer.path) return;                                    // cancelled
+  else if (f.kind === "folders") put(f.key, [...value(f.key).filter((v) => v !== answer.path), answer.path]);
+  else put(f.key, answer.short ?? answer.path);
+  draw();
+}
+
+function onChange(event) {
+  const el = event.target, d = el.dataset;
+  if (d.setFlag) { setPref(d.setFlag, el.checked); return; }
+  if (d.setShow) { showOrHide(d.setShow, d.value, el.checked); draw(); return; }
+  if (d.setSubject) {
+    const subject = st.data.subjects.find((s) => s.name === el.value);
+    if (!subject) return;
+    put("fields", [...subject.fields]);
+    put("methods", [...subject.methods]);
+    draw();
+  } else if (d.setAuthor !== undefined) {
+    const rest = value("annotation_authors").filter((v) => v !== d.setAuthor);
+    put("annotation_authors", el.checked ? [...rest, d.setAuthor] : rest);
+    draw();
+  } else if (d.setKey && el.tagName === "SELECT") {
+    if (d.setKey === "ai_provider") { delete st.draft.ai_model; st.newKey = false; if (st.error?.key === "ai_key") st.error = null; }
+    put(d.setKey, el.value);
+    draw();
+  }
+}
+
+// Typing changes the draft and the foot only: the box itself is left alone.
+function onInput(event) {
+  const el = event.target, d = el.dataset;
+  if (d.setAdd) {
+    if (el.value.trim()) st.typed[d.setAdd] = el.value;
+    else delete st.typed[d.setAdd];
+  } else if (d.setKey && el.tagName === "INPUT") {
+    put(d.setKey, field(d.setKey).kind === "number" && el.value !== "" ? Number(el.value) : el.value);
+  } else return;
+  drawFoot();
+}
+
+function onKey(event) {
+  event.stopPropagation();                                          // the page's own keys rest meanwhile
+  const el = event.target, d = el.dataset;
+  if (event.key === "Enter" && el.tagName === "INPUT") {
+    if (d.setAdd) { event.preventDefault(); addTyped(d.setAdd); draw(); }
+    else if (d.secret === "ai") { event.preventDefault(); saveKey(); }
+    else if (d.secret === "openalex") { event.preventDefault(); ACTIONS.savealex(); }
+  } else if (event.key === "s" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (changes()) save(); }
+}
+
+// Any button elsewhere that leads to a section: data-open-settings="folders".
+document.addEventListener("click", (event) => {
+  const section = event.target.closest?.("[data-open-settings]")?.dataset.openSettings;
+  if (section) openSettings(section);
+});

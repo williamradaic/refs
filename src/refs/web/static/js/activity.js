@@ -5,10 +5,10 @@ import { blockedHtml } from "./access.js";
 import { $, clock, copyText, esc, get, post } from "./api.js";
 import { NOT_ANSWERING } from "./ask.js";
 import { APP } from "./brand.js";
-import { goTo } from "./go.js";
 import { helper } from "./helper.js";
 import { renderList, search } from "./list.js";
 import { notice, say, sayBad } from "./messages.js";
+import { openSettings } from "./settings.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { count, fileName } from "./words.js";
@@ -151,7 +151,6 @@ $("watchpanel").addEventListener("click", (event) => event.stopPropagation());
 // --- what waits for you ---------------------------------------------------------------------
 
 let later = null;                 // the size of the held batch you said "Not now" to
-const settings = () => goTo({ view: "settings" });
 
 // The box that says how to fix a blocked folder is already on the screen.
 const explained = () => [...document.querySelectorAll(".blocked")].some((box) => box.offsetParent);
@@ -172,10 +171,10 @@ function drawNotice(s) {
     notice(`${APP} cannot read ${s.blocked.length === 1 ? s.blocked[0].path || "your library folder" : `${s.blocked.length} folders`}.`,
            { tone: "bad", actions: [{ label: "How to fix it", run: () => toggleActivity(true) }] });
   } else if (s.limit_reached) {
-    notice("This month’s reading limit is used up. New PDFs wait until next month.", { tone: "warn", actions: [{ label: "Change the limit", run: settings }] });
+    notice("This month’s reading limit is used up. New PDFs wait until next month.", { tone: "warn", actions: [{ label: "Change the limit", run: () => openSettings("ai") }] });
   } else if (openalex?.limited_until) {
     notice(`OpenAlex’s daily limit is used up. Papers Crossref does not settle are looked up again at ${clock(openalex.limited_until)}.`,
-           { tone: "warn", actions: openalex.key === "missing" ? [{ label: "Add a free key", run: settings }] : [] });
+           { tone: "warn", actions: openalex.key === "missing" ? [{ label: "Add a free key", run: () => openSettings("sources") }] : [] });
   } else notice();
 }
 
@@ -229,7 +228,7 @@ export async function checkChanges() {
 
 $("list").addEventListener("click", async (event) => {
   const what = event.target.closest("[data-unid]")?.dataset.unid;
-  if (what === "key") settings();
+  if (what === "key") openSettings("ai");
   else if (what === "all") {
     await post("/api/identify/all");
     say("Identifying PDFs in the background. The list fills in when it is done.", 9000);

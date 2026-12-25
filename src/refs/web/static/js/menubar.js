@@ -6,6 +6,8 @@ import { renderColumnMenu } from "./columns.js";
 import { detailTab, showTab } from "./detail.js";
 import { search } from "./list.js";
 import { SEP, barClosed, batchMenu, ctx, openMenu, rowMenu } from "./menus.js";
+import { isDark } from "./prefs.js";
+import { openSettings } from "./settings.js";
 import { markSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 
@@ -15,12 +17,6 @@ import { state } from "./state.js";
 // do different things; Paper is the same menu as right-click and ".".
 
 const pressKey = (key, extra = {}) => document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...extra }));
-// Dark is on when the background is not the light one (whether the theme came
-// from the system or from t).
-export const isDark = () => {
-  const mode = document.documentElement.dataset.mode;
-  return mode === "dark" || (mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-};
 const ticked = (on, label) => `${on ? "☑" : "☐"} ${label}`;
 // A sidebar view (Go, Triage), as a click on its sidebar entry would choose it.
 const goView = (view) => () => {
@@ -62,7 +58,7 @@ export const BAR = {
         run: () => showTab(n + 1) })),
       SEP,
       { label: ticked(isDark(), "Dark theme"), key: "t", run: () => pressKey("t") },
-      { label: "Sidebar sections…", run: goView("sidebar") },
+      { label: "Sidebar sections…", run: () => openSettings("show") },
     ];
   },
   Paper: () => {

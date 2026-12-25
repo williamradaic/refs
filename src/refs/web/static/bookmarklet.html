@@ -3,39 +3,40 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>refs bookmarklet</title>
+  <title>refs</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/legacy.css">
   <link rel="stylesheet" href="/static/css/controls.css">
-  <style>
-    body { margin: 0; background: var(--ground); color: var(--fg); font: 13px/20px var(--sans); }
-    .page { max-width: 70ch; margin: 3em auto; padding: 0 16px; line-height: 1.6; }
-    .page h1 { font-size: 15px; }
-    .page p, .page ol { color: var(--dim); }
-    .grab { display: inline-block; margin: 1em 0; padding: 4px 1.5ch; border: 1px solid var(--accent);
-            color: var(--accent); font-weight: 700; cursor: grab; }
-    .grab.off { opacity: .4; pointer-events: none; }
-  </style>
+  <link rel="stylesheet" href="/static/css/pages.css">
 </head>
-<body>
-  <div class="page">
-    <h1>refs bookmarklet</h1>
-    <p>Drag this to your bookmarks bar (if you have an older <b>+ refs</b> there, replace it):</p>
-    <a class="grab off" id="grab" href="#">+ refs</a>
+<body class="page">
+  <main class="card">
+    <a class="brand" href="/" data-app></a>
+    <h1>Add papers from your browser</h1>
+    <p>Drag this button to your bookmarks bar. If the bar is hidden, ⇧⌘B shows it.</p>
+    <div class="dock"><a class="btn main off" id="grab" href="#">+ <span data-app></span></a></div>
+    <p class="note" id="note" role="status" hidden></p>
     <ol>
-      <li>Open any paper's PDF in your browser (publisher PDF, signed CDN link, Wiley/JPE/T&amp;F/AEA viewer, arXiv, NBER, SSRN, or an author's homepage) — or its article page — and click <b>+ refs</b>.</li>
-      <li><b>1-click PDF capture:</b> refs reads the PDF straight from your browser's own cache/session (signed in as you, through your library proxy) and uploads it directly into your library folder. No downloading to Downloads, no Enter.</li>
-      <li>A small refs window confirms the PDF arrived, follows identification and renaming, and closes itself automatically. Even if a publisher blocks popups or sets strict cross-origin policies, the PDF still lands straight in your library.</li>
-      <li>On a paywalled article page (before opening the PDF), with a library proxy set under settings, refs opens the page through your proxy so you can sign in and click <b>+ refs</b> again.</li>
+      <li>Open a paper’s PDF, or its page at the journal, arXiv, NBER, SSRN or its author’s site.</li>
+      <li>Click <strong>+ <span data-app></span></strong>. The PDF goes straight to your library folder, signed in as you are. Nothing lands in Downloads.</li>
+      <li>A small window shows the paper being identified and renamed, and then closes itself.</li>
     </ol>
-    <p>The bookmarklet carries a per-Mac key so only your own bookmark can upload directly to refs. After updating refs, drag <b>+ refs</b> to your bookmarks bar again.</p>
-    <p><a href="/">back to refs</a></p>
-  </div>
-  <script>
+    <p class="dim">Behind a paywall? With a library proxy in settings, the page opens again through your library. Sign in there, then click the button once more.</p>
+    <p class="dim">The button holds a key made for this Mac, so only yours can add to your library. After an update, or if you have an older button, replace it with this one.</p>
+    <div class="foot"><span class="space"></span><a class="btn" href="/">Open <span data-app></span></a></div>
+  </main>
+  <script type="module">
+    import { APP } from "/static/js/brand.js";
+
+    for (const el of document.querySelectorAll("[data-app]")) el.textContent = APP;
+    document.title = `${APP}: add from your browser`;
+    const link = document.getElementById("grab"), note = document.getElementById("note");
+    const tell = (text) => { note.textContent = text; note.hidden = false; };
+
     // What the bookmarklet runs inside the open PDF or article page.
     // Serialized with grab.toString(), so use BLOCK COMMENTS ONLY inside grab().
-    function grab(refs, token) {
+    // `refs`: where refs answers; `name`: what the app is called.
+    function grab(refs, token, name) {
       var d = document, loc = location.href;
       var cid = Math.random().toString(36).slice(2) + Date.now().toString(36);
       var one = function (n) {
@@ -118,16 +119,22 @@
       var toastEl = null;
       function toast(text, kind) {
         try {
+          var dark = matchMedia("(prefers-color-scheme: dark)").matches;
           if (!toastEl) {
             toastEl = d.createElement("div");
             toastEl.style.cssText =
-              "position:fixed;top:14px;right:14px;z-index:2147483647;max-width:44ch;" +
-              "padding:8px 14px;background:#101211;color:#d8d5cb;border:1px solid #e3a750;" +
-              "font:13px/1.5 ui-monospace,Menlo,monospace;box-shadow:0 4px 18px rgba(0,0,0,.35);";
+              "all:initial;position:fixed;top:14px;right:14px;z-index:2147483647;box-sizing:border-box;max-width:380px;" +
+              "padding:10px 14px 10px 28px;border-radius:8px;font:13px/18px -apple-system,system-ui,sans-serif;" +
+              (dark ? "background:#29241d;color:#f1ebdf;border:1px solid #4b4336;" : "background:#faf7ef;color:#1f1b16;border:1px solid #cfc4ad;") +
+              "box-shadow:0 8px 24px rgba(0,0,0,.18);";
+            toastEl.appendChild(d.createElement("i"));
+            toastEl.appendChild(d.createElement("span"));
             (d.body || d.documentElement).appendChild(toastEl);
           }
-          toastEl.style.borderColor = kind === "ok" ? "#8fbf7f" : kind === "bad" ? "#e07a63" : "#e3a750";
-          toastEl.textContent = "refs: " + text;
+          var tone = kind === "ok" ? (dark ? "#86d56c" : "#2c7d2f") : kind === "bad" ? (dark ? "#ff9d8f" : "#b3261e") : (dark ? "#f59d48" : "#f08419");
+          toastEl.firstChild.style.cssText = "all:initial;position:absolute;left:13px;top:16px;width:7px;height:7px;border-radius:50%;background:" + tone;
+          toastEl.lastChild.style.cssText = "all:unset";
+          toastEl.lastChild.textContent = text;
         } catch (e) {}
       }
       function hideToast(ms) {
@@ -139,7 +146,7 @@
         refs + "/capture?cid=" + encodeURIComponent(cid) +
         "&add=" + encodeURIComponent(loc) +
         (doi ? "&doi=" + encodeURIComponent(doi) : ""),
-        "refs-add", "width=720,height=420"
+        "refs-add", "width=600,height=460"
       );
 
       var ready = false, sent = false, pendingPayload = null;
@@ -253,10 +260,10 @@
             .then(function (r) { return r.json(); })
             .then(function (s) {
               if (!s.found) return;
-              if (s.message) { toast("✓ " + s.message, "ok"); clearInterval(iv); hideToast(4000); return; }
+              if (s.message) { toast(s.message, "ok"); clearInterval(iv); hideToast(4000); return; }
               if (s.job_info && s.job_info.state !== "running") {
                 var ok = s.job_info.state === "done";
-                toast((ok ? "✓ " : "✗ ") + (s.job_info.message || s.job_info.state).split("\n")[0], ok ? "ok" : "bad");
+                toast((s.job_info.message || (ok ? "Added." : "That did not work.")).split("\n")[0], ok ? "ok" : "bad");
                 clearInterval(iv); hideToast(ok ? 4500 : 8000);
               }
             }).catch(function () { clearInterval(iv); hideToast(3000); });
@@ -283,7 +290,7 @@
           "&doi=" + encodeURIComponent(meta.doi || "") +
           "&title=" + encodeURIComponent((meta.title || "").slice(0, 160));
         var asked = setTimeout(function () {
-          toast("waiting to send the PDF. If the browser asks whether this site may reach your local network, " +
+          toast("Waiting to send the PDF to " + name + ". If the browser asks whether this site may reach your local network, " +
                 "or other apps on this device, choose Allow.");
         }, 2500);
         return fetch(refs + "/api/capture-upload" + q, {
@@ -298,8 +305,8 @@
           sent = true;
           postWin({ type: "refs-uploaded", cid: cid, result: result, meta: meta });
           if (!win || toastEl) {
-            if (result.message) { toast("✓ " + result.message, "ok"); hideToast(4000); }
-            else { toast("PDF saved (" + (pdfBuf.byteLength / 1048576).toFixed(1) + " MB) — adding …"); pollToast(); }
+            if (result.message) { toast(result.message, "ok"); hideToast(4000); }
+            else { toast("The PDF is in " + name + " (" + (pdfBuf.byteLength / 1048576).toFixed(1) + " MB). Working out what it is …"); pollToast(); }
           }
         }).catch(function () {
           clearTimeout(asked);
@@ -315,7 +322,7 @@
               if (sent) return;
               sent = true;
               if (!submitFormFallback(pdfBuf) && !win) {
-                toast("could not hand PDF to refs (blocked by site policy)", "bad");
+                toast("This site does not let the PDF go to " + name + ". Download it, and drop it on the " + name + " window.", "bad");
                 hideToast(6000);
               }
             }, 1600);
@@ -323,7 +330,7 @@
         });
       }
 
-      if (!win) toast("reading PDF …");
+      if (!win) toast("Reading the PDF …");
       grabPdf().then(function (pdfBuf) {
         if (pdfBuf) {
           var msg = { type: "refs-capture", cid: cid, token: token, url: loc, meta: meta, pdf: pdfBuf };
@@ -342,14 +349,13 @@
     }
 
     fetch("/api/bookmarklet").then((r) => r.json()).then(({ token }) => {
-      const code = `(${grab})(${JSON.stringify(location.origin)},${JSON.stringify(token)})`;
-      const link = document.getElementById("grab");
+      const code = `(${grab})(${[location.origin, token, APP].map((v) => JSON.stringify(v)).join(",")})`;
       link.href = "javascript:" + encodeURIComponent(`void ${code}`);
       link.classList.remove("off");
-    });
-    document.getElementById("grab").addEventListener("click", (event) => {
+    }).catch(() => tell(`${APP} is not answering. Reload this page in a moment.`));
+    link.addEventListener("click", (event) => {
       event.preventDefault();
-      alert("Drag this to the bookmarks bar instead of clicking it.");
+      tell("Drag it to the bookmarks bar. Click it there, on a paper’s page.");
     });
   </script>
 </body>

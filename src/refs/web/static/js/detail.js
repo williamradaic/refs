@@ -86,7 +86,8 @@ async function drawDetail() {
   if (authors) head += `<p>${esc(authors)}</p>`;
   if (where) head += `<p class="dim">${esc(where)}</p>`;
   const proxied = !firstPath && state.proxy && (work?.user?.source_url || (meta.doi ? `https://doi.org/${meta.doi}` : ""));
-  const open = firstPath ? `<a class="btn main" href="/file?path=${encodeURIComponent(firstPath)}" target="_blank">Open PDF <kbd>⏎</kbd></a>`
+  const deciding = item.tkind === "review";       // ⏎ and the main button take the first choice then
+  const open = firstPath ? `<a class="btn${deciding ? "" : " main"}" href="/file?path=${encodeURIComponent(firstPath)}" target="_blank">Open PDF${deciding ? "" : " <kbd>⏎</kbd>"}</a>`
     : proxied ? `<a class="btn" href="${esc(proxyUrl(state.proxy, proxied))}" target="_blank" rel="noreferrer">Get it at the library</a>`
     : `<span class="dim nopdf">No PDF yet</span>`;
   const copying = [citations && `<button data-act="cite" title="Copy the citation, ready to paste (c). Style: ${CITE_STYLES[citeStyle]}">Citation</button>`,

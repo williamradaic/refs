@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
-from . import contexts, providers, subjects
+from . import cite, contexts, providers, subjects
 
 
 def _macos_full_name() -> str:
@@ -138,7 +138,20 @@ DEFAULTS: dict = {
     # saved with no author. Compared without regard to case. The default is
     # this Mac account's name; add your iPad's name in config.toml.
     "annotation_authors": [name for name in [_macos_full_name()] if name] + [""],
+    # How the page looks: one of THEMES, in "light", "dark" or "auto" (follow the Mac).
+    "theme": "paper-orange",
+    "mode": "auto",
+    # The helper character on empty screens, in setup, during long reads and in About.
+    "helper": True,
+    # The citation style that `c` copies on the page: "apa", "chicago" or "aer" (cite.py).
+    "cite_style": "apa",
 }
+
+THEMES = {"paper-orange": "Paper orange", "paper-blue": "Paper blue", "bondi": "Bondi", "harbor": "Harbor"}
+MODES = ("auto", "light", "dark")
+
+# Settings that only the page uses: changing them needs no scan of the folders.
+PAGE_ONLY = ("theme", "mode", "helper", "cite_style")
 
 
 # Settings whose config.toml values are added to the defaults instead of replacing them.
@@ -183,6 +196,10 @@ class Config:
     contact_email: str = ""     # also read on its own by contact_email() below
     library_proxy: str = ""     # e.g. EZproxy's ".../login?qurl="; "" = none
     downloads_folder: Path | None = None   # None = off: the Downloads view is hidden
+    theme: str = "paper-orange"
+    mode: str = "auto"
+    helper: bool = True
+    cite_style: str = "apa"
 
     def absolute(self, rel: str) -> Path:
         """Turn a Dropbox-relative path into a real path on this machine."""
@@ -321,6 +338,10 @@ def _build(user: dict | None = None) -> Config:
         # Expanded now, so "~" means the HOME of this run (the tests use a fake one).
         downloads_folder=(Path(settings["downloads_folder"]).expanduser()
                           if str(settings["downloads_folder"]).strip() else None),
+        theme=_choice(settings["theme"], "theme", set(THEMES)),
+        mode=_choice(settings["mode"], "mode", set(MODES)),
+        helper=_flag(settings["helper"], "helper"),
+        cite_style=_choice(settings["cite_style"], "cite_style", set(cite.STYLES)),
     )
 
 
@@ -419,6 +440,13 @@ def _choice(value: str, key: str, allowed: set[str]) -> str:
     """A setting that must be one of a few words; say so clearly if it is not."""
     if value not in allowed:
         raise SystemExit(f"config.toml: {key} must be one of {', '.join(sorted(allowed))}, not {value!r}.")
+    return value
+
+
+def _flag(value: bool, key: str) -> bool:
+    """A setting that is on or off."""
+    if not isinstance(value, bool):
+        raise SystemExit(f"config.toml: {key} must be true or false, not {value!r}.")
     return value
 
 

@@ -3,9 +3,10 @@
 import { blockedHtml } from "./access.js";
 import { follow } from "./adding.js";
 import { $, esc, get, say } from "./api.js";
+import { dayShort } from "./columns.js";
 import { openFolderPicker } from "./pickers.js";
 import { trashFromDownloads } from "./questions.js";
-import { listToken, search } from "./list.js";
+import { barHtml, listToken, search } from "./list.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { aiCost } from "./activity.js";
@@ -20,86 +21,78 @@ import { aiCost } from "./activity.js";
 const DL_KIND = { paper: "paper", maybe: "maybe", other: "not a paper?", unreadable: "unreadable",
   incomplete: "downloading?" };
 const fileSize = (bytes) => bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} kB` : `${(bytes / 1e6).toFixed(1)} MB`;
-const fileDate = (t) => new Date(t * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+const fileDate = (t) => dayShort(new Date(t * 1000).toISOString().slice(0, 10));
+const isPaper = (i) => ["paper", "maybe"].includes(i.kind);
+
+// A list of files to tick, for Downloads and the Inbox. A file that cannot be taken has no box.
+export const pickRow = ({ key, can, kind, name, title = name, why, end = "" }) =>
+  `<label class="row pick${can ? "" : " off"}"><span class="tick">${can
+    ? `<input type="checkbox" data-path="${esc(key)}"${state.picked.has(key) ? " checked" : ""}>` : ""}</span>
+    <span class="kind k-${kind}">${esc(DL_KIND[kind] ?? kind)}</span><span class="su" title="${esc(title)}">${esc(name)}</span>
+    <span class="pr" title="${esc(why)}">${esc(why)}</span>${end}</label>`;
+export const pickTopic = (name, n, button = "", kind = "") => `<div class="topic ${kind}">${esc(name)} · ${n}${button}</div>`;
+// "Tick all", or "Untick all" when all of them are.
+export const tickAll = (n) => !n ? "" : `<button class="btn" data-pick="${state.picked.size < n ? "all" : "none"}">${
+  state.picked.size < n ? "Tick all" : "Untick all"}</button>`;
+export const takeButton = (attr) => `<button class="btn main" ${attr}${state.picked.size ? "" : " disabled"}>Take in <span class="dln">${state.picked.size || ""}</span></button>`;
 
 export async function showDownloads(token) {
   const data = await get("/api/downloads");
   if (token !== listToken) return;
   state.items = [];
   state.dl = data;
-  if (!data.folder) {
-    $("count").textContent = "downloads";
-    $("list").innerHTML = `<div class="empty">no Downloads folder${data.setting ? ` at ${esc(data.setting)}` : ""}.
-      Set one under settings (Library → Downloads folder).</div>`;
+  if (!data.folder || data.blocked?.by === "waiting") {
+    $("count").textContent = "";
     $("detail").innerHTML = "";
+    $("list").innerHTML = `<div class="listtop">${barHtml("<h1>Downloads</h1>")}</div>` + (data.folder
+      ? blockedHtml([{ ...data.blocked, path: data.where }], data.program)
+      : `<div class="empty">There is no Downloads folder${data.setting ? ` at ${esc(data.setting)}` : ""}.<br>
+        <button class="btn" data-open-settings="folders">Choose it in Settings…</button></div>`);
+    if (data.folder) setTimeout(() => { if (token === listToken) showDownloads(token); }, 2000);
     return;
   }
-  if (data.blocked?.by === "waiting") {
-    $("count").textContent = "downloads";
-    $("list").innerHTML = blockedHtml([{ ...data.blocked, path: data.where }], data.program);
-    $("detail").innerHTML = "";
-    setTimeout(() => { if (token === listToken) showDownloads(token); }, 2000);
-    return;
-  }
-  const papers = (i) => ["paper", "maybe"].includes(i.kind);
-  const waiting = data.items.filter((i) => !i.in_refs);
-  const shown = data.items.filter((i) => state.dlOthers || papers(i) || i.in_refs);
-  const hidden = data.items.length - shown.length;
-  const had = data.items.filter((i) => i.in_refs);     // copies refs has: may go to the Trash
+  const waiting = data.items.filter((i) => !i.in_refs), had = data.items.filter((i) => i.in_refs);
+  const papers = waiting.filter(isPaper), others = waiting.filter((i) => !isPaper(i));
   const takeable = new Set(waiting.filter((i) => i.kind !== "incomplete").map((i) => i.name));
   for (const name of [...state.picked]) if (!takeable.has(name)) state.picked.delete(name);
-  $("count").textContent = `${waiting.filter(papers).length} papers in Downloads`;
+  $("count").textContent = data.older ? `${data.older} older PDFs are not listed` : `${data.items.length} PDFs in Downloads`;
   // The sidebar's count was taken before the server had looked at new files.
   const nav = $("side").querySelector('.nav[data-view="downloads"] .n');
-  if (nav) nav.textContent = waiting.filter(papers).length;
+  if (nav) nav.textContent = papers.length;
 
-  let html = `<div class="bar">
-    <button class="act" data-pick="all">select all</button>
-    <button class="act" data-pick="none">select none</button>
-    <span class="where"><span id="npicked">${state.picked.size}</span> ticked</span>
-    <button class="act" data-dl-others="1">${state.dlOthers ? "hide the other PDFs" : `show ${hidden} other PDFs`}</button>
-    ${had.length ? `<button class="act" data-dl-trash="*">trash the ${had.length} already in refs</button>` : ""}
-  </div>`;
+  const line = (item, end = "") => pickRow({ key: item.name, can: takeable.has(item.name), kind: item.kind, name: item.name,
+    why: item.in_refs ? item.in_refs : item.why,
+    end: `<span class="size">${fileSize(item.size)}</span><span class="day">${fileDate(item.modified)}</span>${end}` });
+  const shown = state.dlOthers ? [...papers, ...others] : papers, can = shown.filter((i) => takeable.has(i.name)).length;
+  let html = `<div class="listtop">${barHtml("<h1>Downloads</h1>", papers.length === 1 ? "1 paper" : `${papers.length} papers`,
+    (others.length ? `<button class="btn" data-dl-others="1">${state.dlOthers ? "Hide" : "Show"} ${others.length} other PDF${others.length === 1 ? "" : "s"}</button>` : "")
+    + tickAll(can) + takeButton(`data-dl="dump"`))}</div>`;
   html += blockedHtml(data.blocked ? [data.blocked] : [], data.program, { retry: false });
-  if (!shown.length && !data.blocked) html += `<div class="empty">no PDFs that look like papers in ${esc(data.folder)}.</div>`;
-  for (const item of shown) {
-    const can = takeable.has(item.name);
-    const about = `${fileDate(item.modified)} · ${fileSize(item.size)}${item.pages ? ` · ${item.pages} p.` : ""}`;
-    const why = item.in_refs ? `already in refs: ${item.in_refs}` : `${DL_KIND[item.kind] ?? item.kind}: ${item.why}`;
-    html += `<label class="prop dl${can ? "" : " off"}"><input type="checkbox" data-path="${esc(item.name)}"${
-      state.picked.has(item.name) ? " checked" : ""}${can ? "" : " disabled"}>
-      <span class="name" title="${esc(item.name)}">${esc(item.name)}</span>
-      <span class="about">${esc(about)}</span>
-      <span class="who ${item.kind}" title="${esc(why)}">${esc(why)}</span>${item.in_refs
-        ? `<button class="act trash" data-dl-trash="${esc(item.name)}" title="move this copy in Downloads to the Trash">trash</button>` : ""}</label>`;
+  if (papers.length) html += pickTopic("Papers", papers.length) + papers.map((i) => line(i)).join("");
+  else if (!data.blocked) html += `<div class="empty">No new papers in ${esc(data.folder)}.</div>`;
+  if (state.dlOthers && others.length) html += pickTopic("Other PDFs", others.length) + others.map((i) => line(i)).join("");
+  if (had.length) {
+    html += pickTopic("Already in refs", had.length, `<button class="link" data-dl-trash="*">Trash ${had.length === 1 ? "it" : `all ${had.length}`}</button>`)
+      + had.map((i) => line(i, `<button class="link" data-dl-trash="${esc(i.name)}" title="Move this copy in Downloads to the Trash">Trash</button>`)).join("");
   }
-  if (data.older) html += `<div class="where" style="padding: 4px 2ch">${data.older} older PDFs are not listed.</div>`;
   $("list").innerHTML = html;
   drawDownloadsDetail();
 }
 
 function drawDownloadsDetail() {
-  const data = state.dl;
-  const copy = state.dlMode === "copy";
-  $("detail").innerHTML = `<div class="label">Downloads</div>
-    <p>PDFs saved in <code>${esc(data.where)}</code>, newest first. Tick the ones to bring into refs.</p>
-    <div class="acts" style="margin-top:8px">
-      <button class="act" data-dl="dump">take into ${esc(data.dump)} (<span class="dln">${state.picked.size}</span>)</button>
-      <button class="act" data-dl="folder">take into folder…</button>
-    </div>
-    <div class="dlopts">
-      <label><input type="radio" name="dlmode" value="move"${copy ? "" : " checked"}> move out of Downloads</label>
-      <label><input type="radio" name="dlmode" value="copy"${copy ? " checked" : ""}> copy (the original stays)</label>
-      <label><input type="checkbox" name="dlqueue"${state.dlQueue ? " checked" : ""}> also queue them</label>
-    </div>
-    <div class="adder" style="margin-top:6px"><input name="dlinto" value="${esc(state.dlInto ?? "")}"
-      placeholder="and put them in: #220a #bets (optional)" spellcheck="false" autocomplete="off"></div>
-    <p class="where" style="margin-top:8px">Each one is then read like any new paper (${aiCost()} a PDF).
-    A PDF refs already has, byte for byte, is left in Downloads.</p>
-    <p class="where" style="margin-top:8px"><b>paper</b> and <b>maybe</b> come from what is printed in
-    the PDF (an identifier, an abstract, references, its length), read on this Mac; nothing is sent
-    anywhere before you take a file in. Receipts, tickets and statements are under
-    <b>show other PDFs</b>.</p>`;
+  const data = state.dl, copy = state.dlMode === "copy";
+  $("detail").innerHTML = `<div class="takein"><h1>Take in from Downloads</h1>
+    <p>PDFs saved in ${esc(data.where)}, newest first. Tick the ones to bring into refs. Each is then read like any new paper (${aiCost()} a PDF).</p>
+    <section><h2 class="heading">Into</h2>
+      <dl class="facts"><dt>Folder</dt><dd>${esc(data.dump)} <button class="link" data-dl="folder">Another…</button></dd></dl>
+      <input class="field" name="dlinto" aria-label="Projects or courses to put them in" value="${esc(state.dlInto ?? "")}"
+        placeholder="Projects or courses: #220a #bets" spellcheck="false" autocomplete="off"></section>
+    <section><h2 class="heading">How</h2>
+      <label class="check"><input type="radio" name="dlmode" value="move"${copy ? "" : " checked"}><span>Move them out of Downloads</span></label>
+      <label class="check"><input type="radio" name="dlmode" value="copy"${copy ? " checked" : ""}><span>Copy them, and leave the originals</span></label>
+      <label class="check"><input type="checkbox" name="dlqueue"${state.dlQueue ? " checked" : ""}><span>Put them on the queue</span></label></section>
+    <p class="dim">“Paper” and “maybe” come from what is printed in the PDF: an identifier, an abstract, references, its length.
+      That happens on this Mac. Nothing is sent anywhere before you take a file in.</p></div>`;
   for (const input of $("detail").querySelectorAll("input[name=dlmode]")) {
     input.addEventListener("change", () => { state.dlMode = input.value; });
   }
@@ -111,13 +104,20 @@ function drawDownloadsDetail() {
   });
 }
 
+// How many are ticked, on the buttons.
 export function dlCount() {
-  for (const el of $("detail").querySelectorAll(".dln")) el.textContent = state.picked.size;
+  const n = state.picked.size, all = $("list").querySelectorAll(".pick input").length;
+  for (const el of document.querySelectorAll(".dln")) {
+    el.textContent = n || "";
+    el.closest("button").disabled = !n;
+  }
+  const tick = $("list").querySelector("[data-pick]");
+  if (tick) { tick.dataset.pick = n < all ? "all" : "none"; tick.textContent = n < all ? "Tick all" : "Untick all"; }
 }
 
 export async function takeDownloads(where) {
   const names = [...state.picked];
-  if (!names.length) { say("tick the PDFs to take in first"); return; }
+  if (!names.length) { say("Tick the PDFs to take in first"); return; }
   if (where === "folder") {
     const copy = state.dlMode === "copy";
     openFolderPicker({ title: `${copy ? "Copy" : "Move"} ${names.length === 1 ? "this PDF" : `${names.length} PDFs`} to folder`,
@@ -130,22 +130,22 @@ export async function takeDownloads(where) {
 
 async function sendDownloads(names, folder, create) {
   const copying = state.dlMode === "copy";
-  say(`${copying ? "copying" : "moving"} ${names.length} PDFs …`, 0);
+  say(`${copying ? "Copying" : "Moving"} ${names.length} PDFs…`, 0);
   const response = await fetch("/api/downloads/take", { method: "POST",
     headers: { "Content-Type": "application/json", "X-Refs": "1" },
     body: JSON.stringify({ names, folder, create, mode: state.dlMode, queue: state.dlQueue,
                            collections: (state.dlInto ?? "").split(/[\s,]+/).map((w) => w.replace(/^#/, "")).filter(Boolean) }) });
   const result = await response.json();
-  if (!response.ok) { say(result.detail ?? "could not take them in", 9000); return; }
+  if (!response.ok) { say(result.detail ?? "Could not take them in", 9000); return; }
   state.picked.clear();
   const { taken, known, refused } = result;
   const parts = [];
-  if (taken.length) parts.push(`${copying ? "copied" : "moved"} ${taken.length} into ${result.folder}`);
+  if (taken.length) parts.push(`${copying ? "Copied" : "Moved"} ${taken.length} into ${result.folder}`);
   if (known.length) parts.push(`${known.length} already in refs (left in Downloads)`);
   if (refused.length) parts.push(`${refused.length} not taken (${refused[0].name}: ${refused[0].why})`);
   search();                                   // the list without what left
-  if (!result.job) { say(parts.join("; ") || "nothing taken in", 12000); loadSidebar(); return; }
-  say(parts.join("; ") + "; reading …", 0);
+  if (!result.job) { say(parts.join("; ") || "Nothing taken in", 12000); loadSidebar(); return; }
+  say(parts.join("; ") + ". Reading…", 0);
   await follow(Promise.resolve({ job: result.job }), taken.length === 1 ? taken[0].to.split("/").pop()
     : `${taken.length} PDFs`);
 }
@@ -160,8 +160,8 @@ export async function trashDownloads(which) {
   const response = await fetch("/api/downloads/trash", { method: "POST",
     headers: { "Content-Type": "application/json", "X-Refs": "1" }, body: JSON.stringify({ names }) });
   const result = await response.json();
-  if (!response.ok) { say(result.detail ?? "could not move them to the Trash", 9000); return; }
+  if (!response.ok) { say(result.detail ?? "Could not move them to the Trash", 9000); return; }
   const left = result.refused.length ? `; ${result.refused.length} kept (${result.refused[0].name}: ${result.refused[0].why})` : "";
-  say(`moved ${result.trashed.length} to the Trash${left}`, 9000);
+  say(`Moved ${result.trashed.length} to the Trash${left}`, 9000);
   search();
 }

@@ -12,6 +12,7 @@ import { openImport } from "./importer.js";
 import { say } from "./messages.js";
 import { search } from "./list.js";
 import { clearSearch } from "./searchbar.js";
+import { openSettings } from "./settings.js";
 import { state } from "./state.js";
 
 const button = (what, label, main = false) => `<button type="button" class="btn${main ? " main" : ""}" data-empty="${what}">${label}</button>`;
@@ -68,7 +69,7 @@ $("list").addEventListener("click", (event) => {
   const what = event.target.closest("[data-empty]")?.dataset.empty;
   if (what === "add") openAddPaper();
   else if (what === "import") openImport(state.collection ?? "");
-  else if (what === "folders") goTo({ view: "settings" });
+  else if (what === "folders") openSettings("folders");
   else if (what === "clear") clearSearch();
   else if (what === "whole") { state.collectionFilter = "all"; search(); }
   else if (what === "everywhere") {

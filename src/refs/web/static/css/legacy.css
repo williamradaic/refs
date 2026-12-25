@@ -52,83 +52,16 @@ dialog pre { margin: 0; font: inherit; }
 /* --- review views and the "file to…" picker --- */
 .bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 0 2ch; padding: 4px 2ch;
        background: var(--bg); border-bottom: 1px solid var(--line); }
-.topic.folder .act, .copyset .topic .act { margin-left: 1ch; }
-.prop { display: grid; grid-template-columns: 3ch minmax(0, 2fr) minmax(0, 3fr); column-gap: 1ch;
-        padding: 1px 2ch; cursor: pointer; }
-.prop:hover { background: color-mix(in srgb, var(--sel) 55%, transparent); }
-.prop input { margin: 0; accent-color: var(--accent); }
-.prop .old { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prop .new { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prop .who { grid-column: 2 / 4; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* downloads view: name and date on one line, the verdict below */
-.prop.dl { grid-template-columns: 3ch minmax(10ch, 1fr) minmax(0, max-content); }
-.prop.dl .trash { grid-column: 3; grid-row: 2; justify-self: end; }
-.prop.dl:has(.trash) .who { grid-column: 2 / 3; }
-.prop.dl .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prop.dl .about { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prop.dl .who.paper { color: var(--dim); }
-.prop.dl.off { cursor: default; }
-.prop.dl.off .name { color: var(--faint); }
-.bar .act, .bar .where { white-space: nowrap; }
-.dlopts { display: flex; flex-wrap: wrap; gap: 0 2ch; margin-top: 6px; color: var(--dim); }
-.dlopts input { accent-color: var(--accent); }
-details.kept { margin-top: 1.5em; }
-details.kept > summary { cursor: pointer; }
-.copy { display: flex; justify-content: space-between; gap: 2ch; padding: 1px 2ch 1px 4ch; }
-/* The Copies review's recommendation (keep.py): per copy, the action, then
-   its name, details and reason stacked, the buttons on a line of their own,
-   so the narrow list pane never squeezes the name. */
-.copyset .advice { padding: 0 2ch 2px 4ch; color: var(--dim); }
-.copyset .copy { display: grid; grid-template-columns: 7ch minmax(0, 1fr); column-gap: 1ch;
-                 padding: 3px 2ch 3px 4ch; }
-.copy .do { grid-column: 1; }
-.copy .what { grid-column: 2; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
-.copy .what .where, .copy .what .why { font-size: 12px; color: var(--dim); }
-.copy .what .why { font-style: italic; }
-.copyset .copy .acts { grid-column: 2; display: flex; flex-wrap: wrap; gap: 0 1.5ch; }
-.do-kept { color: var(--ok); }
-.do-trash { color: var(--dim); }
-.do-trashq { color: var(--warn); }
-.do-merge, .do-keep { color: var(--link); }
-.copy .path { overflow-wrap: anywhere; }
-.copy .acts { flex-wrap: nowrap; }
-#detail .chips .tag { cursor: pointer; }
-/* A copy's marks (annotations.py): ⚑ when it has marks the library copy lacks. */
-.loc .marks { color: var(--dim); font-size: 12px; }
-.loc .marks.flagged { color: var(--warn); }
-.loc .marks .act { margin-left: 1ch; }
 #detail code { color: var(--fg); }
 
-/* The AI's reason for ranking the selected paper (search answered by ask.py). */
-#detail .why { margin: 0 0 6px; color: var(--accent, #8a6d1f); font-size: 0.92em; }
-
-/* --- settings (the "settings" view; app.js drawSettings) --- */
-.settings { padding-bottom: 3em; container-type: inline-size; }
-.setting { display: grid; grid-template-columns: minmax(16ch, 26ch) minmax(0, 1fr); column-gap: 2ch;
-           padding: 6px 2ch 6px 1ch; }
-.setting .name { color: var(--fg); }
-.setting .edit-it { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 2ch; min-width: 0; }
-.setting .help, .setting .bad { grid-column: 2; margin: 2px 0 0; color: var(--dim); font-size: 12px; }
-.setting .bad, .bar .bad, #detail .bad { color: var(--bad); }
-.setting.has-bad .name { color: var(--bad); }
-.setting input, .setting select, #detail .adder input {
+.bar .bad { color: var(--bad); }
+#detail .adder input {
   font: inherit; color: var(--fg); background: none; min-width: 0; flex: 1 1 24ch;
   border: 0; border-bottom: 1px solid var(--line); padding: 1px 0; outline: 0; border-radius: 0;
 }
-.setting input:focus, .setting select:focus, #detail .adder input:focus { border-bottom-color: var(--accent); }
-.setting select { flex: 0 1 auto; max-width: 100%; }
-.setting input[type="checkbox"] { flex: none; accent-color: var(--accent); margin: 0 1ch 0 0; }
+#detail .adder input:focus { border-bottom-color: var(--accent); }
 .adder { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 2ch; width: 100%; }
-.found { display: grid; width: 100%; margin-top: 4px; }
-.found label { cursor: pointer; }
-.setup { margin: 8px 2ch 0 1ch; color: var(--warn); }
 .act:disabled { color: var(--faint); cursor: default; text-decoration: none; }
-/* A narrow list pane (its usual width): each label above its field. */
-@container (max-width: 620px) {
-  .setting { grid-template-columns: minmax(0, 1fr); padding-top: 8px; }
-  .setting .name { color: var(--dim); }
-  .setting .help, .setting .bad { grid-column: 1; }
-}
 
 /* --- context menus: same look as the columns menu, at the pointer --- */
 .ctx {
@@ -157,44 +90,6 @@ details.kept > summary { cursor: pointer; }
 #side .label.fold:hover .tw, #side .label.folded .tw { opacity: 1; }
 .label .sortname { text-transform: none; letter-spacing: 0; color: var(--faint); }
 
-/* The sidebar page: one row per collection. */
-.sbrow {
-  /* Name takes the room; the rest shrink (and cut off) when the pane is narrow. */
-  display: grid; grid-template-columns: 4ch 5ch minmax(10ch, 1fr) minmax(0, 12ch) minmax(0, 7ch) minmax(0, 13ch) minmax(0, 14ch);
-  column-gap: 1ch; padding: 1px 2ch; align-items: center;
-}
-.sbrow:hover:not(.sbhead) { background: color-mix(in srgb, var(--sel) 55%, transparent); }
-.sbrow input { margin: 0; accent-color: var(--accent); }
-.sbrow .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sbrow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sbrow .dim { color: var(--dim); }
-.sbrow.hid .tag { color: var(--faint); }
-.sbhead { color: var(--dim); font-size: 11px; letter-spacing: .1em; text-transform: uppercase;
-          border-bottom: 1px solid var(--line); padding-top: 4px; padding-bottom: 3px; }
-.sbfilter { background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--fg);
-            font: inherit; outline: 0; width: 16ch; }
-.sbsec { display: flex; flex-wrap: wrap; align-items: center; gap: 0 2ch; padding: 3px 0;
-         border-bottom: 1px solid var(--line); }
-.sbsec b { font-weight: 500; min-width: 12ch; }
-.sbsec select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); font: inherit; }
-.sbsec input { accent-color: var(--accent); }
-/* A narrow middle pane drops the dates, then kind and count, rather than cut them. */
-#list { container-type: inline-size; }
-@container (max-width: 620px) {
-  .sbrow { grid-template-columns: 4ch 5ch minmax(10ch, 1fr) minmax(0, 12ch) minmax(0, 7ch); }
-  .sbrow > :nth-child(n+6) { display: none; }
-}
-@container (max-width: 360px) {
-  .sbrow { grid-template-columns: 4ch 5ch minmax(0, 1fr); }
-  .sbrow > :nth-child(n+4) { display: none; }
-}
-
-/* --- published updates -------------------------------------------------- */
-.updgrid {
-  display: grid; grid-template-columns: 7ch minmax(0, 1fr); gap: 2px 1ch;
-  padding: 2px 2ch 4px 4ch; font-size: 12px;
-}
-.updpub { color: var(--ok); overflow-wrap: anywhere; }
 .danger-act { color: var(--bad); }
 
 /* --- the menu bar ------------------------------------------------------------------- */
@@ -207,28 +102,3 @@ details.kept > summary { cursor: pointer; }
 .mb:hover, .mb.ctxon { background: var(--fg); color: var(--bg); outline: 0; }
 @media (max-width: 1100px) { .menubar .mb { padding: 0 .6ch; } }
 
-/* --- triage: one layout for every queue ------------------------------------------------ */
-.row.tri { grid-template-columns: 2ch 12ch minmax(0, 1fr) minmax(0, 1.1fr); white-space: nowrap; cursor: default; }
-.row.tri > span { overflow: hidden; text-overflow: ellipsis; }
-.row.tri .tick { color: var(--accent); text-align: center; }
-.row.tri .prop { color: var(--dim); }
-.kind.k-review { color: var(--bad); }
-.kind.k-copies { color: var(--warn); }
-.kind.k-rename { color: var(--dim); }
-.trihead { padding: 8px 2ch 2px 1ch; color: var(--dim); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; }
-.tripanel { margin-bottom: 6px; }
-.tripanel .copyset .topic { display: none; }      /* the panel's heading already names the paper */
-.trichoices { display: flex; flex-direction: column; align-items: flex-start; }
-.tri-opt {
-  background: none; border: 0; border-left: 2px solid transparent; font: inherit; color: var(--link);
-  padding: 1px 1ch; cursor: pointer; text-align: left; width: 100%;
-}
-.tri-opt:hover { background: var(--sel); }
-.tri-opt.first { background: var(--sel); border-left-color: var(--accent); }
-.tri-opt kbd { margin: 0 .6ch; }
-.tri-opt kbd:first-child { margin-left: 0; }
-.trichoices .where { margin-top: 6px; }
-
-/* How a search result matched (the ≈ column): quiet, except the AI's picks. */
-.mt { color: var(--faint); text-align: center; }
-.mt.ai { color: var(--accent); }
