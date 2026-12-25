@@ -21,11 +21,12 @@ import sys
 import threading
 import time
 from contextlib import asynccontextmanager, closing
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Body, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -115,7 +116,7 @@ def create_app(watch: bool = False) -> FastAPI:
     async def revalidate(request, call_next):
         response = await call_next(request)
         if request.url.path == "/" or request.url.path.startswith("/static/") \
-                or request.url.path == "/bookmarklet":
+                or request.url.path in {"/bookmarklet", "/capture"}:
             response.headers["Cache-Control"] = "no-cache"
         return response
 
@@ -392,20 +393,28 @@ def create_app(watch: bool = False) -> FastAPI:
 
     # --- pages -------------------------------------------------------------------
 
+    def page(name: str) -> HTMLResponse:
+        """One of refs' pages, with the look chosen in settings written on its
+        <html> tag, so it is drawn right from the start (prefs.js changes it)."""
+        look = (f'data-theme="{cfg.theme}" data-mode="{cfg.mode}" '
+                f'data-helper="{"on" if cfg.helper else "off"}" data-cite-style="{cfg.cite_style}"')
+        text = (STATIC / name).read_text(encoding="utf-8")
+        return HTMLResponse(text.replace('<html lang="en">', f'<html lang="en" {look}>', 1))
+
     @app.get("/")
-    def home() -> FileResponse:
-        return FileResponse(STATIC / "index.html")
+    def home() -> HTMLResponse:
+        return page("index.html")
 
     @app.get("/bookmarklet")
-    def bookmarklet() -> FileResponse:
+    def bookmarklet() -> HTMLResponse:
         """A page with the "+ refs" bookmarklet to drag to the bookmarks bar."""
-        return FileResponse(STATIC / "bookmarklet.html")
+        return page("bookmarklet.html")
 
     @app.get("/capture")
-    def capture_page() -> FileResponse:
+    def capture_page() -> HTMLResponse:
         """The small window the bookmarklet opens: it receives the paper from
         the page and follows the add."""
-        return FileResponse(STATIC / "capture.html")
+        return page("capture.html")
 
     @app.get("/api/bookmarklet")
     def bookmarklet_token() -> dict:
@@ -1562,6 +1571,35 @@ def create_app(watch: bool = False) -> FastAPI:
                         scanner.scan(new_cfg, bg_conn)
             threading.Thread(target=_scan_bg, daemon=True).start()
 
+    def use_look(new_cfg: config.Config) -> None:
+        """Use new settings that only the page has a use for. Nothing else in
+        the file is taken up, because the folders are not scanned again."""
+        nonlocal cfg
+        cfg = replace(cfg, **settings.page_only(new_cfg))
+
+    @app.post("/api/preferences")
+    def save_preferences(changes: dict = Body(embed=True), only_unset: bool = Body(default=False, embed=True),
+                         x_refs: str | None = Header(default=None)):
+        """Save how the page looks and copies (config.PAGE_ONLY), as soon as it
+        is changed. `only_unset`: what the browser remembered before these were
+        settings, which never replaces a choice already in config.toml."""
+        guard(x_refs)
+        if other := set(changes) - set(config.PAGE_ONLY):
+            return JSONResponse({"error": f"{min(other)} is saved with the other settings"}, status_code=400)
+        try:
+            use_look(settings.save(changes, only_unset=only_unset))
+        except settings.SettingError as error:
+            return JSONResponse({"error": str(error), "key": error.key}, status_code=400)
+        return settings.page_only(cfg)
+
+    @app.post("/api/settings/file")
+    def open_settings_file(reveal: bool = Body(default=False, embed=True),
+                           x_refs: str | None = Header(default=None)) -> dict:
+        """Open config.toml in the Mac's text editor, or show it in Finder."""
+        guard(x_refs)
+        subprocess.run(["open", "-R" if reveal else "-t", str(settings.ensure_file())])
+        return {"ok": True}
+
     @app.get("/api/settings")
     def get_settings():
         """The settings page: config.toml as refs reads it now, field by field."""
@@ -1600,7 +1638,10 @@ def create_app(watch: bool = False) -> FastAPI:
         if zotero_import and first_run and config.not_set_up(new_cfg) is None:
             zotero.request(new_cfg, Path(zotero_import["folder"]).expanduser(),
                            copy_pdfs=bool(zotero_import.get("copy_pdfs", True)))
-        apply_settings(new_cfg)
+        if set(changes) <= set(config.PAGE_ONLY):
+            use_look(new_cfg)
+        else:
+            apply_settings(new_cfg)
         if approve_reads and watcher is not None:
             watcher.approve()
         return settings.current(new_cfg)
