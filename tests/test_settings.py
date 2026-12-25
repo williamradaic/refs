@@ -1,6 +1,7 @@
 """The settings page's back end: checking, saving and applying config.toml (settings.py)."""
 
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -255,3 +256,13 @@ def test_api_opens_the_settings_file(lib, monkeypatch):
     client.post("/api/settings/file", json={"reveal": True}, headers=H)
     assert ran == [["open", "-t", str(lib.path)], ["open", "-R", str(lib.path)]]
     assert lib.path.read_text() == settings.HEADER
+
+
+def test_api_folder_dialog_for_a_folder_anywhere_on_the_mac(lib, monkeypatch, tmp_path):
+    """The Downloads folder may lie outside the library; it is shown with a "~"."""
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    asked = []
+    monkeypatch.setattr(settings, "choose_folder", lambda prompt, start=None: asked.append(start) or tmp_path / "Down")
+    answer = TestClient(create_app()).post("/api/settings/folder", headers=H, json={"prompt": "x", "kind": "local"}).json()
+    assert asked == [tmp_path]
+    assert answer == {"path": str(tmp_path / "Down"), "short": "~/Down"}
