@@ -28,6 +28,10 @@ ln -s "$PWD/src/refs/skill" ~/.codex/skills/refs
 
 ## Trying changes without touching your library
 
+`uv run python tests/demo.py` serves a made-up library at `http://127.0.0.1:8765`,
+in a temporary folder with its own settings and Downloads. It is the quickest way
+to look at the page, on Linux too; `--empty` and `--setup` show the other starts.
+
 `.claude/launch.json` defines four local servers:
 
 | Entry | Port | What it serves |
