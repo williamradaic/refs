@@ -6,7 +6,7 @@
 export const APP = "Lampion";
 
 export const HELPER = {
-  name: "Wick",
+  name: "Lume",
   // What it says, and in which of its five moods. Nothing is said only here:
   // every screen must read the same with the helper turned off.
   says: {
