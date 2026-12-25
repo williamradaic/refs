@@ -33,7 +33,7 @@ const KEYSETS = {
   marked: [["x", "select"], ["⌘A", "all"], ["#", "add to"], ["F", "move"], ["C", "copy to folder"], ["c b y", "copy"], ["esc", "clear"],
            [".", "menu"], ["?", "all keys"]],
   note:  [["esc", "save and leave"], ["⌘S", "save"]],
-  triage: [["j k", "move"], ["⏎", "accept"], ["1–3", "choose"], ["s", "skip"], ["x", "select"], ["A", "accept selected"],
+  triage: [["j k", "move"], ["⏎", "accept"], ["1–3", "choose"], ["s", "skip"], ["x", "tick"], ["A", "accept ticked"],
            ["u", "undo"], ["e", "edit"], ["?", "all keys"]],
   page:  [["/", "search"], ["a", "add"], [",", "settings"], ["w", "activity"], ["[ ]", "sidebars"], ["?", "all keys"]],
 };
