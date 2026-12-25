@@ -8,10 +8,9 @@
 import { $, aiNote, clock, esc, get, post, say } from "./api.js";
 import { COLUMNS, layout, showColumn } from "./columns.js";
 import { openDialog } from "./dialog.js";
-import { search } from "./list.js";
 import { pref, setPref } from "./prefs.js";
-import * as projects from "./projects.js";
-import { KEEP_SECTIONS, hideSection, loadSidebar, markSidebar, saveSide } from "./sidebar.js";
+import { openChooser } from "./projects.js";
+import { KEEP_SECTIONS, hideSection, loadSidebar, saveSide } from "./sidebar.js";
 import { state } from "./state.js";
 
 const HELPER = "Index";          // the helper's name
@@ -306,15 +305,6 @@ function showOrHide(kind, id, on) {
     else side.empty[id] = on;
     saveSide();
   }
-}
-
-// Every project and course in one table, to pin or hide many.
-async function openChooser() {
-  if (projects.openChooser) { projects.openChooser(); return; }
-  await closeSettings();
-  if (box().open) return;          // changes to keep editing
-  Object.assign(state, { context: null, tag: null, collection: null, collectionFilter: "all", view: "sidebar" });
-  markSidebar(); search();
 }
 
 function showRows() {

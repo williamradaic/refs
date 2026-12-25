@@ -25,7 +25,6 @@ import "./js/downloads.js";
 import "./js/inbox.js";
 import "./js/folders.js";
 import "./js/collections.js";
-import "./js/sidebar_page.js";
 import "./js/menus.js";
 import "./js/menubar.js";
 import "./js/keys.js";
