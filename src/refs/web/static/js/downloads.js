@@ -60,7 +60,7 @@ export async function showDownloads(token) {
   if (nav) nav.textContent = papers.length;
 
   const line = (item, end = "") => pickRow({ key: item.name, can: takeable.has(item.name), kind: item.kind, name: item.name,
-    why: item.in_refs ? item.in_refs : [item.pages && `${item.pages} pages`, item.why].filter(Boolean).join(", "),
+    why: item.in_refs ? item.in_refs : item.why,
     end: `<span class="size">${fileSize(item.size)}</span><span class="day">${fileDate(item.modified)}</span>${end}` });
   const shown = state.dlOthers ? [...papers, ...others] : papers, can = shown.filter((i) => takeable.has(i.name)).length;
   let html = `<div class="listtop">${barHtml("<h1>Downloads</h1>", papers.length === 1 ? "1 paper" : `${papers.length} papers`,
