@@ -1,8 +1,8 @@
 /* Hidden side panels and narrow windows. js/panels.js keeps three attributes on <html>:
    data-window = wide | medium | small, and data-side and data-detail = shown | hidden | over. */
 
-/* A hidden panel takes its divider with it, and the list fills the space. Its columns stay, at
-   no width, so that panels.js can slide them; while it does, data-sliding names the panels on the move. */
+/* A hidden panel takes its divider with it, and the list fills the space. Every panel
+   keeps its own column, so that panels.js can slide one that is leaving; data-sliding names those on the move. */
 [data-side="hidden"]:not([data-sliding~="side"]) :is(#side, .split[data-pane="side"]),
 [data-detail="hidden"]:not([data-sliding~="detail"]) :is(#detail, .split[data-pane="detail"]),
 [data-side="over"] .split[data-pane="side"], [data-detail="over"] .split[data-pane="detail"] { display: none; }
@@ -16,12 +16,18 @@ main > * { grid-row: 1; }
 [data-side="hidden"], [data-side="over"] { --side-col: 0px 0px; }
 [data-detail="hidden"], [data-detail="over"] { --detail-col: 0px 0px; }
 
-/* On the move, a panel is a drawer under the list: the list lies over it and casts a shadow on it. */
+/* On the move: the sidebar is a drawer under the list, the details a sheet over it. */
 :root { --drawersh: 0 0 14px light-dark(rgba(40, 30, 15, .3), rgba(0, 0, 0, .7)); }
-[data-sliding] #list { z-index: 1; }
-/* Only the rows in sight are laid out, so that a long list slides smoothly too. */
+[data-sliding] #list { z-index: 1; border-right-color: transparent; box-shadow: var(--list-fill, 0) 0 0 var(--panel), var(--panelsh), var(--drawersh); }
+[data-sliding] main > #detail { z-index: 20; }
+[data-sliding~="detail"] #detail { box-shadow: var(--popsh); }
+[data-sliding] .split[data-pane="detail"] { z-index: 2; background: var(--ground); }
+[data-sliding~="detail"] .split[data-pane="detail"] { visibility: hidden; }
+[data-sliding] main > :is(#side, #detail) { pointer-events: none; }
+
+/* Only the rows in sight are laid out, so that a long list changes its width quickly. */
 #list .row { content-visibility: auto; }
-[data-sliding] main { overflow-x: clip; }
+main { overflow-x: clip; }
 [data-sliding] main > :is(#side, #detail) { pointer-events: none; }
 
 /* The name and the panel's button stay together when there is no sidebar above which to spread them. */

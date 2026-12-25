@@ -7,9 +7,9 @@
 //
 // The page's CSS (css/panels.css) follows three attributes this file keeps on
 // <html>: data-window = wide | medium | small, and data-side and data-detail =
-// shown | hidden | over. A panel beside the list opens like the drawers of the
-// early Mac OS X: it slides out from under the list. One over the list comes in
-// from the window's edge.
+// shown | hidden | over. The sidebar opens like the drawers of the early Mac OS X:
+// it slides out from under the list. The details, and what lies over the list,
+// come in from the window's edge.
 
 import { $ } from "./api.js";
 import { ICONS } from "./icons.js";
@@ -61,9 +61,12 @@ function apply() {
 
 // --- the slide ---------------------------------------------------------------------
 
-const OPENING = { duration: 260, easing: "cubic-bezier(.25, 1.18, .5, 1)" };     // goes a little too far, and settles
-const CLOSING = { duration: 190, easing: "cubic-bezier(.4, 0, .2, 1)" };
-const TUCK = 28;      // how far a drawer moves by itself while the list uncovers it
+// The page takes its new layout at once, and only transforms move after that, from where
+// things were: laying the list out in every frame made the slide stutter.
+
+const FAST = "cubic-bezier(.2, .8, .2, 1)";      // most of the way at once, then a soft stop
+const OPENING = 170, CLOSING = 130;
+const TUCK = 28;      // how far the sidebar moves by itself while the list uncovers it
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 let sliding = [];     // the animations on the move
 let settle = null;    // what to do when they end
@@ -78,57 +81,52 @@ function stopSliding() {
 // Where things are at this moment, also in the middle of a slide.
 function measure() {
   const at = (id) => ($(id).getClientRects().length ? new DOMMatrix(getComputedStyle($(id)).transform).m41 : null);
-  return { columns: getComputedStyle(document.querySelector("main")).gridTemplateColumns,
+  const list = $("list").getBoundingClientRect();
+  return { left: list.left, right: list.right, side: at("side"), detail: at("detail"),
            brand: document.querySelector(".brandbox").getBoundingClientRect().width,
-           shade: $("panelshade").getClientRects().length ? getComputedStyle($("panelshade")).opacity : 0,
-           side: at("side"), detail: at("detail") };
+           shade: $("panelshade").getClientRects().length ? getComputedStyle($("panelshade")).opacity : 0 };
 }
 
 // Apply what changed, and slide there from where things are. A second press in the
 // middle of a slide turns it around.
 function applySliding() {
   if (calm()) { apply(); return; }
-  const root = document.documentElement, main = document.querySelector("main");
-  const from = measure(), before = { side: root.dataset.side, detail: root.dataset.detail };
+  const root = document.documentElement, from = measure();
+  const before = { side: root.dataset.side, detail: root.dataset.detail };
   apply();
   const to = measure(), now = arrange(size, kept, open);
   // A panel on its way out stays on the page until the slide ends.
   const moving = ["side", "detail"].filter((which) => (from[which] === null) !== (to[which] === null) || from[which]);
   if (!moving.length) return;
   const leaving = moving.filter((which) => to[which] === null);
-  const timing = leaving.length === moving.length ? CLOSING : OPENING;
-  const over = Object.fromEntries(moving.map((which) => [which, [now[which], before[which]].includes("over")]));
+  const over = (which) => moving.includes(which) && [now[which], before[which]].includes("over");
   root.dataset.sliding = moving.join(" ");
-  for (const which of leaving) if (over[which]) root.dataset[which] = "over";
+  for (const which of leaving) if (over(which)) root.dataset[which] = "over";
   settle = () => {
     delete root.dataset.sliding;
+    root.style.removeProperty("--list-fill");
     for (const which of leaving) root.dataset[which] = "hidden";
   };
 
-  const slide = (el, start, end, how = timing) => {
-    const animation = el.animate([start, end], { ...how, fill: "forwards" });
-    sliding.push(animation);
-    return animation;
-  };
+  const duration = leaving.length === moving.length ? CLOSING : OPENING;
+  const slide = (el, start, end) => sliding.push(el.animate([start, end], { duration, easing: FAST, fill: "forwards" }));
   const x = (px) => ({ transform: `translateX(${px}px)` });
   for (const which of moving) {
-    const el = $(which), outward = which === "side" ? -1 : 1;
-    const away = over[which] ? outward * (el.offsetWidth + 24) : -outward * TUCK;
-    // Over the list there is no overshoot: it would show a gap at the window's edge.
-    const how = over[which] ? { ...timing, easing: "cubic-bezier(.2, .8, .3, 1)" } : timing;
+    const el = $(which);
+    const away = which === "detail" ? el.offsetWidth + 24 : over("side") ? -el.offsetWidth - 24 : TUCK;
     const ends = [x(from[which] ?? away), x(to[which] ?? away)];
-    slide(el, ...ends, how);
-    if (which === "side" && over.side) {
-      slide(document.querySelector(".menubar"), ...ends, how);
-      slide($("panelshade"), { opacity: from.shade }, { opacity: leaving.includes("side") ? 0 : 1 }, CLOSING);
+    slide(el, ...ends);
+    if (which === "side" && over("side")) {
+      slide(document.querySelector(".menubar"), ...ends);
+      slide($("panelshade"), { opacity: from.shade }, { opacity: leaving.includes("side") ? 0 : 1 });
     }
-    if (which === "detail" && over.detail) slide($("closedetail"), ...ends, how);
+    if (which === "detail" && over("detail")) slide($("closedetail"), ...ends);
   }
-  if (from.columns !== to.columns) {
-    slide(main, { gridTemplateColumns: from.columns }, { gridTemplateColumns: to.columns });
-    slide(document.querySelector(".brandbox"), { width: `${from.brand}px` }, { width: `${to.brand}px` });
-    sliding.push($("list").animate([{}, { boxShadow: "var(--panelsh), var(--drawersh)", offset: 0.3 }, {}], timing.duration));
-  }
+  const shift = from.left - to.left;
+  if (shift) slide($("list"), x(shift), x(0));
+  // Where the list was wider, its color goes on to the right until the panel is there.
+  root.style.setProperty("--list-fill", `${Math.max(0, from.right - to.right - shift)}px`);
+  if (from.brand !== to.brand) slide(document.querySelector(".brandbox"), { width: `${from.brand}px` }, { width: `${to.brand}px` });
   const mine = sliding;
   Promise.all(mine.map((animation) => animation.finished)).then(() => { if (sliding === mine) stopSliding(); }, () => {});
 }

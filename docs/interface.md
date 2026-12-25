@@ -56,7 +56,7 @@ A new key goes in `js/keys.js` and in `SHORTCUTS` in `js/shortcuts.js`; a test c
 
 `js/panels.js` keeps `data-window` (`wide`, `medium` up to 1040px, `small` up to 760px), `data-side` and `data-detail` (`shown`, `hidden`, `over`) on `<html>`, and `css/panels.css` follows them. The details may be hidden, so call `revealDetails()` before putting the keyboard or a form there.
 
-A panel beside the list opens like a Mac OS X drawer, from under the list; one over the list comes in from the window's edge. `applySliding()` moves everything from where it is to where it goes, so a second press in the middle turns it around, and `data-sliding` on `<html>` names the panels on the move. With "Reduce motion" on, panels show and hide at once. Try a change with a long list too.
+The sidebar opens like a Mac OS X drawer, from under the list; the details, and what lies over the list, come in from the window's edge. `applySliding()` gives the page its new layout at once and then moves only transforms, from where things were, so nothing is laid out in every frame and a second press in the middle turns it around. `data-sliding` on `<html>` names the panels on the move. With "Reduce motion" on, panels show and hide at once. Try a change with a long list too.
 
 ## Files
 
