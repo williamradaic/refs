@@ -127,6 +127,27 @@ def test_the_page_can_set_a_look(lib):  # noqa: F811
     assert (entry["icon"], entry["color"], entry["bib_file"]) == ("key", "teal", "~/x.bib")
 
 
+def test_the_window_shows_the_look_a_new_project_would_get(lib):  # noqa: F811
+    client = TestClient(create_app())
+    ask = lambda **q: client.get("/api/collections/default-look", params=q).json()       # noqa: E731
+    assert ask(kind="course") == {"icon": "graduation-cap", "color": "gray"}
+    assert ask(name="housing") == {"icon": "house", "color": "amber"}                    # bets has red
+    made = client.post("/api/collections/new", json={"name": "housing"}, headers=H).json()["name"]
+    assert shown(lib)[made] == ("house", "amber")                                        # and it is what it gets
+    assert client.get("/api/collections/default-look").json()["color"] == "cyan"         # nothing typed yet
+
+
+def test_choosing_a_bib_file_on_the_page(lib, monkeypatch, tmp_path):  # noqa: F811
+    from refs import settings
+
+    client = TestClient(create_app())
+    body = {"kind": "bib", "prompt": "The .bib file"}
+    monkeypatch.setattr(settings, "choose_bib", lambda prompt, start: tmp_path / "home/thesis/refs.bib")
+    assert client.post("/api/settings/folder", json=body, headers=H).json() == {"path": "~/thesis/refs.bib"}
+    monkeypatch.setattr(settings, "choose_bib", lambda prompt, start: None)              # cancelled
+    assert client.post("/api/settings/folder", json=body, headers=H).json() == {"path": None}
+
+
 def test_the_command_line_sets_a_look(lib, capsys):  # noqa: F811
     assert cli.main(["project", "new", "bets", "--icon", "coins", "--color", "teal-dark"]) == 0
     entry = collection.load(lib.cfg)["bets"]

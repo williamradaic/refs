@@ -30,7 +30,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .. import (access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads,
-                highlights, inbox, index, ingest, keys, library, notes, notices, onboarding, organize, providers, reading, records, rename, resolve,
+                highlights, inbox, index, ingest, keys, library, looks, notes, notices, onboarding, organize, providers, reading, records, rename, resolve,
                 ris, settings, shared, subjects, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
@@ -898,6 +898,17 @@ def create_app(watch: bool = False) -> FastAPI:
         watched = bool(entry["folder"]) and cfg.is_watched(entry["folder"])
         return {"name": name, "entry": entry, "watched": watched}
 
+    @app.get("/api/collections/default-look")
+    def collections_default_look(name: str = "", kind: str = "project") -> dict:
+        """The icon and color a new project or course would get, for the
+        window that makes one."""
+        with db() as conn:
+            rows = [c | {"icon": c["icon_chosen"] and c["icon"], "color": c["color_chosen"] and c["color"]}
+                    for c in collection.listing(cfg, conn)]
+        new = {"name": name.replace("/", "-") or "new", "kind": kind, "created_at": None}
+        icon, color = looks.deal([c for c in rows if c["name"] != new["name"]] + [new])[new["name"]]
+        return {"icon": icon, "color": color}
+
     @app.post("/api/collections/look")
     def collections_look(name: str = Body(embed=True), icon: str | None = Body(default=None, embed=True),
                          color: str | None = Body(default=None, embed=True),
@@ -1665,6 +1676,9 @@ def create_app(watch: bool = False) -> FastAPI:
         `library`: the library folder chosen on the first-run page, not saved yet."""
         guard(x_refs)
         root = Path(library).expanduser().resolve() if library else cfg.dropbox_root
+        if kind == "bib":                          # a file, wherever it is on this Mac
+            chosen = settings.choose_bib(prompt, root)
+            return {"path": config.short_home(chosen) if chosen else None}
         start = cfg.notes_folder.parent if kind == "notes" and cfg.notes_folder \
             else Path.home() if kind in {"notes", "library", "zotero"} else root
         chosen = settings.choose_folder(prompt, start)

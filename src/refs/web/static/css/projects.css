@@ -55,3 +55,87 @@
 .pc-graphite-light { --pl: #969086; --pt: #787269; --pd: #ced5db; }
 .pc-graphite { --pl: #5f5a52; --pd: #aab6bf; }
 .pc-graphite-dark { --pl: #3b3731; --pd: #7c8891; }
+
+/* --- icons ------------------------------------------------------------------------------- */
+
+#project-icons { position: absolute; width: 0; height: 0; overflow: hidden; }
+.pi { flex: none; display: block; fill: var(--pc); }
+/* On the selected row, in the row's own text color. */
+:is(tr, .row, [role="option"], [role="row"]):is(.sel, .on, [aria-selected="true"]) .pi { fill: currentColor; }
+
+/* The "In" column. */
+.incell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.incell .inname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.incell .inmore { flex: none; display: flex; align-items: center; gap: 4px; }
+
+/* The chip in the details. */
+.pchip { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; border-radius: 4px; background: var(--soft);
+  color: var(--fg); font: 12px/20px var(--mono); text-decoration: none; }
+.pchip:hover { background: var(--side); }
+
+/* The title over a project's papers. */
+.ptitle { display: flex; align-items: center; gap: 12px; min-width: 0; margin: 0; color: var(--pct); font: 600 16px/24px var(--sans); }
+.ptitle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ptitle .picon { display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin: 0 0 0 -4px; padding: 0;
+  border: 0; border-radius: 5px; background: none; cursor: pointer; }
+.ptitle .picon:hover { background: var(--soft); }
+.pprog { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-left: 8px; color: var(--dim); font: 12px/16px var(--mono); }
+.pbar { width: 72px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--well); }
+.pbar i { display: block; height: 100%; background: var(--pc); }
+
+/* --- the picker -------------------------------------------------------------------------- */
+
+.picker { position: fixed; inset: auto; box-sizing: border-box; width: 362px; margin: 0; padding: 12px; border: 1px solid var(--edge);
+  border-radius: 8px; background: var(--panel); color: var(--fg); box-shadow: var(--popsh); }
+.picker h2 { margin: 0 0 4px; color: var(--dim); font: 500 10.5px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.picker .swatches { display: grid; grid-template-columns: repeat(14, 24px); margin-bottom: 12px; }
+.picker .pickicons { display: grid; grid-template-columns: repeat(12, 28px); }
+.picker :is(.swatch, .pickicon) { display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none;
+  box-shadow: none; cursor: pointer; }
+.picker .swatch { width: 24px; height: 24px; }
+.picker .swatch i { width: 16px; height: 16px; border-radius: 4px; background: var(--pc); }
+.picker .pickicon { width: 28px; height: 32px; }
+.picker .pickicon .pi { fill: var(--dim); }
+.picker :is(.swatch, .pickicon):hover { background: var(--soft); }
+.picker .swatch[aria-pressed="true"] { background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--pc); }
+.picker .pickicon[aria-pressed="true"] { background: var(--side); }
+.picker .pickicon[aria-pressed="true"] .pi { fill: var(--pc); }
+.picker .pickfoot { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.picker .picklink { margin: 0 -6px; padding: 0 6px; height: 24px; border: 0; border-radius: 5px; background: none; color: var(--fg);
+  font: 500 13px/16px var(--sans); cursor: pointer; }
+.picker .picklink:hover:enabled { background: var(--soft); }
+.picker .picklink:disabled { color: var(--dim); cursor: default; }
+
+/* --- a new project, or its details ----------------------------------------------------------- */
+
+.lookbutton { display: grid; place-items: center; flex: none; box-sizing: border-box; width: 28px; height: 28px; padding: 0; }
+.lookstill { display: grid; place-items: center; flex: none; width: 28px; height: 28px; }
+[data-with-folder] { display: grid; gap: 4px; }
+[data-with-folder][hidden] { display: none; }
+
+/* --- which ones the sidebar shows --------------------------------------------------------------- */
+
+.choosebar { display: flex; align-items: center; gap: 8px; }
+.choosebar .choosefind { flex: 1; min-width: 80px; }
+.choosebulk { display: flex; gap: 8px; }
+.choosebox { height: min(420px, calc(100vh - 300px)); overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.choosebox > .help { padding: 12px; }
+.choose { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.choose th { position: sticky; top: 0; z-index: 1; height: 28px; box-sizing: border-box; padding: 0 8px; border-bottom: 1px solid var(--line);
+  background: var(--soft); color: var(--dim); text-align: left; font: 500 10.5px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.choose td { height: 26px; padding: 0 8px; }
+.choose tr > :nth-child(1) { width: 14px; padding-left: 12px; }
+.choose tr > :nth-child(3) { width: 56px; text-align: right; }
+.choose tr > :nth-child(4) { width: 96px; }
+.choose tr > :nth-child(5) { width: 60px; text-align: right; }
+.choose td:nth-child(n + 3) { color: var(--dim); font: 12px/16px var(--mono); white-space: nowrap; }
+.choose input[type="checkbox"] { display: block; width: 14px; height: 14px; margin: 0; accent-color: var(--ink); }
+.choose label { display: flex; align-items: center; gap: 8px; line-height: 26px; cursor: pointer; }
+.choose label span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.choose tbody tr:hover { background: var(--soft); }
+.choose tr.off label { color: var(--dim); }
+.choose .pin { padding: 0 6px; height: 20px; border: 0; border-radius: 4px; background: none; color: var(--dim);
+  font: 500 12px/16px var(--sans); cursor: pointer; opacity: 0; }
+.choose tr:hover .pin, .choose .pin:focus-visible, .choose .pin[aria-pressed="true"] { opacity: 1; }
+.choose .pin:hover { background: var(--side); color: var(--fg); }
+.choose .pin[aria-pressed="true"] { color: var(--fg); }
