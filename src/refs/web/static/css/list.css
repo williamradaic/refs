@@ -1,1 +1,66 @@
-/* The list of papers, and the pages that take its place. */
+/* The list of papers: the bar over it, the column heads, the rows. */
+
+.listtop { position: sticky; top: 0; z-index: 2; background: var(--panel); }
+
+/* --- the bar --- a title, a note, then buttons at the right */
+.listbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 48px; padding: 8px 8px 8px 12px;
+           border-bottom: 1px solid var(--line); background: var(--panel); }
+.listbar h1 { margin: 0; font: 600 16px/24px var(--sans); }
+.listbar strong { font-weight: 600; }
+.listbar > .space { flex: 1; }
+.listbar .picker:not(:empty) { flex-basis: 100%; }
+.listbar .seg > button { flex: none; }
+
+/* --- rows --- */
+.row, .head { display: grid; grid-template-columns: var(--cols); align-items: center; gap: 0; height: 24px; padding: 0; border: 0;
+              cursor: default; white-space: nowrap; }
+.row { color: var(--fg); scroll-margin: 80px 0 4px; }
+.row > span { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; font: 12px/24px var(--mono); color: var(--dim); }
+.row > span:last-child, .head > .hc:last-child { padding-right: 12px; }
+.row > .au { font: 13px/24px var(--sans); color: var(--fg); }
+.row > .ti { font: 500 13px/24px var(--sans); color: var(--fg); }
+.row > .ti.file { font: 12px/24px var(--mono); }
+.row > .ve { font: 13px/24px var(--sans); }
+.left { text-align: left; }
+.right { text-align: right; }
+.center { text-align: center; }
+.row > :is(.rd, .st, .nt) { display: grid; place-items: center; padding: 0; }
+.row > .rd { color: var(--dim); }
+.row:hover { background: var(--soft); }
+.row.mk { background: var(--soft); }
+.row.mk > .rd > svg { display: none; }
+.row.mk > .rd::before { content: "✓"; font-weight: 700; color: var(--fg); }
+.row.sel, .row.mk.sel { background: var(--sel); }
+.row.sel > span, .row.sel .hint, .row.sel .flag { color: var(--selfg); }
+.row.sel > .ti { font-weight: 600; }
+.row.ctxon { box-shadow: inset 0 0 0 1px var(--edge); }
+/* The searched words, in a title. */
+.row mark { padding: 1px 2px; margin: 0 -2px; border-radius: 3px; background: var(--sel); color: var(--selfg); }
+.row.sel mark { background: none; padding: 0; margin: 0; text-decoration: underline; text-underline-offset: 3px; }
+/* What a title says before itself (retracted, to check, no PDF), and the reason after it. */
+.flag { display: inline-block; margin-right: 8px; padding: 0 4px; border: 1px solid var(--edge); border-radius: 3px; color: var(--dim);
+        font: 500 10.5px/14px var(--mono); letter-spacing: .04em; text-transform: uppercase; vertical-align: 1px; }
+.flag.bad { border-color: currentColor; color: var(--bad); }
+.row.sel .flag.bad { color: var(--bad); }
+.hint { margin-left: 8px; font-weight: 400; color: var(--dim); }
+
+/* --- column heads --- the lines between them mark where a column can be dragged */
+.head { position: static; height: 28px; background: var(--headbg); border-bottom: 1px solid var(--line); user-select: none; }
+.hc { position: relative; display: block; height: 27px; padding: 0 8px; overflow: hidden; white-space: nowrap; color: var(--dim);
+      font: 500 10.5px/27px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.hc:hover, .hc.sorted { color: var(--fg); }
+.hc i { display: inline-block; vertical-align: -2px; margin: 0 -2px 0 4px; }
+.hc.ctxon { background: var(--soft); }
+.grip { position: absolute; top: 0; bottom: 0; left: 0; right: auto; width: 7px; cursor: col-resize; border: 0; }
+.grip::before { content: ""; position: absolute; left: 0; top: 8px; width: 1px; height: 11px; background: var(--headtick); }
+.grip.end { left: auto; right: 0; }
+.grip.end::before { left: auto; right: 0; }
+.grip:hover::before { background: var(--dim); }
+
+/* --- headings inside the list, and what it says when it is short of papers --- */
+.topic { display: block; padding: 12px 12px 4px; color: var(--dim); font: 500 10.5px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.topic::after { content: none; }
+.unid { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 8px 8px 12px; color: var(--dim); }
+.unid .btn { margin: 0; }
+.empty { padding: 48px 24px; text-align: center; color: var(--dim); text-wrap: balance; }
+.empty .btn { margin-top: 12px; }

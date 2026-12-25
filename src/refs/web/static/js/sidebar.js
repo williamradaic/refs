@@ -2,8 +2,10 @@
 
 import { $, esc, get, post, say, termRank } from "./api.js";
 import { renderNewCollection } from "./collections.js";
+import { ICONS, MARKS } from "./icons.js";
 import { drawKeys } from "./keys.js";
 import { search } from "./list.js";
+import { projectIcon, repaintLooks } from "./projects.js";
 import { drawSidebarPage } from "./sidebar_page.js";
 import { state } from "./state.js";
 
@@ -16,6 +18,7 @@ export async function loadSidebar() {
   clearTimeout(sidebarAgain);
   if (state.sidebar.presets.downloads === "waiting") sidebarAgain = setTimeout(loadSidebar, 5000);
   drawSidebar();
+  repaintLooks();
 }
 
 // --- sidebar preferences ---------------------------------------------------------------
@@ -23,8 +26,8 @@ export async function loadSidebar() {
 // folded or not, hidden or not, and whether empty collections show. Pins and
 // hidden collections are different: they belong to the collections and are
 // saved with them (collections.json), so they follow you to your other Macs.
-export const SORTS = { custom: "my order", term: "by term", az: "A–Z", newest: "newest first",
-  recent: "recently added to", size: "most papers" };
+export const SORTS = { custom: "in my order", term: "by term", az: "A to Z", newest: "newest first",
+  recent: "by last addition", size: "by number of papers" };
 export const SORT_CHOICES = { pinned: ["custom", "az", "newest", "recent", "size"],
   project: ["custom", "az", "newest", "recent", "size"], course: ["term", "az", "newest", "recent", "size"] };
 export const SIDE_DEFAULT = { sort: { pinned: "custom", project: "custom", course: "term" },
@@ -63,6 +66,8 @@ export function sorter(mode, field = "order") {
   }[mode] ?? az;
 }
 
+const NEW_KINDS = { project: true, course: true };
+
 // Draw the sidebar from the last answer (state.sidebar). Hiding, pinning or
 // moving changes that answer in place and redraws at once; the server is
 // told meanwhile.
@@ -73,19 +78,19 @@ export function drawSidebar() {
   // Each collection's details, for the reading-list headings (groupOf) and the menus.
   state.collectionInfo = Object.fromEntries((data.collections ?? []).map((c) => [c.name, c]));
   state.proxy = data.proxy ?? "";     // the library proxy (settings), "" = none
-  const nav = (label, count, attrs, sub = false) =>
-    `<div class="nav${sub ? " sub" : ""}" ${attrs}><span>${esc(label)}</span><span class="n">${count}</span></div>`;
+  // A row: an icon where one helps, its name, how many papers.
+  const nav = (label, count, attrs, { sub = false, icon = "" } = {}) =>
+    `<div class="nav${sub ? " sub" : ""}" tabindex="-1" ${attrs}>${icon ? `<i class="ni">${icon}</i>` : ""}<span>${
+      esc(label)}</span><span class="n">${count}</span></div>`;
   const sections = [];                 // [key, title, body], in order
   const add = (key, title, body) => sections.push([key, title, body]);
 
-  let html = nav("all papers", data.presets.all, `data-view="all"`);
-  html += nav("queue", data.presets.queue, `data-view="queue"`);
-  html += nav("unread", data.presets.unread, `data-view="unread"`);
-  html += nav("reading", data.presets.reading, `data-view="reading"`);
-  if (data.presets.skimmed != null) html += nav("skimmed", data.presets.skimmed, `data-view="skimmed"`);
-  html += nav("read", data.presets.read, `data-view="read"`);
-  html += nav("no pdf yet", data.presets.wanted, `data-view="wanted"`);
-  html += `<div class="nav" data-view="import" title="import a .bib or RIS file, list of DOIs/URLs, or syllabus"><span>batch import</span><span class="n">+</span></div>`;
+  const p = data.presets;
+  let html = nav("All papers", p.all, `data-view="all"`);
+  for (const [view, label] of [["unread", "Unread"], ["queue", "Queued"], ["reading", "Reading"], ["skimmed", "Skimmed"], ["read", "Read"]]) {
+    if (p[view] != null) html += nav(label, p[view], `data-view="${view}"`, { icon: MARKS[view === "queue" ? "queued" : view] });
+  }
+  if (p.wanted || state.view === "wanted") html += nav("No PDF yet", p.wanted, `data-view="wanted"`);
   add("library", "Library", html);
 
   add("pinned", "Pinned", pinnedNav(data.collections ?? []));
@@ -94,19 +99,19 @@ export function drawSidebar() {
   // section's menu) leaves out the ones at 0, except the one you are on.
   const review = (view, label, count) => (count == null || (state.side.quiet && !count && state.view !== view)) ? ""
     : nav(label, count, `data-view="${view}"`);
-  const everything = (data.presets.review ?? 0) + (data.presets.renames ?? 0) + (data.presets.copies ?? 0);
-  html = review("triage", "everything", everything);
-  html += review("review", "needs review", data.presets.review);
-  html += review("notices", "retracted", data.presets.notices ?? 0);
-  html += review("updates", "published", data.presets.updates ?? 0);
-  html += review("renames", "renames", data.presets.renames);
-  html += review("copies", "copies", data.presets.copies);
-  html += data.presets.downloads === "waiting"
-    ? nav("downloads", "…", `data-view="downloads" title="waiting for macOS to open this folder"`)
-    : review("downloads", "downloads", data.presets.downloads);
-  html += review("inbox", "inbox", data.presets.inbox);
-  if (data.presets.unprocessed) html += nav("not identified", data.presets.unprocessed, `data-view="unprocessed"`);
-  add("review", "Triage", html || `<div class="nav more"><span>nothing to decide</span><span class="n"></span></div>`);
+  const kinds = [p.review, p.renames, p.copies].filter(Boolean);
+  html = kinds.length > 1 || state.view === "triage" ? nav("Everything", kinds.reduce((n, k) => n + k, 0), `data-view="triage"`) : "";
+  html += review("review", "Needs review", p.review);
+  html += review("notices", "Retracted", p.notices ?? 0);
+  html += review("updates", "Published since", p.updates ?? 0);
+  html += review("renames", "Renames", p.renames);
+  html += review("copies", "Copies", p.copies);
+  html += p.downloads === "waiting"
+    ? nav("Downloads", "…", `data-view="downloads" title="Waiting for macOS to open this folder"`)
+    : review("downloads", "Downloads", p.downloads);
+  html += review("inbox", "Inbox", p.inbox);
+  if (p.unprocessed) html += nav("Not identified", p.unprocessed, `data-view="unprocessed"`);
+  add("review", "Triage", html || `<div class="nav more"><span>Nothing to decide</span></div>`);
 
   // Collections (collection.py): projects, then courses.
   add("project", "Projects", collectionSection("project", data.collections ?? []));
@@ -146,7 +151,7 @@ export function drawSidebar() {
         html += `<div class="group">${esc(term)}</div>`;
       }
       const label = rest[rest.length - 1] ?? area;
-      html += nav(label, count, `data-context="${esc(key)}"`, grouped);
+      html += nav(label, count, `data-context="${esc(key)}"`, { sub: grouped });
     }
     if (older.length) html += olderLine(sectionKey, new Set(older.map((c) => c.term)).size,
       older.reduce((n, c) => n + (c.count ?? 0), 0));
@@ -159,8 +164,7 @@ export function drawSidebar() {
   }
   add("other", "Other", html);
   add("fields", "Fields", data.fields.map(([tag, count]) => nav(tag, count, `data-tag="${esc(tag)}"`)).join(""));
-  html = `<div class="nav" data-view="sidebar" title="sort, pin, hide, fold"><span>sidebar</span><span class="n"></span></div>`;
-  html += `<div class="nav" data-view="settings"><span>settings</span><span class="n">,</span></div>`;
+  html = nav("Sidebar…", "", `data-view="sidebar"`) + nav("Settings…", ",", `data-view="settings"`);
   add("refs", "refs", html);
 
   // Each section: a heading (click folds it, right-click has its options),
@@ -169,10 +173,11 @@ export function drawSidebar() {
   $("side").innerHTML = sections.map(([key, title, body]) => {
     if (!body || state.side.hidden.includes(key)) return "";
     const folded = Boolean(state.side.folded[key]);
-    const sort = SORT_CHOICES[key] && state.side.sort[key] !== SORT_CHOICES[key][0] ? ` · ${SORTS[state.side.sort[key]]}` : "";
+    const sort = SORT_CHOICES[key] && state.side.sort[key] !== SORT_CHOICES[key][0] ? `Sorted ${SORTS[state.side.sort[key]]}. ` : "";
+    const plus = NEW_KINDS[key] ? `<button class="icon-btn plus" data-newcoll="${key}" aria-label="New ${key}" title="New ${key}">${ICONS.plus}</button>` : "";
     return `<div class="label fold${folded ? " folded" : ""}" data-section="${esc(key)}"
-      title="click to fold or unfold; right-click for its options"><span><i class="tw">${folded ? "▸" : "▾"}</i>${
-      esc(title)}<span class="sortname">${esc(sort)}</span></span></div>` + (folded ? "" : body);
+      title="${sort}Click to fold or unfold, right-click for more"><h2 class="heading">${esc(title)}</h2>${
+      folded ? `<i class="tw">${ICONS.right}</i>` : ""}${plus}</div>` + (folded ? "" : body);
   }).join("");
   markSidebar();
 }
@@ -182,7 +187,7 @@ export function drawSidebar() {
 function pinnedNav(list) {
   return list.filter((c) => c.pinned).sort(sorter(state.side.sort.pinned, "pinned")).map((c) =>
     `<div class="nav${c.hidden ? " hid" : ""}" data-collection="${esc(c.name)}" data-drag="pinned" draggable="true"
-      title="#${esc(c.name)} (pinned): drag to move, right-click for more"><span>${esc(c.name + (c.shared ? " ⇄" : ""))}</span>` +
+      title="#${esc(c.name)}, pinned. Drag to move, right-click for more"><i class="ni">${projectIcon(c.name)}</i><span>${esc(c.name)}</span>` +
     `<span class="n">${c.works}</span></div>`).join("");
 }
 
@@ -200,7 +205,7 @@ const newestTerm = (entries) => entries.map((e) => e.term).filter(Boolean)
   .reduce((best, t) => (best === null || termRank(t) > termRank(best) ? t : best), null);
 // The line that unfolds older terms: "▸ 3 older terms (14)".
 const olderLine = (key, terms, works) => `<div class="nav more" data-show-older="${esc(key)}" title="courses and folders of earlier terms">` +
-  `<span>${state.showOlder[key] ? "▾" : "▸"} ${terms} older term${terms === 1 ? "" : "s"}</span><span class="n">${works}</span></div>`;
+  `<i class="ni">${state.showOlder[key] ? ICONS.down : ICONS.right}</i><span>${terms} older term${terms === 1 ? "" : "s"}</span><span class="n">${works}</span></div>`;
 
 // The top-level collections of a section, in the order shown (hidden ones too).
 export function sectionTops(kind, list = state.sidebar?.collections ?? []) {
@@ -228,15 +233,15 @@ function collectionSection(kind, list) {
   const tops = sectionTops(kind, list);
   const entry = (c, top) => {
     const depth = c.name.split("/").length - 1;
-    const label = c.name.split("/").pop() + (c.shared ? " ⇄" : "");
+    const label = c.name.split("/").pop();
     const away = tucked(top, kind) || tucked(c, kind);
     const about = [c.kind, c.term, c.shared ? "shared with coauthors" : "", c.implicit ? "from its folder" : "",
                    c.folder ? `folder ${c.folder}` : "", c.pinned ? "pinned" : "", away ? "hidden" : ""].filter(Boolean).join(" · ");
     // A top-level project can be dragged to another place among the projects.
     const drag = c === top && kind === "project" ? ` draggable="true" data-drag="project"` : "";
-    const hint = drag ? "; drag to move, right-click for more" : "; right-click for more";
+    const hint = drag ? ". Drag to move, right-click for more" : ". Right-click for more";
     return `<div class="nav${away ? " hid" : ""}" data-collection="${esc(c.name)}"${drag} title="#${esc(c.name)}: ${esc(about)}${hint}"
-      style="padding-left:${4 + 2 * depth}ch"><span>${esc(label)}</span><span class="n">${c.works}</span></div>`;
+      ${depth ? `style="padding-left:${8 + 22 * depth}px"` : ""}>${depth ? "" : `<i class="ni">${projectIcon(c.name)}</i>`}<span>${esc(label)}</span><span class="n">${c.works}</span></div>`;
   };
   let html = "", term;
   const away = list.filter((c) => (kind === "course") === (state.collectionInfo[topName(c.name)]?.kind === "course")
@@ -262,10 +267,9 @@ function collectionSection(kind, list) {
     older.reduce((n, c) => n + (c.works ?? 0), 0));
   if (away) html += `<div class="nav more" data-show-hidden="${kind}" title="hidden collections${
     state.side.empty[kind] ? " and empty ones" : ""}: click to show them">` +
-    `<span>${open ? "▾" : "▸"} ${away} hidden</span><span class="n"></span></div>`;
-  // The section ends with its own "+ new", which makes one of that kind.
-  return html + `<div class="nav" data-newcoll="${kind}" style="padding-left:4ch">` +
-    `<span>+ new ${kind}</span><span class="n"></span></div>`;
+    `<i class="ni">${open ? ICONS.down : ICONS.right}</i><span>${away} hidden</span></div>`;
+  // A section with nothing in it yet offers its first one.
+  return html || `<div class="nav more" data-newcoll="${kind}"><i class="ni">${ICONS.plus}</i><span>New ${kind}…</span></div>`;
 }
 export const byPlace = (a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.name.localeCompare(b.name);
 
@@ -286,6 +290,8 @@ export function markSidebar() {
 }
 
 $("side").addEventListener("click", (event) => {
+  const plus = event.target.closest("button[data-newcoll]");
+  if (plus) { renderNewCollection(plus.dataset.newcoll); return; }
   const heading = event.target.closest(".label[data-section]");
   if (heading) { foldSection(heading.dataset.section); return; }
   const el = event.target.closest(".nav");

@@ -7,6 +7,7 @@ import { batchAct, clearMarks, markRow, paintMarks } from "./batch.js";
 import { copyCitations } from "./cite.js";
 import { openCollectionPicker } from "./collections.js";
 import { detailDone, focusNote, showTab } from "./detail.js";
+import { dialogOpen } from "./dialog.js";
 import { openPicker } from "./folders.js";
 import { search, select } from "./list.js";
 import { isDark, openBar } from "./menubar.js";
@@ -24,14 +25,13 @@ import { toggleWatchPanel } from "./watch.js";
 // you write, and the few global ones on the review and settings pages. Every
 // key here is one the handler below already knows.
 const KEYSETS = {
-  list:  [["j k", "move"], ["/", "search"], ["⏎", "open"], ["q Q", "queue"], ["r", "status"], ["n", "note"], ["1–4", "tabs"],
-          ["y", "citekey"], ["b", "bibtex"], ["c", "cite"], ["a", "add"], [".", "menu"], ["?", "help"]],
-  ticked: [["#", "add to collection"], ["F", "file to"], ["C", "copy to"], ["c", "cite"], ["x", "tick"],
-           ["⌘A", "tick all"], ["esc", "clear ticks"], [".", "menu"]],
+  list:  [["j k", "move"], ["⏎", "open"], ["q", "queue"], ["r", "status"], ["n", "note"], ["c b y", "copy"], ["1–4", "tabs"],
+          [".", "menu"], ["[ ]", "sidebars"], ["?", "all keys"]],
+  ticked: [["x", "tick"], ["⌘A", "tick all"], ["F", "move to"], ["C", "copy to"], ["#", "add to"], ["c", "cite"], ["esc", "clear"], [".", "menu"]],
   note:  [["esc", "save and leave"], ["⌘S", "save"]],
   triage: [["j k", "move"], ["⏎", "accept"], ["1–3", "choose"], ["s", "skip"], ["x", "tick"], ["A", "accept ticked"],
-           ["u", "undo"], ["e", "edit"], ["?", "help"]],
-  page:  [["/", "search"], ["a", "add"], [",", "settings"], ["w", "watcher"], ["?", "help"]],
+           ["u", "undo"], ["e", "edit"], ["?", "all keys"]],
+  page:  [["/", "search"], ["a", "add"], [",", "settings"], ["w", "activity"], ["[ ]", "sidebars"], ["?", "all keys"]],
 };
 export function drawKeys() {
   const el = $("keys");
@@ -131,6 +131,7 @@ reading
 
 document.addEventListener("keydown", async (event) => {
   if ($("help").open) { $("help").close(); return; }
+  if (dialogOpen()) return;                  // a dialog has the keyboard
   if ($("onboard")) return;                  // first-run screens: no shortcuts
   if (event.target.id === "note") {
     if (event.key === "Escape") event.target.blur();          // blurring saves
@@ -141,7 +142,6 @@ document.addEventListener("keydown", async (event) => {
   }
   if (event.target.matches?.("input, textarea, select")) {
     if (event.key === "Escape" && event.target !== $("q")) {
-      $("editor") && ($("editor").innerHTML = "");
       event.target.closest(".picker")?.replaceChildren();
     }
     return;                                   // typing in a field: no shortcuts
@@ -186,6 +186,7 @@ document.addEventListener("keydown", async (event) => {
   }
   else if (key === "u" && state.lastFiled) undoBatch(state.lastFiled);
   else if (key === "Escape" && state.marked.size) clearMarks();
+  else if (key === "Escape" && state.query) { state.query = ""; setAdding(false); search(); }
   else if (key === "y") act("citekey");
   else if (key === "b") act("bibtex");
   else if (key === "c") {

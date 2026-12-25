@@ -4,8 +4,9 @@ import { blockedHtml } from "./access.js";
 import { act } from "./actions.js";
 import { $, esc, get, say } from "./api.js";
 import { markRow, paintMarks } from "./batch.js";
-import { COLUMNS, applyLayout, last, layout, searchWords, visibleColumns } from "./columns.js";
+import { COLUMNS, applyLayout, hasParts, last, layout, searchWords, visibleColumns } from "./columns.js";
 import { renderDetail } from "./detail.js";
+import { ICONS } from "./icons.js";
 import { pushHash } from "./router.js";
 import { state } from "./state.js";
 import { TRIAGE_VIEWS } from "./triage.js";
@@ -37,7 +38,7 @@ export async function search(keepId = null, ask = "off") {
   state.unidentified = null;
   if (!TRIAGE_VIEWS.has(state.view)) state.triage = null;      // leaving triage: next time it opens at the top
   if (state.query !== state.lastQuery) {                       // a new search: ranked again, ≈ shown or not
-    state.lastQuery = state.query; state.sortedSearch = false; applyLayout();
+    state.lastQuery = state.query; state.sortedSearch = false;
   }
   if (REVIEW_VIEWS[state.view] && !state.context && !state.tag && !state.collection) {
     pushHash(state, null);
@@ -113,13 +114,27 @@ function groupOf(item) {
   return { order: loc?.topic_order ?? 999, label, heading: pad(loc?.topic_order) + label };
 }
 
+// A collection with parts, or whose folder has topics, is listed part by part.
+const isReadingList = () => hasParts() || (state.collectionAll ?? state.raw ?? []).some((i) => groupOf(i).label);
+
+// The sort in use: the column you chose, or newest first; none where the order says something
+// already (a search's ranking, a reading list, the queue).
+const NEWEST = { col: "added", dir: "desc" };
+export function shownSort() {
+  if (state.asked || (searchWords() && !state.sortedSearch)) return null;
+  if (layout.sort) return layout.sort;
+  if (state.context || state.query || state.view === "queue") return null;
+  return state.collection && (state.collectionFilter === "queued" || isReadingList()) ? null : NEWEST;
+}
+
 export function sortItems() {
   const raw = state.raw ?? [];
-  const chosen = state.asked || (searchWords() && !state.sortedSearch) ? null : layout.sort;
+  const chosen = shownSort();
   if (chosen) {
     const key = COLUMNS[chosen.col].sort, direction = chosen.dir === "desc" ? -1 : 1;
-    const decorated = raw.map((item, idx) => ({ item, k: key(item), idx }));
-    decorated.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.idx - b.idx) * direction);
+    const decorated = raw.map((item) => ({ item, k: key(item), who: (item.authors?.[0] ?? last).toLowerCase() }));
+    decorated.sort((a, b) => (a.k < b.k ? -direction : a.k > b.k ? direction
+      : COLLATOR.compare(a.who, b.who) || (a.item.year ?? 9999) - (b.item.year ?? 9999)));
     state.items = decorated.map((d) => d.item);
   } else if (state.collection && state.collectionFilter === "queued" && !state.query) {
     state.items = [...raw].sort((a, b) =>
@@ -130,13 +145,6 @@ export function sortItems() {
     // papers in the server's order.
     const decorated = raw.map((item, idx) => ({ item, g: groupOf(item), idx }));
     decorated.sort((a, b) => a.g.order - b.g.order || COLLATOR.compare(a.g.label, b.g.label) || a.idx - b.idx);
-    state.items = decorated.map((d) => d.item);
-  } else if (!state.context && !state.query && state.view !== "queue") {
-    // No column chosen, no course, nothing typed: list like a bibliography.
-    const decorated = raw.map((item) => ({
-      item, k: `${(item.authors?.[0] ?? last).toLowerCase()} ${item.year ?? 9999}`,
-    }));
-    decorated.sort((a, b) => COLLATOR.compare(a.k, b.k));
     state.items = decorated.map((d) => d.item);
   } else {
     state.items = [...raw];
@@ -154,18 +162,18 @@ function unidentifiedHead(u) {
   if (busy) text = "refs is working on this now.";
   else if (u.key) {
     text = `refs knows ${u.total === 1 ? "this PDF" : "these PDFs"} only by file name.`;
-    button = `<button class="act" data-unid="all">identify ${them} with ${esc(aiName())} (${cost})</button>`;
+    button = `<button class="btn" data-unid="all">Identify with ${esc(aiName())} (${cost})</button>`;
   } else if (u.untried) {
     text = `refs knows ${u.total === 1 ? "this PDF" : "these PDFs"} only by file name.`;
-    button = `<button class="act" data-unid="all">look ${them} up by printed DOI, arXiv or NBER number (free)</button>`;
+    button = `<button class="btn" data-unid="all">Look up by printed number (free)</button>`;
   } else {
     text = `${u.total === 1 ? "It prints" : "They print"} no DOI, arXiv or NBER number refs could match. With an API key, ${esc(aiName())} can read ${them} (${cost}).`;
-    button = `<button class="act" data-unid="key">add a key</button>`;
+    button = `<button class="btn" data-unid="key">Add a key…</button>`;
   }
   if (!u.watching && button && !button.includes(`"key"`)) button = `Run <code>refs process --all</code> to identify ${them}.`;
   const hidden = u.matching - u.items.length;
-  return `<div class="topic"><span>not identified yet · ${count}</span></div>
-    <div class="unid">${text} ${button}${hidden > 0 ? ` <span class="where">The first ${u.items.length} are listed.</span>` : ""}</div>`;
+  return `<div class="topic">Not identified yet · ${count}</div>
+    <div class="unid"><span>${text}${hidden > 0 ? ` The first ${u.items.length} are listed.` : ""}</span>${button}</div>`;
 }
 
 // Nothing to list at all: say why, for the main list of a library with no papers.
@@ -176,69 +184,89 @@ function emptyText() {
 }
 
 function renderHead() {
-  return `<div class="head">` + visibleColumns().map((id) => {
+  const sorted = shownSort(), ids = visibleColumns(), middle = ids.indexOf("title");
+  return `<div class="head">` + ids.map((id, n) => {
     const column = COLUMNS[id];
-    const arrow = layout.sort?.col === id ? (layout.sort.dir === "desc" ? "▼" : "▲") : "";
-    // No resize handle on the column that takes the rest, nor on one-glyph columns.
-    const grip = column.width === null || column.fixed ? "" : `<b class="grip" data-col="${id}"></b>`;
-    // The label sits on the same edge as the column's contents; the sort arrow
-    // goes on the inner side, so the label itself stays flush with the data.
-    const label = `<span class="hl">${esc(column.label)}</span>`;
-    const mark = arrow ? `<i>${arrow}</i>` : "";
-    // A one-glyph column has no room for both: the arrow replaces the glyph.
-    const content = column.fixed ? (arrow ? mark : label)
-      : column.align === "right" ? mark + label : label + mark;
-    const what = column.fixed ? `sort by ${column.name}; ` : "";
-    return `<span class="hc ${column.align ?? "left"}${column.fixed ? " glyph" : ""}" draggable="true" data-col="${id}"
-      title="${what}click to sort, drag to move">${content}${grip}</span>`;
+    const arrow = sorted?.col === id ? `<i>${ICONS[sorted.dir]}</i>` : "";
+    const label = id === "in" && hasParts() ? "Part" : column.label;
+    // The handle is on the side away from the window's edge; none on the column that takes the
+    // rest, nor on the one-mark columns.
+    const grip = column.width === null || column.fixed ? "" : `<b class="grip${n < middle ? " end" : ""}" data-col="${id}"></b>`;
+    return `<span class="hc ${column.align ?? "left"}${sorted?.col === id ? " sorted" : ""}" draggable="true" data-col="${id}"
+      title="${esc(`Sort by ${column.name ?? label.toLowerCase()}. Drag to move`)}">${esc(label)}${arrow}${grip}</span>`;
   }).join("") + `</div>`;
 }
 
+// The bar over a list: what it is, a note beside it, and what to do with it (HTML).
+export const barHtml = (title, note = "", buttons = "") => `<div class="listbar" id="listbar">${title}${
+  note ? `<span class="dim">${note}</span>` : ""}<span class="space"></span>${buttons}</div>`;
+
+const papers = (n) => `${n.toLocaleString()} ${n === 1 ? "paper" : "papers"}`;
+export const citeAllHtml = `<span class="btn-split"><button class="btn" data-ws="cite-all">Cite all</button><button class="btn"
+  data-popup="cite" aria-label="Choose a citation style" aria-haspopup="menu">${ICONS.down}</button></span>`;
+
+// Rows ticked, a search, or a project each have a bar; the plain list has none.
+function topBar() {
+  if (state.marked.size) {
+    return barHtml(`<strong>${state.marked.size} selected</strong>`, "", `<button class="btn" data-batch="move">Move to… <kbd>F</kbd></button>
+      <button class="btn" data-batch="copy">Copy to… <kbd>C</kbd></button><button class="btn" data-batch="collect">Add to… <kbd>#</kbd></button>
+      <button class="btn" data-batch="queue">Queue</button><button class="btn" data-batch="read">Mark read</button>
+      <button class="btn" data-batch="clear">Clear <kbd>esc</kbd></button><div class="picker" id="batchpicker"></div>`);
+  }
+  if (state.query) {
+    const by = (kinds) => state.items.filter((i) => kinds.includes(i.match)).length;
+    const words = by(["words", "both"]), meaning = by(["meaning"]);
+    const how = state.asked ? `ranked by ${esc(aiName())}`
+      : words && meaning ? `${words} with the words, ${meaning} on the subject` : meaning ? "on the subject, without the words" : "";
+    return barHtml(`<strong>${papers(state.items.length)}</strong>`,
+      [state.collection && `in ${esc(state.collection)}`, how].filter(Boolean).join(", "),
+      (state.items.length ? citeAllHtml : "") + `<button class="btn" data-ws="clear-search">Clear <kbd>esc</kbd></button>`);
+  }
+  return state.collection ? renderCollectionBar(state) : "";
+}
+// Redraw only the bar (rows ticked or unticked).
+export function drawBar() {
+  if ($("listtop")) $("listtop").innerHTML = topBar() + renderHead();
+  drawCount();
+}
+
+function drawCount() {
+  const unid = state.unidentified, n = state.items.length - (unid?.items.length ?? 0);
+  $("count").textContent = state.marked.size ? `${state.marked.size} selected · . for the full menu`
+    : `${papers(n)}${unid?.matching ? ` · ${unid.matching.toLocaleString()} not identified` : ""}`;
+}
+
 export function renderList() {
-  const items = state.items;
-  const ranked = searchWords() && !(layout.sort && state.sortedSearch);
-  const unid = state.unidentified, firstUnid = unid ? items.length - unid.items.length : -1;
-  $("count").textContent = `${unid ? firstUnid : items.length} ${state.scope === "all" ? "items" : "works"}${
-    unid?.matching ? ` · ${unid.matching.toLocaleString()} not identified` : ""}${
-    state.asked ? ` · ✦ ranked by ${aiName()}` : ranked ? " · ranked by match" : ""}`;
+  const items = state.items, unid = state.unidentified, firstUnid = unid ? items.length - unid.items.length : -1;
+  applyLayout();
+  drawCount();
   const main = state.view === "all" && !state.collection && !state.context && !state.tag;
-  const ws = renderCollectionBar(state)
-    + (main && !state.query ? blockedHtml(watchStatus?.blocked, watchStatus?.program) : "");
+  const chunks = [`<div id="listtop" class="listtop">${topBar()}${renderHead()}</div>`];
+  if (main && !state.query) chunks.push(blockedHtml(watchStatus?.blocked, watchStatus?.program));
   if (!items.length) {
     const drop = state.collection && !state.query && state.collectionFilter === "all"
-      ? ` <button class="act" data-coll-delete="${esc(state.collection)}">delete #${esc(state.collection)}</button>` : "";
-    $("list").innerHTML = ws + renderHead() + `<div class="empty">${
-      main && !state.query && watchStatus?.blocked?.length ? "" : emptyText()}${drop}</div>`;
+      ? `<p><button class="btn" data-coll-delete="${esc(state.collection)}">Delete ${esc(state.collection)}</button></p>` : "";
+    if (!(main && !state.query && watchStatus?.blocked?.length)) chunks.push(`<div class="empty">${emptyText()}${drop}</div>`);
+    $("list").innerHTML = chunks.join("");
     return;
   }
+  // Headings: the queue's "up next", or the parts of a reading list.
   const inQueue = (state.view === "queue" || state.collectionFilter === "queued") && !state.query && !layout.sort;
   const hasUpNext = inQueue && items.some((i) => i.queue_priority === "next");
-  const grouped = !inQueue && (state.context || state.collection) && !state.query && !layout.sort;
+  const grouped = !inQueue && !state.query && !layout.sort && (state.context || (state.collection && isReadingList()));
   const cols = visibleColumns().map((id) => COLUMNS[id]);
-  const chunks = [ws, renderHead()];
   let lastTopic;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (i === firstUnid) chunks.push(unidentifiedHead(unid));
-    if (hasUpNext) {
-      const grp = item.queue_priority === "next" ? "★ up next" : "queue";
-      if (grp !== lastTopic) {
-        lastTopic = grp;
-        chunks.push(`<div class="topic">${esc(grp)}</div>`);
-      }
-    } else if (grouped) {
-      const group = groupOf(item);
-      if (group.heading !== lastTopic) {
-        lastTopic = group.heading;
-        chunks.push(`<div class="topic">${esc(group.heading)}</div>`);
-      }
+    const heading = i >= firstUnid && unid ? lastTopic
+      : hasUpNext ? (item.queue_priority === "next" ? "Up next" : "Later") : grouped ? groupOf(item).heading : lastTopic;
+    if (heading !== lastTopic) {
+      lastTopic = heading;
+      chunks.push(`<div class="topic">${esc(heading)}</div>`);
     }
-    const cls = i === state.selected
-      ? (state.marked.has(item.id) ? "row sel mk" : "row sel")
-      : (state.marked.has(item.id) ? "row mk" : "row");
-    let row = `<div class="${cls}" data-i="${i}">`;
-    for (let c = 0; c < cols.length; c++) {
-      const column = cols[c];
+    let row = `<div class="row${i === state.selected ? " sel" : ""}${state.marked.has(item.id) ? " mk" : ""}" data-i="${i}">`;
+    for (const column of cols) {
       row += column.cell ? column.cell(item)
         : `<span class="${column.cls} ${column.align ?? "left"}">${esc(column.text(item))}</span>`;
     }

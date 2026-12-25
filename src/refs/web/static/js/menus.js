@@ -8,7 +8,7 @@ import { batchAct, clearMarks, markRow, paintMarks, primaryPath } from "./batch.
 import { CITE_STYLES, citeStyle, copyCitations, preferredCitekey, retractedNote } from "./cite.js";
 import { collect, openCollectionPicker, renderNewCollection } from "./collections.js";
 import {
-  COLUMNS, DEFAULT_LAYOUT, applyLayout, charWidth, layout, renderColumnMenu, saveLayout, setSort,
+  COLUMNS, DEFAULT_LAYOUT, applyLayout, layout, renderColumnMenu, saveLayout, setSort,
   visibleColumns,
 } from "./columns.js";
 import { detailDone, focusNote, showTab } from "./detail.js";
@@ -22,7 +22,7 @@ import {
   loadSidebar, markSidebar, pinCollections, saveSide, sectionTitle, sectionTops, stepIn, topName, tucked,
 } from "./sidebar.js";
 import { state } from "./state.js";
-import { filterCollectionItems } from "./workspace.js";
+import { filterCollectionItems, handleWorkspaceAction } from "./workspace.js";
 
 // --- context menus ----------------------------------------------------------------------
 // Right-click anything that has actions of its own: a paper (or the selection),
@@ -149,8 +149,7 @@ export function rowMenu(row) {
     w && !marks && { label: "add an appendix…", run: after(() => {
       showTab(1); $("appendix-form").hidden = false; $("appendix-link").focus(); }) },
     has && !marks && { label: "this is an appendix of…", run: after(() => {
-      if (w) showTab(4);
-      openAppendixPicker(w ? { workId: w } : { path }); }) },
+      openAppendixPicker(w ? { workId: w } : { path }, attachAppendix); }) },
     has && (w || item.status) && { label: "re-read PDF", run: after(() => {
       const hasOverrides = Boolean(state.currentWork?.id === w && state.currentWork?.user?.overrides && Object.keys(state.currentWork.user.overrides).length);
       rereadPdfs(w
@@ -339,7 +338,7 @@ function showSidebarView() {
 function columnMenu(el) {
   const id = el.dataset.col, column = COLUMNS[id];
   const sorted = layout.sort?.col === id ? layout.sort.dir : null;
-  return { title: column.name ?? column.label, items: [
+  return { title: column.label || column.name, items: [
     { label: "sort ascending", off: sorted === "asc", run: () => setSort({ col: id, dir: "asc" }) },
     { label: "sort descending", off: sorted === "desc", run: () => setSort({ col: id, dir: "desc" }) },
     layout.sort && { label: "default order", run: () => setSort(null) },
@@ -352,7 +351,7 @@ function columnMenu(el) {
     layout.widths[id] != null && { label: "reset its width", run: () => {
       delete layout.widths[id]; saveLayout(); applyLayout(); } },
     { label: "reset all columns", run: () => {
-      Object.assign(layout, { order: [...DEFAULT_LAYOUT.order], hidden: [], widths: {}, sort: null });
+      Object.assign(layout, { order: [...DEFAULT_LAYOUT.order], hidden: [...DEFAULT_LAYOUT.hidden], widths: {}, sort: null });
       saveLayout(); applyLayout(); sortItems(); renderList(); } },
   ] };
 }
@@ -407,8 +406,8 @@ function tagMenu(el) {
 // Most specific first: a file inside the detail pane before the pane, etc.
 const MENUS = [
   ["#detail .loc[data-path]", fileMenu],
-  ["#detail .chip .tag[data-coll-show]", chipMenu],
-  ["#detail .tag[data-tag], #side .nav[data-tag]", tagMenu],
+  ["#detail [data-coll-show]", chipMenu],
+  ["#detail [data-tag], #side .nav[data-tag]", tagMenu],
   ["#list .hc[data-col]", columnMenu],
   ["#list .row[data-i]", rowMenu],
   ["#side .nav[data-collection]", collectionMenu],
@@ -438,7 +437,7 @@ export function rowMenuFromKeys() {
   const row = $("list").querySelector(".row.sel");
   if (!row) return;
   const menu = rowMenu(row), box = row.getBoundingClientRect();
-  if (menu) openMenu(box.left + 6 * charWidth, box.bottom, menu.title, menu.items, row, true);
+  if (menu) openMenu(box.left + 40, box.bottom, menu.title, menu.items, row, true);
 }
 
 // While a menu is open it has the keyboard: ↑/↓ (or j/k) choose, Enter runs,
@@ -475,3 +474,17 @@ document.addEventListener("click", (event) => {
   event.stopPropagation();          // the page's own click handlers (which close the columns menu) stay out
   runMenu(Number(row.dataset.n));
 }, true);
+
+// The buttons over a list that open a menu: Export, and the citation styles of Cite all.
+export function openPopup(name, button) {
+  const ids = state.items.map((i) => i.work_id).filter(Boolean), c = state.collection;
+  const which = c && !state.query ? { name: c } : { work_ids: ids };
+  const info = state.collectionInfo?.[c] ?? {};
+  const items = name === "cite" ? citeItems(which, "Copy as", false) : [
+    { label: "Copy BibTeX", run: () => handleWorkspaceAction("bibtex", state, {}) },
+    info.bib_file && { label: `Add to ${info.bib_file.split("/").pop()}`, run: () => handleWorkspaceAction("append-bib", state, {}) },
+    { label: "Save as RIS file", run: () => saveRis(which) },
+  ];
+  const box = button.getBoundingClientRect();
+  openMenu(box.left, box.bottom + 4, null, items, button);
+}
