@@ -1,56 +1,76 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="paper-orange" data-mode="auto">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>refs</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/app.css">
+  <!-- What each file holds, and in what order they win: docs/interface.md. -->
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/legacy.css">
+  <link rel="stylesheet" href="/static/css/controls.css">
+  <link rel="stylesheet" href="/static/css/window.css">
+  <link rel="stylesheet" href="/static/css/sidebar.css">
+  <link rel="stylesheet" href="/static/css/list.css">
+  <link rel="stylesheet" href="/static/css/detail.css">
+  <link rel="stylesheet" href="/static/css/triage.css">
+  <link rel="stylesheet" href="/static/css/projects.css">
+  <link rel="stylesheet" href="/static/css/menus.css">
+  <link rel="stylesheet" href="/static/css/shortcuts.css">
+  <link rel="stylesheet" href="/static/css/dialogs.css">
+  <link rel="stylesheet" href="/static/css/settings.css">
+  <link rel="stylesheet" href="/static/css/panels.css">
 </head>
 <body>
   <header>
-    <!-- Home: all papers, nothing typed (app.js goHome). -->
-    <a class="brand" id="brand" href="/" title="all papers">refs</a>
-    <!-- The menu bar: every action in one place, each with its key (app.js BAR).
-         F10 opens it; ←/→ move between menus. -->
+    <!-- Every menu in one, for a narrow window (panels.js). -->
+    <button class="icon-btn" id="narrow-menu" aria-label="Menu" hidden></button>
+    <div class="brandbox">
+      <!-- Home: all papers, nothing typed (list.js goHome). -->
+      <a class="brand" id="brand" href="/" title="All papers">refs</a>
+      <button class="icon-btn" id="toggle-side" aria-label="Library sidebar" title="Library sidebar ([)" aria-controls="side" aria-pressed="true"></button>
+    </div>
+    <!-- The menu bar: every action in one place, each with its key. F10 opens it; ←/→ move between menus. -->
     <nav class="menubar" id="menubar" aria-label="Menu bar">
-      <button class="mb" data-menu="File" aria-label="File"><u>F</u>ile</button><button class="mb" data-menu="Edit" aria-label="Edit"><u>E</u>dit</button><button
-        class="mb" data-menu="View" aria-label="View"><u>V</u>iew</button><button class="mb" data-menu="Paper" aria-label="Paper"><u>P</u>aper</button><button
-        class="mb" data-menu="Go" aria-label="Go"><u>G</u>o</button><button class="mb" data-menu="Triage" aria-label="Triage"><u>T</u>riage</button><button
-        class="mb" data-menu="Help" aria-label="Help"><u>H</u>elp</button>
+      <button class="mb" data-menu="File">File</button><button class="mb" data-menu="Edit">Edit</button><button
+        class="mb" data-menu="View">View</button><button class="mb" data-menu="Paper">Paper</button><button
+        class="mb" data-menu="Go">Go</button><button class="mb" data-menu="Triage">Triage</button><button
+        class="mb" data-menu="Help">Help</button>
     </nav>
-    <span class="prompt" id="prompt">/</span>
-    <input id="q" autocomplete="off" spellcheck="false"
-           placeholder="search   #220a   author:smith   tag:theory   year:2019">
+    <label class="searchbox" id="searchbox">
+      <span class="prompt" id="prompt"></span>
+      <input id="q" aria-label="Search" autocomplete="off" spellcheck="false"
+             placeholder="#220a   author:smith   tag:theory   year:2019">
+      <kbd id="qkey">/</kbd>
+    </label>
     <span class="menuwrap">
       <!-- Opened from View › Columns… or a column heading's menu. -->
       <button class="act" id="colbutton" hidden>columns</button>
       <div class="menu" id="colmenu" hidden></div>
     </span>
-    <span class="count" id="count"></span>
+    <button class="btn" id="addbutton">Add paper… <kbd>a</kbd></button>
     <!-- The folder watcher: what it is doing now; click (or w) for details. -->
     <span class="menuwrap">
-      <button class="act watch" id="watch" title="the folder watcher (key: w)"></button>
+      <button class="watch" id="watch" title="The folder watcher (w)"></button>
       <div class="menu watchpanel" id="watchpanel" hidden></div>
     </span>
+    <button class="icon-btn" id="toggle-detail" aria-label="Details panel" title="Details panel (])" aria-controls="detail" aria-pressed="true"></button>
     <div class="watchbar" id="watchbar" hidden><span></span></div>
   </header>
 
   <main>
     <nav id="side" aria-label="Library"></nav>
-    <div class="split" data-pane="side" title="drag to resize"></div>
+    <div class="split" data-pane="side" title="Drag to resize"></div>
     <section id="list" aria-label="Works"></section>
-    <div class="split" data-pane="detail" title="drag to resize"></div>
+    <div class="split" data-pane="detail" title="Drag to resize"></div>
     <aside id="detail" aria-label="Details"></aside>
   </main>
 
   <footer>
-    <!-- The keys that work where you are: drawKeys() in app.js fills this in. -->
+    <!-- What the list holds, then the keys that work where you are (keys.js), then messages. -->
+    <span class="count" id="count"></span>
     <span class="keys" id="keys"></span>
-    <span class="message" id="message"></span>
+    <span class="message" id="message" role="status"></span>
     <!-- Reading that waits for you: a large batch, or the monthly limit (budget.py). -->
     <span class="notice" id="notice"></span>
   </footer>
