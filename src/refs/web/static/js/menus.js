@@ -17,7 +17,7 @@ import {
   collect, deleteCollection, openCollectionPicker, openCollectionPlace, renameCollection,
 } from "./collections.js";
 import {
-  COLUMNS, applyLayout, layout, resetColumns, saveLayout, setSort, toggleColumn, visibleColumns,
+  COLUMNS, applyLayout, layout, resetColumns, saveLayout, setSort, showColumn, visibleColumns,
 } from "./columns.js";
 import { detailDone, detailTab, focusNote, showTab } from "./detail.js";
 import { openAppendixPicker } from "./detail_extras.js";
@@ -25,8 +25,10 @@ import { openPicker } from "./folders.js";
 import { search, select } from "./list.js";
 import { SEP, closeMenu, dragFrom, menuOpen, menuOwner, openMenu, toggleMenu } from "./menu.js";
 import { panelShows, revealDetails, togglePanel } from "./panels.js";
+import { pref, setPref } from "./prefs.js";
 import { openChooser, openPicker as openLook, openProject } from "./projects.js";
 import { changeWork, showEditor } from "./record.js";
+import { openSettings } from "./settings.js";
 import { openFilters, openShortcuts } from "./shortcuts.js";
 import {
   SORTS, SORT_CHOICES, drawSidebar, foldSection, groupOrder, hideCollections, loadSidebar, markSidebar,
@@ -248,7 +250,7 @@ function sectionMenu(el) {
     pinned.length && { label: "Unpin all", run: () => pinCollections(pinned, false) },
     SEP,
     { label: state.side.folded[key] ? "Unfold" : "Fold", run: () => foldSection(key) },
-    { label: "Sidebar and list…", run: () => goTo("sidebar") },
+    { label: "Sidebar and list…", run: () => openSettings("show") },
   ] };
 }
 
@@ -260,7 +262,7 @@ const columnItems = () => [
   ...layout.order.map((id) => {
     const on = !layout.hidden.includes(id);
     return { label: columnName(id), on, stay: true, off: on && visibleColumns().length === 1 && "the last one stays",
-      run: () => toggleColumn(id) };
+      run: () => showColumn(id, !on) };
   }), SEP, { label: "Reset columns", stay: true, run: resetColumns }];
 
 function columnMenu(el) {
@@ -270,7 +272,7 @@ function columnMenu(el) {
     { label: "Sort down", on: sorted === "desc", radio: true, run: () => setSort({ col: id, dir: "desc" }) },
     { label: "Default order", on: !layout.sort, radio: true, run: () => setSort(null) },
     SEP,
-    { label: "Hide this column", off: visibleColumns().length === 1 && "the last one stays", run: () => toggleColumn(id) },
+    { label: "Hide this column", off: visibleColumns().length === 1 && "the last one stays", run: () => showColumn(id, false) },
     { label: "Columns", sub: columnItems },
     layout.widths[id] != null && { label: "Reset its width", run: () => { delete layout.widths[id]; saveLayout(); applyLayout(); } },
   ] };
@@ -420,7 +422,7 @@ const BAR = {
       { label: "Columns", sub: columnItems },
       SEP,
       { label: "Appearance", sub: appearanceItems },
-      { label: "Sidebar and list…", run: () => goTo("sidebar") },
+      { label: "Sidebar and list…", run: () => openSettings("show") },
     ];
   },
   Paper: () => {
@@ -460,28 +462,15 @@ const BAR = {
   ],
 };
 
-// The look: light or dark, and the four themes. (Until settings keep it, this browser does.)
 const THEMES = { "paper-orange": "Paper orange", "paper-blue": "Paper blue", bondi: "Bondi", harbor: "Harbor" };
-const look = document.documentElement.dataset;
-export function setLook(change) {
-  Object.assign(look, change);
-  try { localStorage.setItem("refs-look", JSON.stringify({ theme: look.theme, mode: look.mode })); } catch {}
-}
-export function loadLook() {
-  try {
-    const { theme, mode } = JSON.parse(localStorage.getItem("refs-look")) ?? { mode: localStorage.getItem("refs-theme") };
-    if (theme in THEMES) look.theme = theme;
-    if (["auto", "light", "dark"].includes(mode)) look.mode = mode;
-  } catch {}
-}
-// Dark on the screen, whether you chose it or the Mac did.
-export const isDark = () => look.mode === "dark" || (look.mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-const modeItem = (mode, label) => ({ label, radio: true, on: look.mode === mode, stay: true, run: () => setLook({ mode }) });
+const MODES = { auto: "Match the Mac", light: "Light", dark: "Dark" };
+// Each shows at once, and the menu stays, to try them.
+const lookItems = (key, names, extra = () => ({})) => Object.entries(names).map(([value, label]) => ({ label, radio: true,
+  on: pref(key) === value, stay: true, run: () => { setPref(key, value); }, ...extra(value) }));
 const appearanceItems = () => [
-  modeItem("auto", "Match the Mac"), modeItem("light", "Light"), modeItem("dark", "Dark"),
+  ...lookItems("mode", MODES),
   SEP,
-  ...Object.entries(THEMES).map(([theme, label]) => ({ label, radio: true, on: look.theme === theme, stay: true,
-    icon: `<span class="mdot" data-theme="${theme}"></span>`, run: () => setLook({ theme }) })),
+  ...lookItems("theme", THEMES, (theme) => ({ icon: `<span class="mdot" data-theme="${theme}"></span>` })),
 ];
 
 // Open one of the bar's menus under its title.

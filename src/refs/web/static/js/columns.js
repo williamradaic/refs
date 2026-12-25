@@ -237,10 +237,9 @@ $("list").addEventListener("drop", (event) => {
 
 // --- show or hide a column (the menus) ------------------------------------------------
 
-export function toggleColumn(id) {
-  const shown = !layout.hidden.includes(id);
-  if (shown && visibleColumns().length === 1) return;      // never the last one
-  layout.hidden = shown ? [...layout.hidden, id] : layout.hidden.filter((x) => x !== id);
+export function showColumn(id, on) {
+  if (!on && visibleColumns().length === 1) return;      // never the last one
+  layout.hidden = on ? layout.hidden.filter((x) => x !== id) : [...new Set([...layout.hidden, id])];
   if (layout.sort && layout.hidden.includes(layout.sort.col)) { layout.sort = null; sortItems(); }
   saveLayout(); applyLayout(); renderList();
 }

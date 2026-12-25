@@ -7,6 +7,7 @@ import { drawKeys } from "./keys.js";
 import { search } from "./list.js";
 import { projectIcon, repaintLooks } from "./projects.js";
 import { drawSidebarPage } from "./sidebar_page.js";
+import { openSettings } from "./settings.js";
 import { state } from "./state.js";
 
 // --- sidebar -------------------------------------------------------------------
@@ -31,7 +32,7 @@ export const SORTS = { custom: "in my order", term: "by term", az: "A to Z", new
 export const SORT_CHOICES = { pinned: ["custom", "az", "newest", "recent", "size"],
   project: ["custom", "az", "newest", "recent", "size"], course: ["term", "az", "newest", "recent", "size"] };
 export const SIDE_DEFAULT = { sort: { pinned: "custom", project: "custom", course: "term" },
-  folded: {}, hidden: [], empty: {}, quiet: true, v: 2 };
+  folded: {}, hidden: [], empty: {}, quiet: true, past: false, v: 2 };
 // Sections that cannot be hidden: the way to everything else, and to settings.
 export const KEEP_SECTIONS = new Set(["library", "refs"]);
 
@@ -153,7 +154,7 @@ export function drawSidebar() {
       const label = rest[rest.length - 1] ?? area;
       html += nav(label, count, `data-context="${esc(key)}"`, { sub: grouped });
     }
-    if (older.length) html += olderLine(sectionKey, new Set(older.map((c) => c.term)).size,
+    if (older.length && !state.side.past) html += olderLine(sectionKey, new Set(older.map((c) => c.term)).size,
       older.reduce((n, c) => n + (c.count ?? 0), 0));
     add(sectionKey, area, html);
   }
@@ -219,7 +220,10 @@ export function groupOrder(group) {
     : sectionTops("project").map((c) => c.name);
 }
 // Left out of a section unless its "N hidden" line is unfolded.
-export const tucked = (c, kind) => c.hidden || (state.side.empty[kind] && !c.works);
+export const tucked = (c, kind) => c.hidden || (state.side.empty[kind] && !c.works)
+  || (state.side.past && kind === "course" && c.term && c.term !== currentTerm());
+// The newest term of the courses you have not hidden.
+const currentTerm = () => newestTerm((state.sidebar?.collections ?? []).filter((c) => c.kind === "course" && !c.hidden));
 
 function collectionSection(kind, list) {
   const parts = {};                                   // parent name -> its parts
@@ -266,7 +270,7 @@ function collectionSection(kind, list) {
   if (older.length) html += olderLine("course", new Set(older.map((c) => c.term)).size,
     older.reduce((n, c) => n + (c.works ?? 0), 0));
   if (away) html += `<div class="nav more" data-show-hidden="${kind}" title="hidden collections${
-    state.side.empty[kind] ? " and empty ones" : ""}: click to show them">` +
+    state.side.empty[kind] ? " and empty ones" : ""}${kind === "course" && state.side.past ? " and past terms" : ""}: click to show them">` +
     `<i class="ni">${open ? ICONS.down : ICONS.right}</i><span>${away} hidden</span></div>`;
   // A section with nothing in it yet offers its first one.
   return html || `<div class="nav more" data-newcoll="${kind}"><i class="ni">${ICONS.plus}</i><span>New ${kind}…</span></div>`;
@@ -296,6 +300,10 @@ $("side").addEventListener("click", (event) => {
   if (heading) { foldSection(heading.dataset.section); return; }
   const el = event.target.closest(".nav");
   if (!el) return;
+  if (el.dataset.view === "settings" || el.dataset.view === "sidebar") {
+    openSettings(el.dataset.view === "sidebar" ? "show" : null);
+    return;
+  }
   if (el.dataset.newcoll) { renderNewCollection(el.dataset.newcoll); return; }
   if (el.dataset.showHidden) {
     state.showHidden[el.dataset.showHidden] = !state.showHidden[el.dataset.showHidden];
@@ -416,10 +424,10 @@ export function foldSection(key, folded = !state.side.folded[key]) {
   saveSide();
 }
 
-export function hideSection(key, hidden = true) {
+export function hideSection(key, hidden = true, quietly = false) {
   if (KEEP_SECTIONS.has(key)) return;
   state.side.hidden = hidden ? [...new Set([...state.side.hidden, key])] : state.side.hidden.filter((k) => k !== key);
   saveSide();
-  if (hidden) say(`hid ${sectionTitle(key)} (sidebar, under refs, shows it again)`, 8000);
+  if (hidden && !quietly) say(`hid ${sectionTitle(key)} (Settings, Sidebar and list, shows it again)`, 8000);
 }
 export const sectionTitle = (key) => state.sideSections?.find((s) => s.key === key)?.title ?? key;

@@ -10,11 +10,13 @@ import { detailDone, focusNote, showTab } from "./detail.js";
 import { dialogOpen } from "./dialog.js";
 import { openPicker } from "./folders.js";
 import { search, select } from "./list.js";
-import { copyKeys, isDark, openBar, openPaperMenu, selectedKeys, selectedWorks, setLook } from "./menus.js";
+import { copyKeys, openBar, openPaperMenu, selectedKeys, selectedWorks } from "./menus.js";
 import { saveNote } from "./notes.js";
 import { closeOver, pickedPaper, revealDetails, togglePanel } from "./panels.js";
+import { toggleMode } from "./prefs.js";
+import { openSettings } from "./settings.js";
 import { openShortcuts, shortcutsOpen } from "./shortcuts.js";
-import { loadSidebar, markSidebar } from "./sidebar.js";
+import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { TRIAGE_VIEWS, triageKey, undoBatch } from "./triage.js";
 import { REVIEW_VIEWS } from "./views.js";
@@ -149,11 +151,11 @@ document.addEventListener("keydown", async (event) => {
     say(`scanned ${result.seen} pdfs, ${result.changes} changes`);
     loadSidebar(); search();
   }
-  else if (key === "t") setLook({ mode: isDark() ? "light" : "dark" });
+  else if (key === "t") toggleMode();
   else if (key === "?") { event.preventDefault(); openShortcuts(); }
   else if (key === "w") toggleWatchPanel();
   else if (key === ",") {
-    state.context = null; state.tag = null; state.collection = null; state.view = "settings";
-    markSidebar(); search();
+    event.preventDefault();
+    openSettings();
   }
 });

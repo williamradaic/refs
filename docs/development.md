@@ -52,7 +52,7 @@ select the view). Never capture your real library for them.
 | Module | Job |
 |---|---|
 | `config.py` | settings: generic defaults, `~/.config/refs/config.toml`, environment |
-| `settings.py` | the settings page's back end: checks a change, writes it with tomlkit (comments kept) |
+| `settings.py` | the settings window's back end: its sections and settings, checks a change, writes it with tomlkit (comments kept) |
 | `onboarding.py` | first run: library candidates, the folder survey, private-folder and term-rule suggestions |
 | `contexts.py` | folders → course or project (`Layout`: own rules, a preset, a generic rule per watched folder) |
 | `collection.py` | collections (courses, projects): the registry, memberships on works, the collections folders stand for |

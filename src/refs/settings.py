@@ -27,7 +27,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import config, notes, providers, subjects
+from . import cite, config, notes, providers, subjects
 
 HEADER = """\
 # refs settings. Only the keys set here override the defaults in
@@ -39,111 +39,138 @@ EMBEDDING_MODELS = ["BAAI/bge-small-en-v1.5", "BAAI/bge-base-en-v1.5"]
 
 
 @dataclass(frozen=True)
+class Section:
+    """One page of the settings window, and the heading it is listed under."""
+
+    id: str
+    group: str
+    title: str
+    intro: str
+
+
+SECTIONS = [
+    Section("look", "General", "Appearance", "Changes show right away."),
+    Section("show", "General", "Sidebar and list", "What the main window shows. Changes show right away."),
+    Section("folders", "Library", "Folders", "Where your papers live."),
+    Section("organize", "Library", "Courses and projects", "How folders become courses and projects."),
+    Section("subjects", "Library", "Fields and methods", "The words refs may tag papers with."),
+    Section("notes", "Library", "Notes and citations", "Reading notes, highlights, and how papers are cited."),
+    Section("privacy", "Library", "Privacy", "What refs may read, and what may leave this Mac."),
+    Section("ai", "Reading and search", "AI service",
+            "Reads new PDFs and helps with unsure searches, on your own key."),
+    Section("search", "Reading and search", "Search",
+            "Search runs on this Mac. The AI steps in only when it is unsure."),
+    Section("sources", "Reading and search", "Paper sources",
+            "Where refs looks papers up, and how it gets past paywalls."),
+    Section("file", "Advanced", "Settings file", "Everything here is also a text file you can edit."),
+]
+
+
+@dataclass(frozen=True)
 class Field:
     """One setting as the page shows it."""
 
     key: str
-    group: str
+    section: str     # a Section's id
     label: str
     help: str
-    kind: str        # library | folders | folder | local | names | globs | rules | notes | text | number | choice | authors | tags
+    kind: str        # library | folders | folder | local | names | globs | rules | notes | text | number | choice | authors | tags | flag
     choices: list[str] = field(default_factory=list)
     labels: dict[str, str] = field(default_factory=dict)   # what the page calls a choice, if not itself
     placeholder: str = ""
 
 
+EFFORT_LABELS = {level: level.capitalize() for level in providers.EFFORTS}
+
 FIELDS = [
-    Field("dropbox_root", "Library", "Library folder", kind="library",
-          help="The folder refs indexes, usually your Dropbox. Every other folder below is inside it."),
-    Field("roots", "Library", "Watched folders", kind="folders",
-          help="Folders scanned for PDFs, with everything inside them. New PDFs in them are read "
-               "as set under AI (about $0.001 each with Claude Haiku), so adding a large folder can cost a few dollars."),
-    Field("inboxes", "Library", "Inbox folders", kind="folders",
-          help="Folders refs lists but does not index, such as course folders or a course "
-               "site's sync folder. The Inbox view shows the papers in them that the library "
-               "lacks, to take in with their course filled in. Nothing in them is read until "
-               "you take it in."),
-    Field("dump", "Library", "Quick-add folder", kind="folder",
-          help="Where added papers and the bookmarklet's downloads go, and the one folder refs "
-               "renames freely. Created if it does not exist."),
-    Field("library_proxy", "Library", "Library proxy (for paywalls)", kind="text",
-          placeholder="e.g. https://libproxy.berkeley.edu/login?qurl=",
-          help="Your university library's proxy address. When the bookmarklet meets a paywall, it "
-               "opens the page through the proxy (sign in there if asked), then click + refs again. "
-               "The page's address goes after it, encoded when it ends in qurl=. Empty = none."),
-    Field("downloads_folder", "Library", "Downloads folder", kind="local",
-          placeholder="~/Downloads",
-          help="A folder on this Mac where your browser saves PDFs. The Downloads view lists the "
-               "ones that look like papers, to take into refs in a batch. Only that view reads it, "
-               "on this Mac; nothing there is sent anywhere until you take it in. Empty = off."),
-    Field("exclude_paths", "Private", "Left out entirely", kind="folders",
-          help="Folders or files never read, indexed or sent anywhere: visa, tax or insurance "
-               "paperwork that sits inside a watched folder."),
-    Field("no_llm", "Private", "Never sent to the AI", kind="folders",
-          help="Indexed and searchable, but their text never goes to an AI service (confidential "
-               "manuscripts you referee, for example)."),
-    Field("ignore_dirs", "Private", "Folder names skipped everywhere", kind="names",
-          placeholder="e.g. admin", help="Any folder with one of these names, at any depth, is skipped."),
-    Field("no_rename", "Renaming", "Folder names never renamed in", kind="names",
-          placeholder="e.g. canvas-sync",
-          help="Folders that another tool keeps in sync. refs never renames files inside them."),
-    Field("layout", "Courses and projects", "Layout", kind="choice", choices=["folders", "phd"],
-          help='"folders": each folder directly inside a watched folder is a course or project. '
-               '"phd": phd/coursework/<term>/<course>, phd/research/<project>, and so on.'),
-    Field("contexts", "Courses and projects", "Your own rules", kind="rules",
+    Field("mode", "look", "Mode", kind="choice", choices=list(config.MODES),
+          labels={"auto": "Match the Mac", "light": "Light", "dark": "Dark"},
+          help="Every palette has a light and a dark version."),
+    Field("theme", "look", "Palette", kind="choice", choices=list(config.THEMES), labels=config.THEMES,
+          help="Projects keep their own colors in all of them."),
+    Field("helper", "look", "Helper", kind="flag",
+          help="On empty screens, in setup, during long reads and in About. Never while you work."),
+
+    Field("dropbox_root", "folders", "Library folder", kind="library",
+          help="The folder refs indexes, usually your Dropbox. Every folder below is inside it."),
+    Field("roots", "folders", "Watched folders", kind="folders", placeholder="Add a folder",
+          help="Scanned for PDFs, with everything inside them."),
+    Field("inboxes", "folders", "Inbox folders", kind="folders", placeholder="Add a folder",
+          help="Listed but not indexed. The Inbox view shows the papers in them that your library lacks."),
+    Field("dump", "folders", "Quick-add folder", kind="folder",
+          help="Where added papers go, and the one folder refs renames freely. Created if it does not exist."),
+    Field("downloads_folder", "folders", "Downloads folder", kind="local", placeholder="~/Downloads",
+          help="Where your browser saves PDFs. Nothing there is sent anywhere until you take it in. "
+               "Empty turns the Downloads view off."),
+
+    Field("layout", "organize", "Layout", kind="choice", choices=["folders", "phd"],
+          labels={"folders": "By folder", "phd": "PhD"},
+          help="By folder: each folder inside a watched folder is a course or project, so research/bets "
+               "becomes bets. PhD: the term is read too, so coursework/2026-fall/220a becomes 220a in Fall 2026."),
+    Field("contexts", "organize", "Your own rules", kind="rules",
           placeholder="e.g. Classes/{term}/{course}",
-          help="Tried before the layout. {term} = a term folder (Fall 2026), {course} = a course "
-               "(Econ 240A), {name} = any folder, {area} = any folder that names the area."),
-    Field("material_dirs", "Courses and projects", "Course-material folders", kind="names",
-          placeholder="e.g. canvas-sync",
-          help="Folder names whose PDFs are slides and handouts, not papers."),
-    Field("notes_folder", "Notes", "Notes folder", kind="notes", placeholder="e.g. ~/Documents/paper-notes",
-          help="Reading notes are Markdown files in this folder on this Mac, one per paper, named by "
-               "its citekey. Any folder works, created if new; in one inside an Obsidian vault, notes "
-               "also open in Obsidian. Changing it does not move the notes you have. Empty = notes are off."),
-    Field("annotation_authors", "Reading status", "Annotation names that are you", kind="authors",
-          help="Your highlights and notes in a PDF mark it as being read; marks by anyone else "
-               "(an instructor's) do not count. Preview writes your Mac account name, iPad apps "
-               "the device name."),
-    Field("bib_files", "Citation keys", "Project .bib files", kind="globs",
-          placeholder="e.g. ~/research/*/main.bib",
-          help='refs learns the keys your projects use for its papers (read only). "~/..." is a '
-               "path on this Mac, anything else is inside the library folder; ** = any depth."),
-    Field("fields", "Fields and methods", "Fields", kind="tags", placeholder="add a field…",
-          help="The AI tags each paper with one or two of these, and the sidebar lists the most "
-               "used. New papers follow a change; papers already read keep their tags, unless you "
-               "select them and choose re-read PDFs, which costs the same as reading them did."),
-    Field("methods", "Fields and methods", "Methods", kind="tags", placeholder="add a method…",
-          help="Up to two of these for each paper. Empty = no method tags."),
-    Field("ai_provider", "AI", "Service", kind="choice", choices=list(providers.PROVIDERS),
+          help="Tried before the layout. {term} is a term folder (Fall 2026), {course} a course (Econ 240A), "
+               "{name} any folder, {area} any folder that names the area."),
+    Field("material_dirs", "organize", "Course folders", kind="names", placeholder="Add a folder name",
+          help="Their PDFs are slides and handouts, not papers."),
+    Field("no_rename", "organize", "Never rename in", kind="names", placeholder="Add a folder name",
+          help="Folders that another tool keeps in sync."),
+
+    Field("fields", "subjects", "Fields", kind="tags", placeholder="Add a field",
+          help="What a paper is about. New papers get one or two of these, and the sidebar lists the most used."),
+    Field("methods", "subjects", "Methods", kind="tags", placeholder="Add a method",
+          help="How it gets there. Papers already read keep their tags, unless you select them and choose "
+               "to read them again, which costs the same as the first time."),
+
+    Field("notes_folder", "notes", "Notes folder", kind="notes", placeholder="e.g. ~/Documents/paper-notes",
+          help="One Markdown file per paper, named by its citekey. Inside an Obsidian vault, notes also open "
+               "in Obsidian. Changing it does not move the notes you have. Empty turns notes off."),
+    Field("annotation_authors", "notes", "Your names in PDFs", kind="authors", placeholder="Add a name",
+          help="The names your highlights carry. They mark a PDF as being read. Marks by anyone else do not count."),
+    Field("cite_style", "notes", "Citation style", kind="choice", choices=list(cite.STYLES), labels=cite.STYLES,
+          help="What c copies. The menus have the other two."),
+    Field("bib_files", "notes", "Project .bib files", kind="globs", placeholder="Add a path or pattern",
+          help="refs learns the keys your projects use. It only reads these files. ~/research/*/main.bib is a "
+               "pattern on this Mac; a path without ~ or / is inside the library folder."),
+
+    Field("exclude_paths", "privacy", "Left out entirely", kind="folders", placeholder="Add a folder",
+          help="Never read, indexed or sent anywhere."),
+    Field("no_llm", "privacy", "Never sent to the AI", kind="folders", placeholder="Add a folder",
+          help="Indexed and searchable, but the text stays on this Mac. For manuscripts you referee, for example."),
+    Field("ignore_dirs", "privacy", "Skipped folder names", kind="names", placeholder="e.g. admin",
+          help="Any folder with one of these names, at any depth."),
+
+    Field("ai_provider", "ai", "Service", kind="choice", choices=list(providers.PROVIDERS),
           labels={p.id: p.label for p in providers.PROVIDERS.values()},
-          help="Whose model reads your papers and helps with unsure searches, on your own API key "
-               "for it. Papers already read stay as they are."),
-    Field("ai_model", "AI", "Model", kind="text",
-          help="Empty = the small, low-cost model refs picks for the service. Another one must accept "
-               "a JSON schema, and images if you have scanned PDFs."),
-    Field("read_effort", "AI", "Effort for reading", kind="choice", choices=providers.EFFORTS,
-          help="How hard the model thinks about each PDF. More costs more and is slower. "
-               "`refs compare` tries the levels on some of your own papers."),
-    Field("ask_effort", "AI", "Effort for searching", kind="choice", choices=providers.EFFORTS,
-          help="The same, for ranking the results of an unsure search. You wait for this one."),
-    Field("auto_process", "AI", "Read new PDFs", kind="choice", choices=["all", "dump", "none"],
-          help='"all": any new PDF in a watched folder; "dump": only those in the quick-add '
-               'folder; "none": leave it to `refs process`.'),
-    Field("read_monthly_cap", "AI", "Monthly limit for reading ($)", kind="number",
-          help="What reading new PDFs on its own may spend in a month. "
-               "Papers you add yourself are always read; more than 25 new PDFs at once wait "
-               "for your OK on the page."),
-    Field("ask", "AI", "Ask the AI when a search is unsure", kind="choice", choices=["auto", "never"],
-          help="About half the cost of reading a PDF; it sees titles, authors and summaries, never notes."),
-    Field("ask_monthly_cap", "AI", "Monthly limit for asking ($)", kind="number",
+          help="Papers already read stay as they are."),
+    Field("ai_model", "ai", "Model", kind="text",
+          help="Another model must accept a JSON schema, and images if you have scanned PDFs."),
+    Field("auto_process", "ai", "Read new PDFs", kind="choice", choices=["all", "dump", "none"],
+          labels={"all": "All", "dump": "Quick-add", "none": "Never"},
+          help="On their own, as they arrive in a watched folder, or only in the quick-add folder."),
+    Field("read_effort", "ai", "Reading effort", kind="choice", choices=providers.EFFORTS, labels=EFFORT_LABELS,
+          help="How hard the model thinks about each PDF. Low is enough for most papers."),
+    Field("read_monthly_cap", "ai", "Monthly limit", kind="number",
+          help="For reading on its own. Papers you add yourself are always read, and more than "
+               "25 new PDFs at once wait for your OK."),
+
+    Field("ask", "search", "Ask the AI when unsure", kind="choice", choices=["auto", "never"],
+          labels={"auto": "Auto", "never": "Never"},
+          help="It sees titles, authors and summaries, never notes."),
+    Field("ask_effort", "search", "Search effort", kind="choice", choices=providers.EFFORTS, labels=EFFORT_LABELS,
+          help="You wait for this one."),
+    Field("ask_monthly_cap", "search", "Monthly limit", kind="number",
           help="Once reached, searches stay local until next month."),
-    Field("embedding_model", "AI", "Search model", kind="choice", choices=EMBEDDING_MODELS,
-          help="Runs on this Mac. The base model is larger and somewhat better; changing it "
-               "re-embeds the library at the next scan."),
-    Field("contact_email", "AI", "Email for Crossref and OpenAlex", kind="text",
-          placeholder="optional",
-          help="They answer faster to clients that give an email. Empty = send none."),
+    Field("embedding_model", "search", "Search model", kind="choice", choices=EMBEDDING_MODELS,
+          labels={"BAAI/bge-small-en-v1.5": "bge-small-en-v1.5",
+                  "BAAI/bge-base-en-v1.5": "bge-base-en-v1.5 (larger, somewhat better)"},
+          help="Runs on this Mac. Changing it re-reads the library at the next scan."),
+
+    Field("contact_email", "sources", "Contact email", kind="text", placeholder="Optional",
+          help="Crossref and OpenAlex answer faster to clients that give one."),
+    Field("library_proxy", "sources", "Library proxy", kind="text",
+          placeholder="https://libproxy.example.edu/login?qurl=",
+          help="At a paywall, the bookmarklet opens the page through your university’s proxy."),
 ]
 BY_KEY = {f.key: f for f in FIELDS}
 
@@ -189,10 +216,28 @@ def current(cfg: config.Config | None = None, path: Path | None = None) -> dict:
         "openalex": openalex(),
         "subjects": subjects.listing(),
         "notes_folders": [f"{v}/{NOTES_IN_VAULT}" for v in obsidian_vaults()],
+        "spending": spending(cfg),
+        "sections": [asdict(s) for s in SECTIONS],
         "fields": [{**asdict(f), "value": _value(cfg, f.key),
                     "builtin": list(config.DEFAULTS[f.key]) if f.key in config.PROTECTIVE else []}
                    for f in FIELDS],
     }
+
+
+def page_only(cfg: config.Config) -> dict:
+    """The settings that only change how the page looks and copies."""
+    return {key: getattr(cfg, key) for key in config.PAGE_ONLY}
+
+
+def spending(cfg: config.Config) -> dict:
+    """Dollars spent this calendar month, by what each monthly limit covers."""
+    from contextlib import closing
+
+    from . import ask, budget, index
+    if not cfg.index_db.is_file():               # nothing indexed, so nothing spent
+        return {"read": 0.0, "ask": 0.0}
+    with closing(index.connect(cfg)) as conn:
+        return {"read": budget.spent_this_month(conn), "ask": ask.spent_this_month(conn)}
 
 
 def api_key_status(cfg: config.Config) -> str:
@@ -264,7 +309,7 @@ def _inside(key: str, text: str, root: Path) -> str:
         try:
             text = str(full.relative_to(root))
         except ValueError:
-            raise SettingError(key, f"{_home(full)} is not inside the library folder ({_home(root)})") from None
+            raise SettingError(key, f"This folder is not inside the library folder, {_home(root)}. Choose one inside it.") from None
     text = text.strip("/")
     if text in {"", "."} or ".." in Path(text).parts:
         raise SettingError(key, f"{text!r} is not a folder inside the library folder")
@@ -335,10 +380,15 @@ def normalize(key: str, value, root: Path):
         try:
             number = float(value)
         except (TypeError, ValueError):
-            raise SettingError(key, "expected a number") from None
+            raise SettingError(key, "Give a number, like 5.") from None
         if number < 0:
-            raise SettingError(key, "expected a number of 0 or more")
+            raise SettingError(key, "Give a number, 0 or more.")
         return number
+
+    if kind == "flag":
+        if not isinstance(value, bool):
+            raise SettingError(key, "must be on or off")
+        return value
 
     if kind == "choice":
         if value not in spec.choices:
@@ -375,10 +425,11 @@ def _toml(value):
     return value
 
 
-def save(changes: dict, path: Path | None = None) -> config.Config:
+def save(changes: dict, path: Path | None = None, *, only_unset: bool = False) -> config.Config:
     """Check `changes` ({key: new value}), write them into config.toml and
     return the settings as refs will now load them. Raises SettingError, and
-    writes nothing, if any change cannot work."""
+    writes nothing, if any change cannot work. `only_unset` leaves alone the
+    keys the file already has."""
     import tomlkit
 
     path = path or config.config_path()
@@ -413,6 +464,10 @@ def save(changes: dict, path: Path | None = None) -> config.Config:
         document = tomlkit.parse(text)
     except tomlkit.exceptions.TOMLKitError as error:
         raise SettingError(None, f"{_home(path)} cannot be read ({error}); fix it by hand first") from None
+    if only_unset:
+        clean = {key: value for key, value in clean.items() if key not in document}
+        if not clean:
+            return before
     for key, value in clean.items():
         document[key] = _toml(value)
     if "notes_folder" in clean:                  # what older versions had instead
@@ -434,8 +489,9 @@ def save(changes: dict, path: Path | None = None) -> config.Config:
             raise SettingError("notes_folder", f"the notes folder cannot be made ({error.strerror})") from None
 
     # Keep the previous version, then swap the new file in (never half-written).
+    # (Not for a change of looks: trying the palettes would leave no version worth having.)
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.is_file():
+    if path.is_file() and not set(clean) <= set(config.PAGE_ONLY):
         shutil.copy2(path, path.with_name(path.name + ".bak"))
     temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
@@ -449,6 +505,15 @@ def save(changes: dict, path: Path | None = None) -> config.Config:
     if "dump" in clean:
         after.absolute(after.dump).mkdir(parents=True, exist_ok=True)
     return after
+
+
+def ensure_file(path: Path | None = None) -> Path:
+    """config.toml, made with only its header if you have changed nothing yet."""
+    path = path or config.config_path()
+    if not path.is_file():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(HEADER, encoding="utf-8")
+    return path
 
 
 # --- Helpers for the page -----------------------------------------------------------

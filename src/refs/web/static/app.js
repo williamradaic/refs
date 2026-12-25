@@ -5,11 +5,12 @@ import { $, say } from "./js/api.js";
 import { applyLayout } from "./js/columns.js";
 import { wireImportEvents } from "./js/importer.js";
 import { search } from "./js/list.js";
+import { useFilter, wireMenus } from "./js/menus.js";
 import { maybeOnboard } from "./js/onboarding.js";
-import { loadLook, useFilter, wireMenus } from "./js/menus.js";
 import { wirePanels } from "./js/panels.js";
+import { takeOverOldChoices } from "./js/prefs.js";
 import { decodeHash } from "./js/router.js";
-import { wireSettingsEvents } from "./js/settings.js";
+import { openSettings } from "./js/settings.js";
 import { wireShortcuts } from "./js/shortcuts.js";
 import { loadSidebar, markSidebar } from "./js/sidebar.js";
 import { state } from "./js/state.js";
@@ -30,7 +31,6 @@ import "./js/sidebar_page.js";
 import "./js/keys.js";
 import "./js/watch.js";
 
-wireSettingsEvents(modCtx);
 wireImportEvents(modCtx);
 wireMenus();
 wirePanels();
@@ -45,7 +45,10 @@ function applyHashRoute(hash = location.hash) {
   state.collectionFilter = route.collectionFilter || "all";
   state.tag = route.tag;
   state.context = route.context;
-  state.view = route.view || "all";
+  // Settings is a window over the page, not a view: older links still open it.
+  const asked = { settings: null, sidebar: "show" };
+  state.view = route.view in asked ? "all" : route.view || "all";
+  if (route.view in asked) openSettings(asked[route.view]);
   state.query = route.query || "";
   $("q").value = state.query;
   return route.workId;
@@ -59,7 +62,7 @@ window.addEventListener("hashchange", () => {
 
 // --- start --------------------------------------------------------------------------------
 
-loadLook();
+takeOverOldChoices();
 // Links into the app: /?q=blp opens with that search, /?add=<link> opens the
 // add bar with the link filled in (Enter confirms). Used by the Raycast quicklinks.
 const params = new URLSearchParams(location.search);

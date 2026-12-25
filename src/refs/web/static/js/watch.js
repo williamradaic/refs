@@ -3,7 +3,8 @@
 import { blockedHtml } from "./access.js";
 import { $, clock, esc, get, post, say } from "./api.js";
 import { search } from "./list.js";
-import { loadSidebar, markSidebar } from "./sidebar.js";
+import { openSettings } from "./settings.js";
+import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 
 // --- following the folder watcher -----------------------------------------------------
@@ -30,11 +31,11 @@ function renderNotice(status) {
       <button class="act" data-notice="blocked">how to fix it</button>`;
   } else if (status.limit_reached) {
     html = `this month's reading limit is reached; new PDFs wait.
-      <button class="act" data-notice="settings">raise it</button>`;
+      <button class="act" data-notice="settings" data-section="ai">raise it</button>`;
   } else if (status.openalex?.limited_until) {
     html = `OpenAlex's daily limit is used up until ${esc(clock(status.openalex.limited_until))};
       papers Crossref does not settle are looked up again after that.
-      ${status.openalex.key === "missing" ? `<button class="act" data-notice="settings">add a free key</button>` : ""}`;
+      ${status.openalex.key === "missing" ? `<button class="act" data-notice="settings" data-section="sources">add a free key</button>` : ""}`;
   }
   $("notice").innerHTML = html;
 }
@@ -174,8 +175,7 @@ $("notice").addEventListener("click", async (event) => {
   } else if (button.dataset.notice === "blocked") {
     event.stopPropagation(); toggleWatchPanel(true);
   } else if (button.dataset.notice === "settings") {
-    state.context = null; state.tag = null; state.collection = null; state.view = "settings";
-    markSidebar(); search();
+    openSettings(button.dataset.section);
   }
 });
 
@@ -196,8 +196,7 @@ async function checkChanges() {
 $("list").addEventListener("click", async (event) => {
   const what = event.target.closest("[data-unid]")?.dataset.unid;
   if (what === "key") {
-    state.context = null; state.tag = null; state.collection = null; state.view = "settings";
-    markSidebar(); search();
+    openSettings("ai");
   } else if (what === "all") {
     await post("/api/identify/all");
     say("identifying PDFs in the background; the list fills in when it is done", 9000);
