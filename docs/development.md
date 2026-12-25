@@ -87,7 +87,7 @@ select the view). Never capture your real library for them.
 | `capture.py` | quick add: reading links and identifiers, finding a PDF, the bookmarklet's key |
 | `ask.py` | the model ranks a shortlist when local search is unsure |
 | `doctor.py`, `agents.py`, `service.py`, `keys.py` | `refs doctor` and `uninstall`, the agent skill, the login service, the Keychain |
-| `web/app.py`, `web/static/` | the local server and JSON API; the page (plain HTML, CSS and JavaScript, no build step); `bookmarklet.html` builds the bookmarklet, `capture.html` is the window it opens |
+| `web/app.py`, `web/static/` | the local server and JSON API; the page (plain HTML, CSS and JavaScript, no build step; see [interface.md](interface.md)); `bookmarklet.html` builds the bookmarklet, `capture.html` is the window it opens |
 | `cli.py` | the `refs` command |
 
 ## How it identifies files
