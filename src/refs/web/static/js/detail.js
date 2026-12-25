@@ -113,7 +113,7 @@ async function drawDetail() {
 
   // 1 overview: why it was found, where it belongs, what it is about, and the record in short.
   let html = section("Why it matches", item.why ? `<p>${esc(item.why)}</p>` : "");
-  const places = (work ? row("In", collectionsHtml(item)) : "") + row("Tags", tagsHtml(work, item));
+  const places = (work ? row("In", collectionsHtml(item)) : "") + (work || item.tags?.length ? row("Tags", tagsHtml(work, item)) : "");
   if (places) html += `<dl class="facts">${places}</dl><div class="picker" id="collpicker"></div>`;
   html += section("About", (work?.description ?? item.description) ? `<p>${esc(work?.description ?? item.description)}</p>` : "");
   const body = noteData?.body?.trim();

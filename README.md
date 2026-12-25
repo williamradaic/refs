@@ -96,7 +96,7 @@ Open any `#project` or `#course` from the sidebar to enter its dedicated workspa
 ### 3-tier hybrid search
 Search starts instant and free, escalating to the AI only when needed:
 
-![Searching "inattention to taxes": local semantic search finds salience, optimal-taxation, and behavioral-welfare papers with no shared keywords](docs/screenshots/search.png)
+![A search for “behavioral defaults”: the papers found, with the best match first](docs/screenshots/search.png)
 
 | Tier | What it searches | Cost |
 |---|---|---|
@@ -205,7 +205,11 @@ Everything can be changed later under **Settings** (`,`). Run `refs doctor` anyt
 | `[` / `]` | Hide or show the library sidebar / the details | `F10` | The menu bar, from the keyboard |
 | `,` / `w` / `R` | Settings / watcher status / rescan | `?` | Every shortcut and search filter (`t` toggles light/dark) |
 
-![Dark mode (`t`), showing a course workspace](docs/screenshots/dark.png)
+![A course in dark mode (`t`)](docs/screenshots/dark.png)
+
+There are four color themes, each with a light and a dark version: Paper orange, Paper blue, Bondi and Harbor (*Settings → Appearance*). Each project and course has an icon and a color you choose.
+
+![Bondi in dark mode](docs/screenshots/bondi-dark.png)
 
 **Tips**: `/?q=<search>` opens directly to a search; `/?add=<link>` opens the window to add a paper, with the link filled in; URL hashes (`#c=bets&w=...`) support browser Back/Forward and deep links. In Chrome, *⋮ → Cast, Save and Share → Install page as app* gives `refs` its own standalone window. Raycast users can import [extras/raycast-quicklinks.json](extras/raycast-quicklinks.json).
 

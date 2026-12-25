@@ -175,7 +175,7 @@ function unidentifiedHead(u) {
   if (!u.watching && button && !button.includes(`"key"`)) button = `Run <code>refs process --all</code> to identify ${them}.`;
   const hidden = u.matching - u.items.length;
   return `<div class="topic">Not identified yet · ${count}</div>
-    <div class="unid"><span>${text}${hidden > 0 ? ` The first ${u.items.length} are listed.` : ""}</span>${button}</div>`;
+    <div class="unid"><span>${text}${hidden > 0 ? ` The first ${u.items.length} are listed.` : ""}${button.startsWith("Run") ? ` ${button}</span>` : `</span>${button}`}</div>`;
 }
 
 function renderHead() {
