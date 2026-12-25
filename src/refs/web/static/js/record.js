@@ -1,11 +1,10 @@
 // Editing a paper's record, and the clicks of the details panel.
 
-import { act, identify, rereadPdfs, setRead } from "./actions.js";
+import { act, identify, rereadPdfs } from "./actions.js";
 import { follow } from "./adding.js";
 import { $, copyText, esc, post, say, sayBad } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks } from "./appendices.js";
 import { batchAct, primaryPath } from "./batch.js";
-import { setCiteStyle } from "./cite.js";
 import { openSettings } from "./settings.js";
 import { renderDetail, showTab } from "./detail.js";
 import { openAppendixPicker, openMergePicker, openReadingLog, saveQueueNote } from "./detail_extras.js";
@@ -126,9 +125,6 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.fileto) openMoveTo([el.dataset.fileto]);
   else if (el.dataset.copyto) openMoveTo([el.dataset.copyto], "copy");
   else if (el.dataset.batch) batchAct(el.dataset.batch);
-  else if (el.dataset.setread && state.items[state.selected]) {
-    setRead(state.items[state.selected], el.dataset.setread);
-  }
   else if (event.target.dataset.qpin && state.currentWork) {
     const item = state.items[state.selected];
     const next = item?.queue_priority === "next" ? "" : "next";
@@ -224,7 +220,6 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.act === "notices-seen") changeWork("notices/seen", {}, "marked as seen; the paper stays flagged");
   else if (el.dataset.act === "confirm") changeWork("confirm", {}, "accepted as is");
   else if (el.dataset.act === "revert") changeWork("edit", { fields: {} }, "back to the automatic record");
-  else if (el.dataset.citeStyle) setCiteStyle(el.dataset.citeStyle);
   else if (el.dataset.act === "copy-link" && state.currentWork) {
     copyText(workLink(state.currentWork.id, state.collection), "Copied the link to this paper.");
   }

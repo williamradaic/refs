@@ -10,6 +10,12 @@
 #detail .warn { color: var(--warn); }
 #detail .space { flex: 1; }
 #detail .none { padding-top: 40px; text-align: center; }
+/* The reading status, above the title. The mark lines up with the text below it. */
+.readline { display: flex; align-items: center; gap: 6px; margin: -4px 0 4px -6px; }
+.readbtn { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; flex: none; border: 0; border-radius: 5px;
+           background: none; color: var(--fg); font: 600 13px/16px var(--sans); }
+.readbtn:is(:hover, [aria-expanded="true"]) { background: var(--soft); }
+.readbtn .ic:last-child { color: var(--dim); }
 .openline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 8px; }
 
 /* --- tabs --- */
@@ -21,7 +27,7 @@
 .heading .plus { width: 20px; height: 20px; margin: -2px -4px -2px auto; border-radius: 4px; }
 
 /* --- facts --- a name, then what it is */
-.facts { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.facts { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .facts dt { color: var(--dim); }
 .facts dd { margin: 0; font: 12px/20px var(--mono); }
 .facts dt.mono { font: 12px/20px var(--mono); }
@@ -75,8 +81,7 @@ textarea.note { display: block; field-sizing: content; min-height: 300px; max-he
 .hl { display: grid; grid-template-columns: 32px 3px minmax(0, 1fr); gap: 0 8px; }
 .hl > i { border-radius: 2px; }
 
-/* --- the finished reference --- */
-.citation { margin-top: 8px; }
+/* --- BibTeX --- */
 pre.bib { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--fg);
           font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
