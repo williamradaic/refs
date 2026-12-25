@@ -168,7 +168,8 @@ def create_app(watch: bool = False) -> FastAPI:
                     last = f"{type(error).__name__}: {error}"
                     failed.append(f"{Path(one).name}: {last}")
             if len(things) == 1:
-                jobs[job_id].update(state="failed" if failed else "done", message=last)
+                jobs[job_id].update(state="failed" if failed else "done", message=last,
+                                    work=None if failed or appendix_of else added_work(last))
             else:
                 summary = f"read {len(things) - len(failed)} of {len(things)} PDFs"
                 jobs[job_id].update(state="failed" if len(failed) == len(things) else "done",
@@ -177,6 +178,21 @@ def create_app(watch: bool = False) -> FastAPI:
 
         threading.Thread(target=run, daemon=True).start()
         return {"job": job_id}
+
+    def added_work(output: str) -> dict | None:
+        """The paper `refs add` says it added (its second line names the
+        citekey), so the page can call it by its name and show it."""
+        found = re.match(r"[^\n]*\n  (?:.*   )?@(\S+)", output)
+        work = found and next((w for w in works.load_all_readonly(cfg).values()
+                               if w.get("citekey") == found[1]), None)
+        if not work or "meta" not in work:
+            return None
+        meta = work["meta"]
+        surnames = meta.get("surnames") or []
+        who = surnames[0] + (" et al." if len(surnames) > 2 else f" and {surnames[1]}" if len(surnames) == 2 else "") \
+            if surnames else (meta.get("title") or work["citekey"])
+        return {"id": work["id"], "label": f"{who} ({meta['year']})" if meta.get("year") else who,
+                "has_pdf": bool(work.get("files")), "review": meta.get("status") == "needs-review"}
 
     def db():
         return closing(index.connect(cfg))
@@ -736,6 +752,16 @@ def create_app(watch: bool = False) -> FastAPI:
         else:
             reading.set_queued(found, on, note=note, for_collection=for_collection, priority=priority)
         return save_reading(found)
+
+    def queue_known(path: str) -> None:
+        """A PDF refs already has, added again for the queue."""
+        with db() as conn:
+            row = conn.execute("SELECT f.work_id FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path=?",
+                               (path,)).fetchone()
+        found = works.load_one(cfg, row["work_id"]) if row and row["work_id"] else None
+        if found is not None and not found["user"].get("queued"):
+            reading.set_queued(found, True)
+            save_reading(found)
 
     def save_reading(found: dict) -> dict:
         """Write a work's read status or queue change, and copy it into the
@@ -2109,11 +2135,12 @@ def create_app(watch: bool = False) -> FastAPI:
 
     @app.post("/api/upload")
     async def upload(request: Request, name: str = "upload.pdf", to: str = "", appendix_of: str = "",
-                     x_refs: str | None = Header(default=None)) -> dict:
+                     queue: bool = False, x_refs: str | None = Header(default=None)) -> dict:
         """A PDF dropped on the page: save it into the dump, then add it like any
         other. `to`: collections to put it in, comma-separated (the one the
-        page shows, when you drop it there). `appendix_of`: a work id, when it is
-        dropped on that paper's appendices."""
+        page shows, when you drop it there). `queue`: put it on the reading
+        queue too. `appendix_of`: a work id, when it is dropped on that
+        paper's appendices."""
         guard(x_refs)
         if appendix_of and works.load_one(cfg, appendix_of) is None:
             raise HTTPException(404, "that paper is no longer in refs")
@@ -2130,9 +2157,11 @@ def create_app(watch: bool = False) -> FastAPI:
             return start_add(str(cfg.absolute(known["path"])), Path(known["path"]).name, appendix_of=appendix_of)
         if known is not None and known["status"] is None:
             # On disk, but never identified (an earlier attempt was interrupted).
-            return start_add(str(cfg.absolute(known["path"])), Path(known["path"]).name, collections=names)
+            return start_add(str(cfg.absolute(known["path"])), Path(known["path"]).name, queue, collections=names)
         if known is not None:
             used = collect_known([known["path"]], names)
+            if queue:
+                queue_known(known["path"])
             return {"ok": True, "message": f"Already in the library: {known['path']}"
                                           + (f"; now in {', '.join('#' + n for n in used)}" if used else "")}
         # Keep the dropped file's name, minus anything unsafe in a file name.
@@ -2145,7 +2174,7 @@ def create_app(watch: bool = False) -> FastAPI:
             target = target.with_name(f"{Path(safe).stem}-{number}.pdf")
             number += 1
         target.write_bytes(body)
-        return start_add(str(target), target.name, collections=names, appendix_of=appendix_of or None)
+        return start_add(str(target), target.name, queue, collections=names, appendix_of=appendix_of or None)
 
     # --- published updates (updates.py) & batch import (batch.py) ----------------------
 
