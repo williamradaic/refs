@@ -20,7 +20,8 @@ import {
   applyLayout, layout, resetColumns, saveLayout, setSort, showColumn,
 } from "./columns.js";
 import { detailDone, detailTab, focusNote, showTab } from "./detail.js";
-import { openAppendixPicker } from "./detail_extras.js";
+import { READ_ORDER, openAppendixPicker } from "./detail_extras.js";
+import { MARKS } from "./icons.js";
 import { openImport } from "./importer.js";
 import { search, select } from "./list.js";
 import { SEP, closeMenu, dragFrom, menuOpen, menuOwner, openMenu, toggleMenu } from "./menu.js";
@@ -44,7 +45,6 @@ const papers = (n) => `${n.toLocaleString()} ${n === 1 ? "paper" : "papers"}`;
 // Press a key for you: the menu item and its key can then never differ.
 const pressKey = (key, extra = {}) => document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...extra }));
 const press = (key, extra) => () => pressKey(key, extra);
-const STATUSES = ["unread", "reading", "skimmed", "read"];
 const capital = (text) => text[0].toUpperCase() + text.slice(1);
 
 function goTo(view) {
@@ -87,7 +87,7 @@ export function paperMenu(row) {
     has && !item.status && { label: "Identify it now", run: () => identify(path) },
     SEP,
     w && { label: item.queued ? "Take off the queue" : "Put on the queue", key: "q", run: () => act("queue") },
-    w && { label: "Mark as", sub: STATUSES.map((status) => ({ label: capital(status), radio: true,
+    w && { label: "Mark as", sub: READ_ORDER.map((status) => ({ label: capital(status), radio: true,
       on: (item.read_status ?? "unread") === status, run: () => setRead(item, status) })) },
     SEP,
     w && { label: "Copy citation", key: "c", run: () => act("cite") },
@@ -147,7 +147,7 @@ export function selectionMenu() {
   const bib = state.collectionInfo?.[state.collection]?.bib_file;
   return { title: `${papers(items.length)} selected`, items: [
     { label: "Put on the queue", off: none, run: () => batchAct("queue") },
-    { label: "Mark as", off: none, sub: STATUSES.map((status) => ({ label: capital(status), radio: true,
+    { label: "Mark as", off: none, sub: READ_ORDER.map((status) => ({ label: capital(status), radio: true,
       on: statuses.size === 1 && statuses.has(status), run: () => markSelected(status) })) },
     SEP,
     { label: "Copy citations", key: "c", off: none, run: () => copyCitations({ work_ids: ids }) },
@@ -352,9 +352,19 @@ export function openPaperMenu() {
   openMenu({ x: box.left + 40, y: box.bottom, ...menu, anchor: row, keyboard: true });
 }
 
-// --- Cite all and Export, over a list ----------------------------------------------------------
+// --- the buttons that open a menu ----------------------------------------------------------
 
 const POPUPS = {
+  // The reading status above a paper's title.
+  reading: () => {
+    const item = state.items[state.selected];
+    return { label: "Reading status", items: item ? [
+      ...READ_ORDER.map((status) => ({ label: capital(status), icon: MARKS[status], radio: true,
+        on: (item.read_status ?? "unread") === status, run: () => setRead(item, status) })),
+      SEP,
+      { label: item.queued ? "Take off the queue" : "Put on the queue", key: "q", icon: MARKS.queued, run: () => act("queue") },
+    ] : [] };
+  },
   // Every paper of the project, or what the search found.
   cite: () => {
     const all = state.query ? state.items : state.collectionAll ?? state.items;
@@ -379,7 +389,7 @@ const POPUPS = {
 };
 // The menu of a [data-popup] button; a second press closes it.
 export const openPopup = (name, button) =>
-  toggleMenu(button, POPUPS[name](), { alignRight: true, keyboard: button.matches(":focus-visible") });
+  toggleMenu(button, POPUPS[name](), { alignRight: name !== "reading", keyboard: button.matches(":focus-visible") });
 
 // --- the menu bar -----------------------------------------------------------------------------
 
@@ -433,7 +443,7 @@ const BAR = {
     const p = state.sidebar?.presets ?? {};
     return [
       listItem("all", "All papers", p.all), listItem("unread", "Unread", p.unread), listItem("queue", "Queued", p.queue),
-      listItem("reading", "Reading", p.reading), listItem("skimmed", "Skimmed", p.skimmed ?? 0), listItem("read", "Read", p.read),
+      listItem("skimmed", "Skimmed", p.skimmed ?? 0), listItem("reading", "Reading", p.reading), listItem("read", "Read", p.read),
       listItem("wanted", "No PDF yet", p.wanted),
       SEP,
       { label: "First paper", key: "g", off: !state.items.length, run: press("g") },

@@ -147,3 +147,22 @@ def test_markup_is_counted_once_per_content(lib):
     make_pdf(cfg.absolute(PAPER), 4, {0: "Me"})
     assert scan.scan(cfg, conn).marks_counted == 1
     assert scan.scan(cfg, conn).marks_counted == 0
+
+
+def test_stepping_through_the_statuses_logs_only_the_last():
+    """`r` goes unread → skimmed → reading → read: passing through is not a reading."""
+    work = {"user": {"reads": [{"at": "2026-01-02", "status": "skimmed"}]}}
+    reading.set_status(work, "skimmed", context="220a")
+    reading.set_status(work, "reading")
+    assert work["user"]["reads"] == [{"at": "2026-01-02", "status": "skimmed"}]
+    reading.set_status(work, "read")
+    assert [r["status"] for r in work["user"]["reads"]] == ["skimmed", "read"]
+
+
+def test_a_reading_you_logged_yourself_stays_when_the_status_changes():
+    work = {"user": {}}
+    reading.log_read(work, "skimmed", at=reading.now()[:10])
+    reading.set_status(work, "read")
+    assert [r["status"] for r in work["user"]["reads"]] == ["skimmed", "read"]
+    reading.set_status(work, "unread")
+    assert [r["status"] for r in work["user"]["reads"]] == ["skimmed"]
