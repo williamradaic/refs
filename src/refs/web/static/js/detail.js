@@ -76,12 +76,13 @@ async function drawDetail() {
   const where = [item.venue, item.year, issue].filter(Boolean).join(", ");
   const status = item.status ?? "classified";
 
-  // The panel is a fixed top (what the paper is, open and copy, your reading) and four tabs
+  // The panel is a fixed top (your reading, what the paper is, open and copy) and four tabs
   // below it: 1 overview, 2 note, 3 highlights, 4 record. All four are drawn at once and only
   // the chosen one is shown, so switching is instant and every box keeps its place.
   const firstPath = item.locations[0]?.path;
   const title = item.title ?? firstPath?.split("/").pop() ?? "Untitled";
   let head = item.tkind === "review" ? "" : noticeHtml(paperNotices[0], noticesSeen);
+  if (work) head += readingHtml(item, work);
   head += `<h1${item.title ? "" : ` class="file"`}>${esc(title)}</h1>`;
   if (authors) head += `<p>${esc(authors)}</p>`;
   if (where) head += `<p class="dim">${esc(where)}</p>`;
@@ -95,7 +96,6 @@ async function drawDetail() {
     item.citekey && `<button data-act="citekey" title="Copy ${esc(preferredCitekey(item).key)} (y)">Key</button>`].filter(Boolean).join("");
   head += `<div class="openline">${open}${copying ? `<span class="space"></span><span class="dim" id="copylabel">Copy</span>
     <div class="btn-group" role="group" aria-labelledby="copylabel">${copying}</div>` : ""}</div>`;
-  if (work) head += readingHtml(item);
   if (status === "needs-review" && item.tkind !== "review") {
     head += `<div class="callout bad"><p><strong>Check this record.</strong> The PDF and the best registry match disagree.</p>
       <button class="btn" data-tab="4">See the record</button></div>`;

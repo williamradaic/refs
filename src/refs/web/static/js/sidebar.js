@@ -85,7 +85,7 @@ export function drawSidebar() {
 
   const p = data.presets;
   let html = nav("All papers", p.all, `data-view="all"`);
-  for (const [view, label] of [["unread", "Unread"], ["queue", "Queued"], ["reading", "Reading"], ["skimmed", "Skimmed"], ["read", "Read"]]) {
+  for (const [view, label] of [["unread", "Unread"], ["queue", "Queued"], ["skimmed", "Skimmed"], ["reading", "Reading"], ["read", "Read"]]) {
     if (p[view] != null) html += nav(label, p[view], `data-view="${view}"`, { icon: MARKS[view === "queue" ? "queued" : view] });
   }
   if (p.wanted || state.view === "wanted") html += nav("No PDF yet", p.wanted, `data-view="wanted"`);
