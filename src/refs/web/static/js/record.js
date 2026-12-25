@@ -7,8 +7,9 @@ import { attachAppendix, detachAppendix, pullMarks } from "./appendices.js";
 import { batchAct, primaryPath } from "./batch.js";
 import { setCiteStyle } from "./cite.js";
 import { collect, cpick, createCollection, openCollectionPicker } from "./collections.js";
-import { renderDetail } from "./detail.js";
-import { openAppendixPicker, openMergePicker, saveQueueNote, showRereadForm } from "./detail_extras.js";
+import { renderDetail, showTab } from "./detail.js";
+import { openAppendixPicker, openMergePicker, openReadingLog, saveQueueNote } from "./detail_extras.js";
+import { openDialog } from "./dialog.js";
 import { takeDownloads } from "./downloads.js";
 import { openPicker, pickerChoose, pickerInside } from "./folders.js";
 import { takeInbox } from "./inbox.js";
@@ -22,27 +23,40 @@ import { state } from "./state.js";
 state.currentWork = null;
 state.currentExtras = [];             // its appendices on disk (appendices.py)
 
+// The window that edits a paper's record by hand.
 export function showEditor() {
-  const meta = state.currentWork?.meta;
+  const work = state.currentWork, meta = work?.meta;
   if (!meta) return;
   const authors = (meta.authors ?? []).map((a) => [a.given, a.family].filter(Boolean).join(" ")).join("; ");
-  const field = (name, value, hint = "") => `<label><span>${name}</span>
-    <input name="${name}" value="${esc(value ?? "")}" placeholder="${esc(hint)}" autocomplete="off" spellcheck="false"></label>`;
-  $("editor").innerHTML = `<form class="edit" id="editform">
-    ${field("title", meta.title)}
-    ${field("authors", authors, "Given Family; Given Family")}
-    ${field("year", meta.year)}
-    ${field("venue", meta.venue, "journal, book title or series")}
-    <label><span>kind</span><select name="kind">${["paper", "book", "chapter"].map((k) =>
-      `<option${k === meta.kind ? " selected" : ""}>${k}</option>`).join("")}</select></label>
-    ${field("volume", meta.volume)}${field("issue", meta.issue)}${field("pages", meta.pages)}
-    ${field("doi", meta.doi, "paste a DOI, then “fetch record”")}
-    <div class="acts">
-      <button class="act" type="submit">save</button>
-      <button class="act" type="button" data-act="fetch-doi">fetch record for this doi</button>
-      <button class="act" type="button" data-act="cancel-edit">cancel</button>
-    </div></form>`;
-  $("editform").title.focus();
+  const field = (name, label, value, hint = "", cls = "") => `<label for="ed-${name}">${label}</label>
+    <input class="field ${cls}" id="ed-${name}" name="${name}" value="${esc(value ?? "")}" placeholder="${esc(hint)}" autocomplete="off" spellcheck="false">`;
+  const el = openDialog({ title: "Edit the record", width: 560, body: `<form class="form" id="editform">
+      ${field("title", "Title", meta.title, "", "text")}${field("authors", "Authors", authors, "Given Family; Given Family", "text")}
+      ${field("year", "Year", meta.year)}${field("venue", "Published in", meta.venue, "journal, book title or series", "text")}
+      <label for="ed-kind">Kind</label><select class="field" id="ed-kind" name="kind">${["paper", "book", "chapter"].map((k) =>
+        `<option value="${k}"${k === meta.kind ? " selected" : ""}>${k[0].toUpperCase() + k.slice(1)}</option>`).join("")}</select>
+      ${field("volume", "Volume", meta.volume)}${field("issue", "Issue", meta.issue)}${field("pages", "Pages", meta.pages)}
+      <label for="ed-doi">DOI</label><span class="inline"><input class="field" id="ed-doi" name="doi" value="${esc(meta.doi ?? "")}" placeholder="10.…" autocomplete="off" spellcheck="false">
+        <button class="btn" type="button" data-fetch="1" title="Replaces the record with the one the registry has for this DOI">Fetch</button></span>
+    </form><p class="dim">Your corrections win over what the registries say, and “Undo my edits” takes them back.</p>`,
+    foot: `<span class="space"></span><button class="btn" data-close="">Cancel</button><button class="btn main" form="editform">Save</button>` });
+  const form = el.querySelector("form");
+  form.title.focus();
+  form.querySelector("[data-fetch]").addEventListener("click", () => {
+    const doi = form.doi.value.trim();
+    if (!doi) { form.doi.focus(); return; }
+    el.close("fetch");
+    changeWork("doi", { doi }, "Replaced the record from the registry", work.id);
+  });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const fields = Object.fromEntries([...new FormData(form)].map(([name, value]) => [name, String(value).trim()]));
+    fields.authors = parseAuthors(fields.authors);
+    if (!fields.authors.length) delete fields.authors;
+    if (fields.kind === "paper") fields.type = fields.venue ? "journal-article" : "posted-content";
+    el.close("saved");
+    changeWork("edit", { fields }, "Saved your corrections", work.id);
+  });
 }
 
 function parseAuthors(text) {
@@ -57,8 +71,7 @@ function parseAuthors(text) {
   });
 }
 
-export async function changeWork(path, body, message) {
-  const id = state.currentWork.id;
+export async function changeWork(path, body, message, id = state.currentWork.id) {
   const response = await fetch(`/api/work/${id}/${path}`, {
     method: "POST", headers: { "Content-Type": "application/json", "X-Refs": "1" },
     body: JSON.stringify(body ?? {}),
@@ -69,31 +82,9 @@ export async function changeWork(path, body, message) {
   await search(id);
 }
 
-$("detail").addEventListener("submit", async (event) => {
+$("detail").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (event.target.id === "newcoll") { createCollection(event.target); return; }
-  if (event.target.id === "rereadform" && state.currentWork) {
-    const f = new FormData(event.target);
-    const done = await post(`/api/work/${state.currentWork.id}/reads`, {
-      at: String(f.get("at") || "").trim() || null,
-      status: String(f.get("status") || "read"),
-      context: String(f.get("context") || "").trim() || null,
-      note: String(f.get("note") || "").trim() || null,
-    });
-    if (done.detail) { say(done.detail, 8000); return; }
-    const item = state.items[state.selected];
-    if (item) Object.assign(item, done);
-    say("logged reading");
-    loadSidebar(); renderList(); renderDetail();
-    return;
-  }
-  if (event.target.id !== "editform") return;
-  const form = new FormData(event.target), fields = {};
-  for (const [name, value] of form) fields[name] = String(value).trim();
-  fields.authors = parseAuthors(fields.authors);
-  if (!fields.authors.length) delete fields.authors;
-  if (fields.kind === "paper") fields.type = fields.venue ? "journal-article" : "posted-content";
-  changeWork("edit", { fields }, "saved your corrections");
+  if (event.target.id === "newcoll") createCollection(event.target);
 });
 
 $("detail").addEventListener("keydown", async (event) => {
@@ -129,8 +120,19 @@ $("detail").addEventListener("focusout", async (event) => {
   }
 });
 
+// Another paper of the library is the same work: fold it into the open one.
+async function mergeInto(otherId) {
+  const work = state.currentWork;
+  if (!confirm(`Merge the selected duplicate work INTO @${work.citekey}?\n\nIts files, collections, tags and reading history move here; its old citekey becomes an alias.`)) return;
+  const res = await post(`/api/work/${work.id}/merge`, { other_id: otherId });
+  if (res.detail) { say(res.detail, 9000); return; }
+  say(`Merged ${res.dropped_citekey} into ${work.citekey}`, 9000);
+  loadSidebar(); search(work.id);
+}
+
 $("detail").addEventListener("click", async (event) => {
-  const el = event.target;
+  // What was clicked: the nearest thing that does something (a button may hold an icon or a key).
+  const el = event.target.closest("button, a, label, .choice [data-inside], .choice, .opt, [data-tag], [data-coll-show]") ?? event.target;
   if (el.dataset.identify) identify(el.dataset.identify);
   else if (el.dataset.open) post("/api/open", { path: el.dataset.open });
   else if (el.dataset.reveal) post("/api/open", { path: el.dataset.reveal, reveal: true });
@@ -140,7 +142,7 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.setread && state.items[state.selected]) {
     setRead(state.items[state.selected], el.dataset.setread);
   }
-  else if (el.dataset.qpin && state.currentWork) {
+  else if (event.target.dataset.qpin && state.currentWork) {
     const item = state.items[state.selected];
     const next = item?.queue_priority === "next" ? "" : "next";
     const done = await post(`/api/work/${state.currentWork.id}/queue`, { on: null, priority: next });
@@ -150,8 +152,13 @@ $("detail").addEventListener("click", async (event) => {
       sortItems(); renderList(); renderDetail();
     }
   }
-  else if (el.dataset.rereadOpen) showRereadForm(state.collection ?? "");
-  else if (el.dataset.rereadCancel) { const b = $("reread-form"); if (b) b.innerHTML = ""; }
+  else if (el.dataset.rereadOpen && state.currentWork) {
+    openReadingLog(state.currentWork, state.items[state.selected]).addEventListener("logged", () => {
+      loadSidebar(); renderList(); renderDetail();
+    });
+  }
+  else if (el.dataset.tagAdd) { $("utag-in").hidden = false; $("utag-in").focus(); }
+  else if (el.dataset.noteDone) { $("note").blur(); showTab(1); }
   else if (el.dataset.utagDel && state.currentWork) {
     const res = await post(`/api/work/${state.currentWork.id}/tags`, { remove_user: [el.dataset.utagDel] });
     const item = state.items[state.selected];
@@ -198,25 +205,12 @@ $("detail").addEventListener("click", async (event) => {
     renderDetail();
   }
   else if (el.dataset.appendixTo && state.currentWork) attachAppendix(el.dataset.appendixTo, { other_id: state.currentWork.id });
-  else if (el.closest("[data-appendix-pick]")) {
-    const what = $("appendix-q")?.dataset.path;
-    attachAppendix(el.closest("[data-appendix-pick]").dataset.appendixPick,
-                   what ? { path: what } : { other_id: state.currentWork.id });
-  }
   else if (el.dataset.appendixOff && state.currentWork) detachAppendix(el.dataset.appendixOff);
   else if (el.dataset.appendixAdd) { const f = $("appendix-form"); f.hidden = !f.hidden; if (!f.hidden) $("appendix-link").focus(); }
   else if (el.dataset.appendixChoose) $("appendix-file").click();
-  else if (el.closest("[data-merge-drop]") && state.currentWork) {
-    const otherId = el.closest("[data-merge-drop]").dataset.mergeDrop;
-    if (!confirm(`Merge the selected duplicate work INTO @${state.currentWork.citekey}?\n\nIts files, collections, tags and reading history move here; its old citekey becomes an alias.`)) return;
-    const res = await post(`/api/work/${state.currentWork.id}/merge`, { other_id: otherId });
-    if (res.detail) { say(res.detail, 9000); return; }
-    say(`merged @${res.dropped_citekey} into @${state.currentWork.citekey}`, 9000);
-    loadSidebar(); search(state.currentWork.id);
-  }
   else if (el.closest(".choice")) {
     const choice = el.closest(".choice");
-    if (el.dataset.inside) pickerInside(choice.dataset.folder);
+    if (event.target.dataset.inside) pickerInside(choice.dataset.folder);
     else pickerChoose(choice.dataset.folder, choice.dataset.create === "1");
   }
   else if (el.dataset.dl) takeDownloads(el.dataset.dl);
@@ -246,7 +240,6 @@ $("detail").addEventListener("click", async (event) => {
       rereadPdfs({ paths: [p], label: p.split("/").pop(), keepId: item.id });
     }
   }
-  else if (el.dataset.act === "cancel-edit") $("editor").innerHTML = "";
   else if (el.dataset.act === "note-reload") renderDetail();
   else if (el.dataset.act === "notices-seen") changeWork("notices/seen", {}, "marked as seen; the paper stays flagged");
   else if (el.dataset.act === "confirm") changeWork("confirm", {}, "accepted as is");
@@ -255,8 +248,8 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.act === "copy-link" && state.currentWork) {
     copyText(workLink(state.currentWork.id, state.collection), "copied direct link to this paper");
   }
-  else if (el.dataset.act === "merge" && state.currentWork) openMergePicker(state.currentWork.id);
-  else if (el.dataset.act === "appendix-of" && state.currentWork) openAppendixPicker({ workId: state.currentWork.id });
+  else if (el.dataset.act === "merge" && state.currentWork) openMergePicker(state.currentWork, mergeInto);
+  else if (el.dataset.act === "appendix-of" && state.currentWork) openAppendixPicker({ workId: state.currentWork.id }, attachAppendix);
   else if (el.dataset.act === "remove" && state.currentWork) {
     const hasFiles = (state.items[state.selected]?.locations?.length ?? 0) + state.currentExtras.length > 0;
     const msg = hasFiles
@@ -269,11 +262,6 @@ $("detail").addEventListener("click", async (event) => {
       ? `@${res.citekey} stays listed: ${res.skipped[0].path} was left in place (${res.skipped[0].why})`
       : `removed @${res.citekey}`, res.skipped.length ? 9000 : 7000);
     loadSidebar(); search();
-  }
-  else if (el.dataset.act === "fetch-doi") {
-    const doi = $("editform").doi.value.trim();
-    if (doi) changeWork("doi", { doi }, "record replaced from the registry");
-    else say("type a DOI in the doi field first");
   }
   else if (el.dataset.act) act(el.dataset.act);
   else if (el.dataset.tag) {

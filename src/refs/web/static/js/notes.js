@@ -18,19 +18,19 @@ let noteTimer = null;
 export function noteHtml(work, data, backlinks = []) {
   if (!data.available) {
     const why = data.file ? `${data.problem}. Is it on a disk that is not connected, or did it move?`
-      : "Notes are off. They can be Markdown files in any folder, one per paper.";
-    return `<div class="label">Notes</div><p class="where">${esc(why[0].toUpperCase() + why.slice(1))}
-      <button class="act" data-note-setup="1">choose a folder in settings</button></p>`;
+      : "Notes are off. They are Markdown files in a folder of yours, one per paper.";
+    return `<p>${esc(why[0].toUpperCase() + why.slice(1))}</p>
+      <div class="buttons"><button class="btn" data-note-setup="1">Choose a folder…</button></div>`;
   }
-  return `<div class="label">Notes</div>
-    <textarea id="note" class="note" data-work="${esc(work.id)}" spellcheck="true"
-      placeholder="Notes on this paper (Markdown). Saved as ${esc(data.file)}">${esc(data.body)}</textarea>
-    <div class="acts note-bar">
-      ${data.uri ? `<a class="act" href="${esc(data.uri)}">open in obsidian</a>`
-        : `<button class="act" id="noteopen" data-note-open="${esc(data.open)}"${data.exists ? "" : " hidden"}>open file</button>`}
-      <button class="act" data-note-sync="1" title="refresh refs-managed YAML properties (the lines at the top of the file) without touching your own">sync properties</button>
-      <span id="notestate" class="badge">${data.exists ? esc(data.file) : ""}</span>
-    </div>${backlinksHtml(backlinks)}`;
+  return `<div class="notebox"><textarea id="note" class="field note" data-work="${esc(work.id)}" spellcheck="true" aria-label="Note"
+      placeholder="Notes on this paper, in Markdown">${esc(data.body)}</textarea>
+    <div class="notebar"><span id="notestate" class="dim" role="status">Saved as you type</span>
+      ${data.uri ? `<a class="btn" href="${esc(data.uri)}">Open in Obsidian</a>`
+        : `<button class="btn" id="noteopen" data-note-open="${esc(data.open)}"${data.exists ? "" : " hidden"}>Open file</button>`}
+      <button class="btn" data-note-done="1">Done <kbd>esc</kbd></button></div></div>
+    <section><h3 class="heading">File</h3><p class="mono" title="${esc(data.file)}">${esc(data.file.split("/").slice(-2).join("/"))}</p>
+      ${data.exists ? `<p class="links"><button class="link" data-note-sync="1" title="Writes the title, authors and tags again in the lines at the top of the file. Your own lines stay">Refresh its properties</button></p>` : ""}</section>
+    ${backlinksHtml(backlinks)}`;
 }
 
 function noteState(text) { const el = $("notestate"); if (el) el.innerHTML = text; }
@@ -51,7 +51,7 @@ async function sendNote(workId, body) {
   // button) in place until the note is read again.
   if (!saved || saved.body === body || noteConflict.has(workId)) return;
   const here = () => $("note")?.dataset.work === workId;
-  if (here()) noteState("saving …");
+  if (here()) noteState("Saving…");
   const response = await fetch(`/api/work/${workId}/note`, {
     method: "POST", headers: { "Content-Type": "application/json", "X-Refs": "1" },
     body: JSON.stringify({ body, version: saved.version }),
@@ -60,13 +60,13 @@ async function sendNote(workId, body) {
   if (!response.ok) {
     if (response.status === 409) {
       noteConflict.add(workId);
-      if (here()) noteState(`changed in another program, not saved. <button class="act" data-act="note-reload">discard mine, load that one</button>`);
+      if (here()) noteState(`Changed in another program, so not saved. <button class="link" data-act="note-reload">Load that one, dropping mine</button>`);
     } else say(data.detail ?? "the note was not saved", 8000);
     return;
   }
   noteSaved[workId] = { version: data.note.version, body };
   if (here()) {
-    noteState(`saved · ${esc(data.note.file)}`);
+    noteState("Saved");
     if ($("noteopen")) $("noteopen").hidden = !data.note.exists;
   }
 }
@@ -74,7 +74,7 @@ async function sendNote(workId, body) {
 // Save while typing (after a pause), and when leaving the box.
 $("detail").addEventListener("input", (event) => {
   if (event.target.id !== "note" || noteConflict.has(event.target.dataset.work)) return;
-  noteState("editing");
+  noteState("Editing…");
   clearTimeout(noteTimer);
   noteTimer = setTimeout(saveNote, 1200);
 });
@@ -92,6 +92,6 @@ window.addEventListener("focus", async () => {
   if (data.note.version !== noteSaved[workId].version) {
     box.value = data.note.body;
     noteSaved[workId] = { version: data.note.version, body: data.note.body };
-    noteState(`updated from the file · ${esc(data.note.file)}`);
+    noteState("Updated from the file");
   }
 });
