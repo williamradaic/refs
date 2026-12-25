@@ -328,7 +328,7 @@ function showRows() {
     { id: "review", name: "Hide empty triage lists", on: side.quiet },
     { id: "past", name: "Hide past terms", on: Boolean(side.past) },
   ];
-  const columns = layout.order.filter((id) => id !== "mt").map((id) => ({ id, name: COLUMN_NAMES[id] ?? COLUMNS[id].name ?? COLUMNS[id].label,
+  const columns = layout.order.map((id) => ({ id, name: COLUMN_NAMES[id] ?? COLUMNS[id].name ?? COLUMNS[id].label,
     on: !layout.hidden.includes(id), fixed: id === "title" }));
   return row("Sidebar", ticks(sections, "section"), { group: true,
       help: "Right-click a heading in the sidebar to sort what is under it." })

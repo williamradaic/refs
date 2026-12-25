@@ -1,16 +1,14 @@
 // Collection workspace header: reading progress, per-collection filter pills, and direct actions.
 
-import { esc, get, post, say, copyText, proxyUrl } from "./api.js";
+import { copyText, get, post, proxyUrl, say } from "./api.js";
+import { copyCitations } from "./cite.js";
+import { ICONS } from "./icons.js";
+import { citeAllHtml } from "./list.js";
+import { projectTitle } from "./projects.js";
 
-const PILLS = [
-  ["all", "all"],
-  ["queued", "queued"],
-  ["unread", "unread"],
-  ["reading", "reading"],
-  ["skimmed", "skimmed"],
-  ["read", "read"],
-  ["wanted", "no pdf"],
-];
+// What a project's list can show. The first four always; the others when there is something in them.
+const FILTERS = [["all", "All"], ["queued", "Queued"], ["unread", "Unread"], ["read", "Read"],
+  ["reading", "Reading"], ["skimmed", "Skimmed"], ["wanted", "No PDF"]];
 
 export function filterCollectionItems(items, filter) {
   if (!filter || filter === "all") return items;
@@ -19,68 +17,28 @@ export function filterCollectionItems(items, filter) {
   return items.filter((i) => i.read_status === filter);
 }
 
+// The bar over a project's or course's list: its title, how much is read, what to show, and
+// Export and Cite for all of it.
 export function renderCollectionBar(state) {
-  if (!state.collection) return "";
-  const name = state.collection;
-  const info = state.collectionInfo?.[name] ?? {};
+  const name = state.collection, active = state.collectionFilter || "all";
   const all = state.collectionAll ?? state.raw ?? [];
-  const total = all.length;
-  const readCount = all.filter((i) => i.read_status === "read").length;
-  const skimmedCount = all.filter((i) => i.read_status === "skimmed").length;
-  const queuedCount = all.filter((i) => Boolean(i.queued)).length;
-  const wantedCount = all.filter((i) => !i.locations?.length).length;
-  const active = state.collectionFilter || "all";
-
-  const counts = {
-    all: total,
-    queued: queuedCount,
-    unread: all.filter((i) => i.read_status === "unread").length,
-    reading: all.filter((i) => i.read_status === "reading").length,
-    skimmed: skimmedCount,
-    read: readCount,
-    wanted: wantedCount,
-  };
-
-  const progress = total
-    ? `${readCount}/${total} read` +
-      (skimmedCount ? ` · ${skimmedCount} skimmed` : "") +
-      (queuedCount ? ` · ${queuedCount} queued` : "")
-    : "no papers yet";
-
-  const badges = [
-    info.term,
-    info.shared ? "shared ⇄" : "",
-    info.bib_file ? info.bib_file.split("/").pop() : "",
-  ].filter(Boolean).join(" · ");
-
-  const pills = PILLS.filter(([k]) => k === "all" || counts[k] > 0 || active === k).map(([k, label]) =>
-    `<button class="pill${active === k ? " on" : ""}" data-cfilter="${k}">${esc(label)} <span class="n">${counts[k]}</span></button>`
-  ).join("");
-
-  const openProxyBtn = active === "wanted" && wantedCount > 0 && state.proxy
-    ? `<button class="act" data-ws="proxy5" title="open up to 5 papers without PDFs through your library proxy">open next ${Math.min(5, wantedCount)} via proxy</button>`
-    : "";
-
-  return `<div class="wsbar">
-    <div class="wstop">
-      <span class="wstitle">#${esc(name)}</span>
-      ${badges ? `<span class="badge">${esc(badges)}</span>` : ""}
-      <span class="wsprog">${esc(progress)}</span>
-    </div>
-    <div class="wsacts">
-      <button class="act" data-ws="add">+ add to #${esc(name)}</button>
-      <button class="act" data-ws="import">import list/.bib/.ris</button>
-      ${info.bib_file ? `<button class="act" data-ws="append-bib" title="append all papers in #${esc(name)} to ${esc(info.bib_file)}">append to .bib</button>` : ""}
-      ${total ? `<button class="act" data-ws="bibtex">copy BibTeX</button>` : ""}
-      ${info.folder ? `<button class="act" data-ws="folder">open folder</button>` : ""}
-      ${openProxyBtn}
-    </div>
-    <div class="wspills">${pills}</div>
-  </div>`;
+  const count = (filter) => filterCollectionItems(all, filter).length;
+  const filters = FILTERS.filter(([key], n) => n < 4 || key === active || (key === "wanted" && count(key))).map(([key, label]) =>
+    `<button data-cfilter="${key}" aria-pressed="${key === active}" title="${count(key)}">${label}</button>`).join("");
+  const missing = active === "wanted" && state.proxy && count("wanted");
+  return `<div class="listbar" id="listbar">${projectTitle(name, { read: count("read"), total: all.length })}<span class="space"></span>
+    <div class="seg" role="group" aria-label="Show">${filters}</div>
+    ${missing ? `<button class="btn" data-ws="proxy5" title="Opens their pages through your library proxy">Open ${Math.min(5, missing)} at the library</button>` : ""}
+    <button class="btn" data-popup="export" aria-haspopup="menu">Export ${ICONS.down}</button>${citeAllHtml}</div>`;
 }
 
 export async function handleWorkspaceAction(action, state, hooks) {
   const name = state.collection;
+  if (action === "clear-search") { hooks.setAdding(false); document.getElementById("q").value = state.query = ""; hooks.search(); return; }
+  if (action === "cite-all") {
+    copyCitations(name && !state.query ? { name } : { work_ids: state.items.map((i) => i.work_id).filter(Boolean) });
+    return;
+  }
   if (!name) return;
   if (action === "add") {
     hooks.setAdding(true);

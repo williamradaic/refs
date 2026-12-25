@@ -168,6 +168,7 @@ function triageOptions(r) {
 
 // The panel for a copies or rename proposal (a record to review gets the
 // paper's own detail, with its choices on top: triageChoicesHtml).
+export const triageHeadHtml = (r) => "";
 export function triageChoicesHtml(r) {
   const options = triageOptions(r);
   return `<div class="trichoices"><div class="label">Choose</div>${options.map(([label], n) =>
