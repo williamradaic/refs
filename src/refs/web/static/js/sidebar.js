@@ -6,7 +6,6 @@ import { ICONS, MARKS } from "./icons.js";
 import { drawKeys } from "./keys.js";
 import { search } from "./list.js";
 import { projectIcon, repaintLooks } from "./projects.js";
-import { drawSidebarPage } from "./sidebar_page.js";
 import { openSettings } from "./settings.js";
 import { state } from "./state.js";
 
@@ -31,7 +30,7 @@ export const SORTS = { custom: "in my order", term: "by term", az: "A to Z", new
   recent: "by last addition", size: "by number of papers" };
 export const SORT_CHOICES = { pinned: ["custom", "az", "newest", "recent", "size"],
   project: ["custom", "az", "newest", "recent", "size"], course: ["term", "az", "newest", "recent", "size"] };
-export const SIDE_DEFAULT = { sort: { pinned: "custom", project: "custom", course: "term" },
+const SIDE_DEFAULT = { sort: { pinned: "custom", project: "custom", course: "term" },
   folded: {}, hidden: [], empty: {}, quiet: true, past: false, v: 2 };
 // Sections that cannot be hidden: the way to everything else, and to settings.
 export const KEEP_SECTIONS = new Set(["library", "refs"]);
@@ -47,16 +46,15 @@ function loadSide() {
   return structuredClone(SIDE_DEFAULT);
 }
 state.side = loadSide();
-// Save and redraw (the sidebar, and the sidebar page if it is open).
+// Save and redraw.
 export function saveSide() {
   try { localStorage.setItem("refs-sidebar", JSON.stringify(state.side)); } catch {}
   drawSidebar();
-  if (state.view === "sidebar" && !state.collection && !state.context && !state.tag) drawSidebarPage();
 }
 
 // The comparison for a sort mode. `field` holds "my order": `order` for
 // projects, `pinned` for pins. Unknown dates and places go last.
-export function sorter(mode, field = "order") {
+function sorter(mode, field = "order") {
   const az = (a, b) => a.name.localeCompare(b.name);
   const desc = (key) => (a, b) => (b[key] ?? -Infinity) - (a[key] ?? -Infinity) || az(a, b);
   return {
