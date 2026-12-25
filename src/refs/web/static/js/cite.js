@@ -42,11 +42,8 @@ export function setCiteStyle(style) {
   citeStyle = style;
   try { localStorage.setItem("refs-cite-style", style); } catch {}
   for (const el of $("detail").querySelectorAll("[data-cite-style]")) {
-    const on = el.dataset.citeStyle === style;
-    el.classList.toggle("on", on);
-    el.setAttribute("aria-pressed", String(on));
+    el.setAttribute("aria-pressed", String(el.dataset.citeStyle === style));
   }
-  for (const el of $("detail").querySelectorAll("[data-cite-name]")) el.textContent = CITE_STYLES[style];
   const box = $("citation");
   if (box && state.currentCitations) box.innerHTML = state.currentCitations[style].html;
 }

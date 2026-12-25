@@ -22,7 +22,6 @@ import {
 import { detailDone, detailTab, focusNote, showTab } from "./detail.js";
 import { openAppendixPicker } from "./detail_extras.js";
 import { openPicker } from "./folders.js";
-import { ICONS } from "./icons.js";
 import { search, select } from "./list.js";
 import { SEP, closeMenu, dragFrom, menuOpen, menuOwner, openMenu, toggleMenu } from "./menu.js";
 import { panelShows, revealDetails, togglePanel } from "./panels.js";
@@ -34,7 +33,8 @@ import {
   pinCollections, saveSide, sectionTitle, sectionTops, stepIn, topName, tucked,
 } from "./sidebar.js";
 import { state } from "./state.js";
-import { appendAllToBib } from "./workspace.js";
+import { modCtx } from "./views.js";
+import { handleWorkspaceAction } from "./workspace.js";
 
 const papers = (n) => `${n.toLocaleString()} ${n === 1 ? "paper" : "papers"}`;
 // Press a key for you: the menu item and its key can then never differ.
@@ -62,15 +62,14 @@ const styleItems = (which, { all = "", key = true } = {}) => Object.entries(CITE
 const citeCommand = (keys) => ({ label: keys.length === 1 ? "\\cite{…}" : "\\cite{…} with every key", off: !keys.length && "they have no key yet",
   run: () => copyText(`\\cite{${keys.join(", ")}}`, `copied \\cite{…} with ${keys.length === 1 ? keys[0] : `${keys.length} keys`}`) });
 
-// A paper's menu: right-click, "." and the bar's Paper. When rows are selected
-// and this one is not among them, it is still about this paper alone (the
-// selection stays); what needs the details panel is then left out.
+// A paper's menu: right-click, "." and the bar's Paper. When rows are selected and
+// this one is not among them, it is still about this paper alone (the selection stays).
 export function paperMenu(row) {
   const i = Number(row.dataset.i), item = state.items[i];
   if (!item) return null;
   if (state.marked.has(item.id)) return selectionMenu();
   const ready = state.selected === i ? detailDone : select(i, false);
-  const w = item.work_id, has = item.locations.length > 0, several = state.marked.size > 0, alone = w && !several;
+  const w = item.work_id, has = item.locations.length > 0;
   const path = item.locations[0]?.path;
   const here = state.collection && (item.own_collections ?? []).some((n) => n === state.collection
     || n.startsWith(state.collection + "/"));
@@ -94,14 +93,14 @@ export function paperMenu(row) {
       { label: "Save RIS file…", run: () => saveRis({ work_ids: [w] }) }] },
     SEP,
     w && { label: "Add to a project or course…", key: "#",
-      run: inDetails(() => openCollectionPicker([w], several ? $("batchpicker") : $("collpicker"))) },
+      run: inDetails(() => openCollectionPicker([w], $("collpicker"))) },
     here && { label: `Take out of ${state.collection}`, run: () => collect([w], state.collection, false) },
-    has && { label: "Move to folder…", key: "F", run: inDetails(() => openPicker([path], "move", several ? $("batchpicker") : null)) },
-    has && { label: "Copy to folder…", key: "C", run: inDetails(() => openPicker([path], "copy", several ? $("batchpicker") : null)) },
+    has && { label: "Move to folder…", key: "F", run: inDetails(() => openPicker([path], "move")) },
+    has && { label: "Copy to folder…", key: "C", run: inDetails(() => openPicker([path], "copy")) },
     SEP,
-    alone && { label: "Write a note", key: "n", run: inDetails(focusNote) },
-    alone && { label: "Edit the record…", run: inDetails(showEditor) },
-    alone && ["needs-review", "extracted", "imported"].includes(item.status)
+    w && { label: "Write a note", key: "n", run: inDetails(focusNote) },
+    w && { label: "Edit the record…", run: inDetails(showEditor) },
+    w && ["needs-review", "extracted", "imported"].includes(item.status)
       && { label: "Accept the record as it is", run: async () => { await ready; changeWork("confirm", {}, "accepted as it is"); } },
     has && (w || item.status) && { label: "Read the PDF again…", run: async () => {
       await ready;
@@ -110,16 +109,14 @@ export function paperMenu(row) {
         ? { workIds: [w], hasOverrides: Boolean(edits && Object.keys(edits).length), label: item.citekey ?? path.split("/").pop(), keepId: item.id }
         : { paths: [path], label: path.split("/").pop(), keepId: item.id });
     } },
-    (alone || (has && !several)) && { label: "Appendix", sub: [
+    (w || has) && { label: "Appendix", sub: [
       item.has_appendix && { label: "Open it", key: "A", run: () => act("appendix") },
-      alone && { label: "Add one…", run: inDetails(() => {
+      w && { label: "Add one…", run: inDetails(() => {
         showTab(1); $("appendix-form").hidden = false; $("appendix-link").focus(); }) },
-      has && { label: "This is the appendix of…", run: inDetails(() => {
-        if (w) showTab(4);
-        openAppendixPicker(w ? { workId: w } : { path }); }) },
+      has && { label: "This is the appendix of…", run: () => openAppendixPicker(w ? { workId: w } : { path }, attachAppendix) },
     ] },
     SEP,
-    { label: several ? "Add to the selection" : "Select", key: "x", run: () => { markRow(i, true); paintMarks(); } },
+    { label: state.marked.size ? "Add to the selection" : "Select", key: "x", run: () => { markRow(i, true); paintMarks(); } },
     SEP,
     w && { label: "Remove from refs…", danger: true, run: async () => { await ready; removePapers([w]); } },
   ] };
@@ -144,7 +141,7 @@ export function selectionMenu() {
   const noPdf = !items.some((i) => i.locations?.length) && "none of them has a PDF yet";
   const none = !ids.length && "none of them has a record yet";
   const statuses = new Set(items.map((i) => i.read_status ?? "unread"));
-  const inDetails = (name) => () => { revealDetails(); batchAct(name); };
+  const bib = state.collectionInfo?.[state.collection]?.bib_file;
   return { title: `${papers(items.length)} selected`, items: [
     { label: "Put on the queue", off: none, run: () => batchAct("queue") },
     { label: "Mark as", off: none, sub: STATUSES.map((status) => ({ label: capital(status), radio: true,
@@ -156,10 +153,11 @@ export function selectionMenu() {
     { label: "Copy as", off: none, sub: () => [...styleItems({ work_ids: ids }), SEP, citeCommand(keys),
       { label: "Save RIS file…", run: () => saveRis({ work_ids: ids }) }] },
     SEP,
-    { label: "Add to a project or course…", key: "#", off: none, run: inDetails("collect") },
+    { label: "Add to a project or course…", key: "#", off: none, run: () => batchAct("collect") },
     state.collection && { label: `Take out of ${state.collection}`, run: () => batchAct("uncollect") },
-    { label: "Move to folder…", key: "F", off: noPdf, run: inDetails("move") },
-    { label: "Copy to folder…", key: "C", off: noPdf, run: inDetails("copy") },
+    bib && { label: `Add to ${bib.split("/").pop()}`, off: none, run: () => batchAct("append-bib") },
+    { label: "Move to folder…", key: "F", off: noPdf, run: () => batchAct("move") },
+    { label: "Copy to folder…", key: "C", off: noPdf, run: () => batchAct("copy") },
     SEP,
     { label: "Read the PDFs again…", off: noPdf, run: () => batchAct("reread") },
     SEP,
@@ -189,6 +187,9 @@ function collectionMenu(el) {
     { label: "Rename…", off: byFolder, run: () => renameCollection(c) },
     { label: "New part…", run: () => { revealDetails();
       renderNewCollection(state.collectionInfo[topName(name)]?.kind ?? c.kind, name + "/"); } },
+    SEP,
+    { label: "Add a paper…", run: () => { showCollection(name); handleWorkspaceAction("add", state, modCtx); } },
+    { label: "Import a list…", run: () => modCtx.openImport(name) },
     SEP,
     { label: "Copy as", sub: () => [
       ...(c.works ? styleItems({ name }, { all: "Reference list, ", key: false }) : []), SEP,
@@ -253,9 +254,7 @@ function sectionMenu(el) {
 
 // --- the list's columns ---------------------------------------------------------------------
 
-const COLUMN_NAMES = { rd: "Reading status", st: "Record status", nt: "Note", abbr: "Journal", venue: "Full journal name",
-  read_at: "Last read", in_refs: "Added to refs" };
-const columnName = (id) => COLUMN_NAMES[id] ?? capital(COLUMNS[id].name ?? COLUMNS[id].label);
+const columnName = (id) => capital(COLUMNS[id].name ?? COLUMNS[id].label);
 // The menu stays open, to tick several.
 const columnItems = () => [
   ...layout.order.filter((id) => id !== "mt").map((id) => {
@@ -334,8 +333,8 @@ export function useFilter(filter) {
 // Most specific first: a file in the details before the details, and so on.
 const MENUS = [
   ["#detail .loc[data-path]", fileMenu],
-  ["#detail .chip .tag[data-coll-show]", chipMenu],
-  ["#detail .tag[data-tag], #side .nav[data-tag]", tagMenu],
+  ["#detail [data-coll-show]", chipMenu],
+  ["#detail [data-tag], #side .nav[data-tag]", tagMenu],
   ["#list .hc[data-col]", columnMenu],
   ["#list .row[data-i]", paperMenu],
   ["#side .nav[data-collection]", collectionMenu],
@@ -351,21 +350,18 @@ export function openPaperMenu() {
   openMenu({ x: box.left + 40, y: box.bottom, ...menu, anchor: row, keyboard: true });
 }
 
-// --- Cite and Export, in a project's or course's heading ----------------------------------------
+// --- Cite all and Export, over a list ----------------------------------------------------------
 
-export const exportButton = () =>
-  `<button type="button" class="btn" data-opens="export" aria-haspopup="menu" aria-expanded="false">Export${ICONS.down}</button>`;
-export const citeButton = () => `<span class="btn-split"><button type="button" class="btn" data-cite-all>Cite all</button><button
-  type="button" class="btn" data-opens="cite" aria-label="Choose a citation style" aria-haspopup="menu" aria-expanded="false">${ICONS.down}</button></span>`;
-
-const BUTTON_MENUS = {
+const POPUPS = {
+  // Every paper of the project, or what the search found.
   cite: () => {
-    const name = state.collection, all = state.collectionAll ?? state.raw ?? [];
-    return { title: `Copy all ${all.length} as`, items: [...styleItems({ name }, { key: false }), SEP,
+    const all = state.query ? state.items : state.collectionAll ?? state.items;
+    const which = state.collection && !state.query ? { name: state.collection } : { work_ids: all.map((i) => i.work_id).filter(Boolean) };
+    return { title: `Copy all ${all.length.toLocaleString()} as`, items: [...styleItems(which, { key: false }), SEP,
       citeCommand(all.filter((i) => i.citekey).map((i) => preferredCitekey(i).key))] };
   },
   export: () => {
-    const name = state.collection, c = state.collectionInfo?.[name] ?? {}, n = (state.collectionAll ?? state.raw ?? []).length;
+    const name = state.collection, c = state.collectionInfo?.[name] ?? {}, n = (state.collectionAll ?? state.items).length;
     const none = !n && "it has no papers yet";
     return { label: "Export", items: [
       { label: "Copy BibTeX", off: none, run: () => copyCollectionBibtex(name, n) },
@@ -373,12 +369,15 @@ const BUTTON_MENUS = {
         saveText(await collectionBibtex(name), `${fileSafe(name)}.bib`, "application/x-bibtex", n) },
       { label: "Save RIS file…", off: none, run: () => saveRis({ name }) },
       SEP,
-      c.bib_file && { label: `Add to ${c.bib_file.split("/").pop()}`, off: none, run: () => appendAllToBib(name) },
+      c.bib_file && { label: `Add to ${c.bib_file.split("/").pop()}`, off: none, run: () => handleWorkspaceAction("append-bib", state, modCtx) },
       c.folder && { label: "Show folder in Finder", run: () => openCollectionPlace(name, "folder") },
       c.bib_file && { label: "Show .bib in Finder", run: () => openCollectionPlace(name, "bib") },
     ] };
   },
 };
+// The menu of a [data-popup] button; a second press closes it.
+export const openPopup = (name, button) =>
+  toggleMenu(button, POPUPS[name](), { alignRight: true, keyboard: button.matches(":focus-visible") });
 
 // --- the menu bar -----------------------------------------------------------------------------
 
@@ -516,12 +515,6 @@ export function wireMenus() {
   bar.addEventListener("mouseover", (event) => {
     const name = nameOf(event), now = menuOwner()?.closest(".menubar") && menuOwner().dataset.menu;
     if (name && now && now !== name) { const held = event.buttons === 1; openBar(name); if (held) dragFrom(); }
-  });
-
-  document.addEventListener("click", (event) => {
-    const button = event.target.closest?.("[data-opens]");
-    if (button) toggleMenu(button, BUTTON_MENUS[button.dataset.opens](), { alignRight: true, keyboard: event.detail === 0 });
-    else if (event.target.closest?.("[data-cite-all]")) copyCitations({ name: state.collection });
   });
 
   document.addEventListener("contextmenu", (event) => {

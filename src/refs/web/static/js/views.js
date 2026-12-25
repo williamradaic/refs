@@ -3,11 +3,15 @@
 import { trashCopy } from "./actions.js";
 import { follow, setAdding } from "./add.js";
 import { $, post, say } from "./api.js";
+import { batchAct } from "./batch.js";
+import { collect, cpick } from "./collections.js";
 import { renderDetail } from "./detail.js";
 import { dlCount, showDownloads, trashDownloads } from "./downloads.js";
+import { pickerChoose, pickerInside } from "./folders.js";
 import { openImportView, showImport } from "./importer.js";
 import { showInbox } from "./inbox.js";
 import { listToken, renderList, search, sortItems } from "./list.js";
+import { openPopup } from "./menus.js";
 import { pushHash } from "./router.js";
 import { showSettings } from "./settings.js";
 import { loadSidebar, markSidebar } from "./sidebar.js";
@@ -63,8 +67,16 @@ $("detail").addEventListener("click", (event) => {
   reviewClick(event);
 }, true);
 async function reviewClick(event) {
-  const el = event.target.closest("button");
+  const el = event.target.closest("button, #batchpicker .choice, #batchpicker .opt");
   if (!el) return;
+  if (el.dataset.batch) { batchAct(el.dataset.batch); return; }
+  if (el.dataset.popup) { openPopup(el.dataset.popup, el); return; }
+  if (el.matches(".opt")) { collect(cpick.ids, el.dataset.coll); return; }
+  if (el.matches(".choice")) {
+    if (event.target.dataset.inside) pickerInside(el.dataset.folder);
+    else pickerChoose(el.dataset.folder, el.dataset.create === "1");
+    return;
+  }
   if (el.dataset.cfilter) {
     state.collectionFilter = el.dataset.cfilter;
     state.raw = filterCollectionItems(state.collectionAll ?? [], state.collectionFilter);

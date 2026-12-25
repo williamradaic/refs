@@ -28,12 +28,12 @@ import { toggleWatchPanel } from "./watch.js";
 const KEYSETS = {
   list:  [["j k", "move"], ["⏎", "open"], ["q", "queue"], ["r", "status"], ["n", "note"], ["c b y", "copy"], ["1–4", "tabs"],
           [".", "menu"], ["[ ]", "sidebars"], ["?", "all keys"]],
-  marked: [["#", "add to a project"], ["F", "move"], ["C", "copy to folder"], ["c b y", "copy"], ["x", "select"], ["⌘A", "all"],
-           ["esc", "clear"], [".", "menu"], ["?", "all keys"]],
+  marked: [["x", "select"], ["⌘A", "all"], ["#", "add to"], ["F", "move"], ["C", "copy to folder"], ["c b y", "copy"], ["esc", "clear"],
+           [".", "menu"], ["?", "all keys"]],
   note:  [["esc", "save and leave"], ["⌘S", "save"]],
   triage: [["j k", "move"], ["⏎", "accept"], ["1–3", "choose"], ["s", "skip"], ["x", "select"], ["A", "accept selected"],
            ["u", "undo"], ["e", "edit"], ["?", "all keys"]],
-  page:  [["/", "search"], ["a", "add"], [",", "settings"], ["w", "activity"], ["?", "all keys"]],
+  page:  [["/", "search"], ["a", "add"], [",", "settings"], ["w", "activity"], ["[ ]", "sidebars"], ["?", "all keys"]],
 };
 // In a small window there is room for these alone.
 const FEW = new Set(["⏎", ".", "esc", "?"]);
@@ -69,7 +69,6 @@ document.addEventListener("keydown", async (event) => {
   }
   if (event.target.matches?.("input, textarea, select")) {
     if (event.key === "Escape" && event.target !== $("q")) {
-      $("editor") && ($("editor").innerHTML = "");
       event.target.closest(".picker")?.replaceChildren();
     }
     return;                                   // typing in a field: no shortcuts
@@ -99,13 +98,13 @@ document.addEventListener("keydown", async (event) => {
   else if (key === "f") act("reveal");
   else if (key === "F" || key === "C") {
     event.preventDefault();
-    if (state.marked.size) { revealDetails(); batchAct(key === "C" ? "copy" : "move"); return; }
+    if (state.marked.size) { batchAct(key === "C" ? "copy" : "move"); return; }
     const p = state.items[state.selected]?.locations[0]?.path;
     if (p) { revealDetails(); openPicker([p], key === "C" ? "copy" : "move"); }
   }
   else if (key === "#") {
     event.preventDefault();
-    if (state.marked.size) { revealDetails(); batchAct("collect"); return; }
+    if (state.marked.size) { batchAct("collect"); return; }
     const id = state.items[state.selected]?.work_id;
     if (id) { revealDetails(); openCollectionPicker([id], $("collpicker")); }
   }
@@ -118,6 +117,7 @@ document.addEventListener("keydown", async (event) => {
   else if (key === "Escape" && closeOver()) event.preventDefault();
   else if (key === "Escape" && !$("watchpanel").hidden) toggleWatchPanel(false);
   else if (key === "Escape" && state.marked.size) clearMarks();
+  else if (key === "Escape" && state.query) { state.query = ""; setAdding(false); search(); }
   else if (key === "y") { if (state.marked.size) copyKeys(selectedKeys()); else act("citekey"); }
   else if (key === "b") { if (state.marked.size) copyBibtex(selectedWorks(), retractedNote(selectedWorks())); else act("bibtex"); }
   else if (key === "c") {

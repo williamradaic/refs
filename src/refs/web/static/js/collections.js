@@ -2,14 +2,15 @@
 
 import { $, esc, get, post, say, termRank } from "./api.js";
 import { renderDetail } from "./detail.js";
+import { ICONS } from "./icons.js";
 import { search } from "./list.js";
+import { projectChip } from "./projects.js";
 import { loadSidebar, markSidebar, topName } from "./sidebar.js";
 import { state } from "./state.js";
 
 // --- collections (collection.py) -------------------------------------------------------------
-// A paper's courses and projects, under "Collections" in the detail pane:
-// yours (× takes the paper out) and, dotted, the ones its folder stands for
-// (they change only when the file moves). "add to…" (key #) opens a box over
+// A paper's courses and projects, in the details panel: yours (× takes the paper out) and the
+// ones its folder stands for (they change only when the file moves). + (key #) opens a box over
 // every collection: the newest term's courses first, then projects, then
 // older courses; a new name makes a new collection. The same box takes in a
 // whole selection.
@@ -19,14 +20,10 @@ export let cpick = { ids: [], box: null, at: 0 };
 
 export function collectionsHtml(item) {
   const own = new Set(item.own_collections ?? []);
-  const chips = (item.collections ?? []).map((n) => own.has(n)
-    ? `<span class="chip"><span class="tag" data-coll-show="${esc(n)}">#${esc(n)}</span>` +
-      `<button class="act" data-coll-out="${esc(n)}" title="take it out of ${esc(n)}">×</button></span>`
-    : `<span class="chip fixed" title="its PDF is in ${esc(n)}'s folder: moving the file changes this">` +
-      `<span class="tag" data-coll-show="${esc(n)}">#${esc(n)}</span></span>`).join("");
-  return `<div class="label">Collections</div><div class="chips">${chips}` +
-    `<button class="act" data-coll-add="1" title="key: #">add to…</button></div>` +
-    `<div class="picker" id="collpicker"></div>`;
+  return `<div class="chips">${(item.collections ?? []).map((n) => `<span class="chip"${own.has(n) ? ""
+    : ` title="Its PDF is in ${esc(n)}'s folder. Moving the file changes this"`}>${projectChip(n)}${own.has(n)
+    ? `<button class="x" data-coll-out="${esc(n)}" aria-label="Take it out of ${esc(n)}" title="Take it out of ${esc(n)}">×</button>` : ""}</span>`).join("")
+  }<button class="tagchip add" data-coll-add="1" aria-label="Add to a project or course" title="Add to a project or course (#)">${ICONS.plus}</button></div>`;
 }
 
 export function collectionOrder(list) {
