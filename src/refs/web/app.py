@@ -448,9 +448,10 @@ def create_app(watch: bool = False) -> FastAPI:
     # --- reading the library --------------------------------------------------------
 
     @app.get("/api/search")
-    def search(q: str = "", view: str = "all", scope: str = "library", ask: str = "off") -> dict:
+    def search(q: str = "", view: str = "all", ask: str = "off") -> dict:
         """`q` uses the same syntax as `refs find`. `view` is a sidebar preset;
-        `scope=all` also lists course material, not just library works.
+        only papers are listed, unless the query has a `kind:` or `status:` filter:
+        `kind:other` finds the PDFs refs has set aside as not papers.
         `ask`: "off" while typing (local only); "auto" when Enter is pressed,
         which asks the model if the query reads like a description and the local
         results look unsure, or if it starts with "?" (ask.py)."""
@@ -462,10 +463,11 @@ def create_app(watch: bool = False) -> FastAPI:
         user = lambda i: (all_works.get(i["work_id"] or "") or {}).get("user", {})  # noqa: E731
         words, forced = asking.strip_force(q.split())
         terms, filters = _split_query(words)
+        papers_only = not {"kind", "status"} & set(filters) and view != "unprocessed"
         if view == "review":
             filters["status"] = "needs-review"
         if view == "unprocessed":                  # PDFs on disk that were never read
-            filters["status"], scope = "unprocessed", "all"
+            filters["status"] = "unprocessed"
         mode = "off" if ask == "off" else ("force" if forced else "auto")
         # The model ranks only what the view shows.
         if view in reading.RANK:                   # unread, reading, read
@@ -478,7 +480,7 @@ def create_app(watch: bool = False) -> FastAPI:
         elif view == "queue":
             keep = lambda i: bool(user(i).get("queued"))  # noqa: E731
         else:
-            keep = lambda i: scope == "all" or bool(i["work_id"])  # noqa: E731
+            keep = lambda i: not papers_only or bool(i["work_id"])  # noqa: E731
         with db() as conn:
             try:
                 outcome = asking.search(cfg, conn, terms, filters, mode=mode, keep=keep)
@@ -492,7 +494,7 @@ def create_app(watch: bool = False) -> FastAPI:
                        extra={"why": item.get("why"), "match": item.get("match")})
                  for item in found[:800]]
         answer = {"items": items, "asked": outcome.asked, "message": outcome.message}
-        if view == "all" and scope != "all" and not filters:
+        if view == "all" and not filters:
             with db() as conn:
                 answer["unidentified"] = unidentified(conn, terms, all_works, note_keys)
         return answer

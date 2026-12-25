@@ -38,8 +38,8 @@ tags. Filters: `collection:<name>` (also written `#<name>`, quoted in a shell:
 a course or project; `219a` includes its parts such as `219a/public-economics`),
 `course:` / `project:` (a collection, or a folder name), `term:` (`2026-fall`),
 `area:`, `in:` (context contains), `topic:`,
-`kind:` (`paper`, `book`, `chapter`, `slides`, `syllabus`, `notes`,
-`problem-set`, ...), `year:`, `author:`, `tag:`, `status:`, `read:` (`read`,
+`kind:` (`paper`, `book`, `chapter`; `other` for PDFs that are not papers, which
+are listed only when asked for), `year:`, `author:`, `tag:`, `status:`, `read:` (`read`,
 `reading`, `unread`), `queued:yes`, `has:appendix`, `has:retraction`, `has:correction`.
 
 Each JSON result has `title`, `authors` (surnames), `year`, `venue`, `doi`,
@@ -51,8 +51,7 @@ null), `collections` (the courses and projects it belongs to) and `locations`
 paper's online appendices: `path`, `label`, `pages`; they are not the paper and have
 no citekey: cite the paper) and `notices` (retractions, expressions of concern and
 corrections Crossref lists, worst first; empty for most papers. Tell the user before
-citing a paper whose first notice has `kind` `retracted` or `concern`). Library works have a `citekey`; course material such as slides
-has none.
+citing a paper whose first notice has `kind` `retracted` or `concern`). Library works have a `citekey`; other PDFs have none.
 
 `status` says how far to trust the metadata: `verified` (a registry record
 matches the PDF) and `confirmed` (the user checked it) are reliable;

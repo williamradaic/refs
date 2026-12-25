@@ -41,6 +41,8 @@ Folders still play two explicit roles where they actually help:
 - **Shared coauthor folders**: Marking a project collection as *shared* automatically keeps recorded copies in that Dropbox folder for your coauthors, watches for papers they add, and tracks annotations across copies.
 - **Inboxes**: Course folders, Canvas/bCourses sync folders, and `~/Downloads` stay *outside* the main index so slides, problem sets, and receipts never clutter your library. Instead, `refs` scans them locally for paper-like PDFs and lets you pull readings into the library with course and topic pre-filled.
 
+`refs` is for papers, books and chapters. Any other PDF in a watched folder stays where it is and out of the list. Support for coursework materials is [on the roadmap](docs/roadmap.md).
+
 *(If your papers already live across nested course or project folders, `refs` also supports folder-based context rules — see [Folder rules](#folder-rules).)*
 
 ### 2. Zero lock-in: plain files, portable state, rebuildable cache
@@ -153,7 +155,7 @@ The Record tab says how far to trust a paper's bibliographic details. The list f
 | `▣` | confirmed | You accepted, edited, or upgraded the record |
 | `◧` | extracted | No registry record; the AI's transcription of the opening pages (drafts, JMPs) |
 | `!` | needs review | Something did not match cleanly; look under *Triage → Needs review* |
-| `·` | classified | Non-library item (slides, problem set, syllabus, etc.) |
+| `·` | classified | Not a paper, book or chapter. Not listed; search `kind:other` to see these |
 | `·` | confidential | In a `never sent to the AI` folder; read from printed identifiers only |
 | `◆` | imported | From Zotero or a `.bib` or `.ris` file, and not checked against a registry |
 | `□` | no file | Metadata stub saved without a PDF yet |
@@ -245,7 +247,6 @@ If you keep papers in existing course or project folders, `refs` also derives im
 |---|---|
 | `contexts` | Custom rules, e.g. `Classes/{term}/{course}`, `Research/{name}` (`{term}` matches `2026-fall`, `Fall 2026`; `{course}` normalizes `1-Econ 240A` → `240a`; `{name}` / `{area}` match any folder). Subfolders like `readings/03-demand` become topics. |
 | `layout = "phd"` | Built-in preset for `phd/coursework/<term>/<course>`, `phd/research/<project>`, `phd/referee/<journal>/<manuscript>`, etc. |
-| `material_dirs` | Folder names treated as course material (slides, handouts) rather than papers. |
 
 #### Fields and methods
 The AI tags each paper with one or two broad fields and up to two methods, chosen from two lists. They start as economics; pick another subject during setup, or edit them under *settings → Fields and methods* (`fields` and `methods` in the file). *Start from* fills in a ready-made pair to start from. New papers follow a change. Papers already read keep their tags until you select them and choose *re-read PDFs*, which costs the same as reading them did.
