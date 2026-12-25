@@ -11,6 +11,7 @@
 .row > .su { padding-left: 0; font: 13px/24px var(--sans); color: var(--fg); }
 .row.tri.sel > .su { font-weight: 600; }
 .listtop + .topic, .topic:has(+ .row.tri, + .row.pick) { padding-bottom: 4px; }
+.topic.folder { letter-spacing: 0; text-transform: none; font-size: 12px; }
 .topic > .link { margin-left: 8px; font: 12px/16px var(--sans); letter-spacing: 0; text-transform: none; }
 .row .link { font: 12px/20px var(--sans); }
 .row > .pr > .link { margin-left: 12px; }
@@ -26,7 +27,7 @@
 /* --- the panel --- */
 #detail .place { margin-bottom: 4px; color: var(--dim); font: 12px/20px var(--mono); }
 .tripanel > section, .choices, .takein > section { margin-top: 16px; }
-.takein > p:last-child { margin-top: 16px; }
+#detail .takein > p:last-child { margin-top: 16px; }
 .takein .field, .takein .picker:not(:empty) { margin-top: 8px; }
 .takein .heading + .field { margin-top: 0; }
 #detail b.ok { color: var(--ok); }

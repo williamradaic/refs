@@ -29,7 +29,7 @@ export const pickRow = ({ key, can, kind, name, title = name, why, end = "" }) =
     ? `<input type="checkbox" data-path="${esc(key)}"${state.picked.has(key) ? " checked" : ""}>` : ""}</span>
     <span class="kind k-${kind}">${esc(DL_KIND[kind] ?? kind)}</span><span class="su" title="${esc(title)}">${esc(name)}</span>
     <span class="pr" title="${esc(why)}">${esc(why)}</span>${end}</label>`;
-export const pickTopic = (name, n, button = "") => `<div class="topic">${esc(name)} · ${n}${button}</div>`;
+export const pickTopic = (name, n, button = "", kind = "") => `<div class="topic ${kind}">${esc(name)} · ${n}${button}</div>`;
 // "Tick all", or "Untick all" when all of them are.
 export const tickAll = (n) => !n ? "" : `<button class="btn" data-pick="${state.picked.size < n ? "all" : "none"}">${
   state.picked.size < n ? "Tick all" : "Untick all"}</button>`;

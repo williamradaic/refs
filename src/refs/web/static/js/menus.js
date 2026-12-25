@@ -17,6 +17,7 @@ import { openPicker } from "./folders.js";
 import { authorsShort, renderList, search, select, sortItems } from "./list.js";
 import { BAR, openBar } from "./menubar.js";
 import { changeWork, showEditor } from "./record.js";
+import { openSettings } from "./settings.js";
 import {
   KEEP_SECTIONS, SORTS, SORT_CHOICES, drawSidebar, foldSection, groupOrder, hideCollections, hideSection,
   loadSidebar, markSidebar, pinCollections, saveSide, sectionTitle, sectionTops, stepIn, topName, tucked,
@@ -325,13 +326,8 @@ function sectionMenu(el) {
     !KEEP_SECTIONS.has(key) && { label: "hide this section", run: () => hideSection(key) },
     state.side.hidden.length && { label: `show the ${state.side.hidden.length} hidden ${state.side.hidden.length === 1 ? "section" : "sections"}`,
       run: () => { state.side.hidden = []; saveSide(); } },
-    { label: "manage the sidebar…", run: showSidebarView },
+    { label: "manage the sidebar…", run: () => openSettings("show") },
   ] };
-}
-
-function showSidebarView() {
-  state.collection = null; state.context = null; state.tag = null; state.view = "sidebar";
-  markSidebar(); search();
 }
 
 // A column header: sort, hide, sizes.

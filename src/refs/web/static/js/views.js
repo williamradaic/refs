@@ -13,7 +13,6 @@ import { showInbox, takeInbox } from "./inbox.js";
 import { listToken, renderList, search, sortItems } from "./list.js";
 import { openPopup } from "./menus.js";
 import { pushHash } from "./router.js";
-import { showSettings } from "./settings.js";
 import { loadSidebar, markSidebar } from "./sidebar.js";
 import { showSidebarPage } from "./sidebar_page.js";
 import { state } from "./state.js";
@@ -23,7 +22,7 @@ import {
 import { handleUpdatesClick, showUpdates } from "./updates.js";
 import { filterCollectionItems, handleWorkspaceAction } from "./workspace.js";
 
-// --- module context (shared with settings.js, updates.js, importer.js, onboarding.js) ---
+// --- module context (shared with updates.js, importer.js, onboarding.js) ---
 
 export const modCtx = {
   state,
@@ -45,7 +44,6 @@ export const REVIEW_VIEWS = {
   inbox: showInbox,
   updates: (token) => showUpdates(token, modCtx),
   import: (token) => showImport(token, modCtx),
-  settings: (token) => showSettings(token, modCtx),
   sidebar: showSidebarPage,
 };
 

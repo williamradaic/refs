@@ -42,7 +42,7 @@ export async function showInbox(token) {
     if (item.folder !== folder) {
       folder = item.folder;
       html += pickTopic(folder, shown.filter((i) => i.folder === folder).length,
-        `<button class="link" data-pick-folder="${esc(folder)}">Tick all</button>`);
+        `<button class="link" data-pick-folder="${esc(folder)}">Tick all</button>`, "folder");
     }
     const about = item.title ? `${authorsShort(item.authors)}${item.year ? ` (${item.year})` : ""} ${item.title}` : item.name;
     html += pickRow({ key: item.path, can: takeable.has(item.path), kind: item.kind, name: about, title: item.name,

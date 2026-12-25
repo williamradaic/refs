@@ -1,6 +1,7 @@
 // Citekeys and finished citations.
 
 import { $, copyReference, post } from "./api.js";
+import { pref, setPref } from "./prefs.js";
 import { noticeText, state } from "./state.js";
 
 export function preferredCitekey(item) {
@@ -33,14 +34,14 @@ export function appendBibTarget(item) {
   return null;
 }
 
-// Citation styles, and the one last used, which `c` copies.
+// Citation styles, and the one `c` copies (a setting, prefs.js).
 export const CITE_STYLES = { apa: "APA", chicago: "Chicago", aer: "AER" };
-export let citeStyle = localStorage.getItem("refs-cite-style");
-if (!CITE_STYLES[citeStyle]) citeStyle = "apa";
+export let citeStyle = pref("cite_style");
 state.currentCitations = null;            // the shown paper's { work, apa, chicago, aer }
-export function setCiteStyle(style) {
+export const setCiteStyle = (style) => setPref("cite_style", style);
+document.addEventListener("refs-pref", ({ detail }) => { if (detail.key === "cite_style") drawCiteStyle(detail.value); });
+function drawCiteStyle(style) {
   citeStyle = style;
-  try { localStorage.setItem("refs-cite-style", style); } catch {}
   for (const el of $("detail").querySelectorAll("[data-cite-style]")) {
     el.setAttribute("aria-pressed", String(el.dataset.citeStyle === style));
   }
@@ -56,7 +57,6 @@ export function retractedNote(ids) {
 }
 // Copy finished references: { work_ids } or { name } (a collection).
 export function copyCitations(which, style = citeStyle) {
-  setCiteStyle(style);
   const ids = which.work_ids ?? [];
   const ready = ids.length === 1 && state.currentCitations?.work === ids[0] ? state.currentCitations[style] : null;
   const item = ids.length === 1 ? state.items.find((i) => i.work_id === ids[0]) : null;

@@ -1,6 +1,6 @@
 // Projects and courses: adding papers to them, making and renaming them.
 
-import { $, esc, get, post, say, termRank } from "./api.js";
+import { esc, get, post, say, termRank } from "./api.js";
 import { renderDetail } from "./detail.js";
 import { ICONS } from "./icons.js";
 import { search } from "./list.js";

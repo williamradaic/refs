@@ -80,7 +80,7 @@ export const safeCopies = () => triageRows().filter((r) => r.tkind === "copies" 
 
 const row = (r, tick, attrs = "", end = `<span class="pr" title="${esc(r.prop)}">${esc(r.prop)}</span>`) =>
   `<div class="row tri" ${attrs}><span class="tick">${tick ? "✓" : ""}</span><span class="kind k-${r.tkind}">${
-    esc(TRIAGE_KINDS[r.tkind].replace(/s$/, "").toLowerCase())}</span><span class="su" title="${esc(r.sub)}">${esc(r.sub)}</span>${end}</div>`;
+    r.tkind === "review" ? "needs review" : r.tkind}</span><span class="su" title="${esc(r.sub)}">${esc(r.sub)}</span>${end}</div>`;
 
 function drawTriageList() {
   const rows = state.items, t = state.triage, of = (kind) => rows.filter((r) => r.tkind === kind).length;
