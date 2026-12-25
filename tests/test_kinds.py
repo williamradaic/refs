@@ -4,12 +4,12 @@ from refs.contexts import Layout
 from refs.index import guess_kind
 from refs.naming import parse_filename
 
-# The "phd" preset, with canvas-sync as course material (as in the test library).
+# The "phd" preset.
 derive = Layout([], ["phd", "papers-dump"], "papers-dump", "phd").derive
 
 
 def kind(rel: str) -> str:
-    return guess_kind(rel, derive(rel), parse_filename(rel.rsplit("/", 1)[-1]), ["canvas-sync"])
+    return guess_kind(rel, derive(rel), parse_filename(rel.rsplit("/", 1)[-1]))
 
 
 def test_papers():
@@ -21,17 +21,16 @@ def test_papers():
     assert kind("phd/coursework/2025-fall/2-Econ 219A/Final Paper/Becker JPE 1991.pdf") == "paper"
 
 
-def test_course_material():
+def test_what_is_not_a_paper():
     c = "phd/coursework/2026-fall/230a"
-    assert kind(f"{c}/exams/2023-exam.pdf") == "problem-set"
-    assert kind(f"{c}/exams/2023-solutions.pdf") == "problem-set"
-    assert kind(f"{c}/slides/source/04-taxable-income-elasticities.pdf") == "slides"
-    assert kind("phd/coursework/2026-spring/240b/part-2/Homeworks/HW1.pdf") == "problem-set"
-    assert kind("phd/coursework/field_syllabi/230a_public_fall22.pdf") == "syllabus"
-    assert kind("phd/coursework/2026-fall/220a/other/stanford/econ257-2026-syllabus.pdf") == "syllabus"
+    assert kind(f"{c}/exams/2023-exam.pdf") == "other"
+    assert kind(f"{c}/exams/2023-solutions.pdf") == "other"
+    assert kind(f"{c}/slides/source/04-taxable-income-elasticities.pdf") == "other"
+    assert kind("phd/coursework/2026-spring/240b/part-2/Homeworks/HW1.pdf") == "other"
+    assert kind("phd/coursework/field_syllabi/230a_public_fall22.pdf") == "other"
+    assert kind("phd/coursework/2026-fall/220a/other/stanford/econ257-2026-syllabus.pdf") == "other"
     # The folder decides when the file name says nothing.
-    assert kind("phd/coursework/2025-summer/Lecture Notes/chapter-3.pdf") == "notes"
-    assert kind("phd/coursework/2026-fall/220a/canvas-sync/unfiled/RefReportExample.pdf") == "course-material"
+    assert kind("phd/coursework/2025-summer/Lecture Notes/chapter-3.pdf") == "other"
 
 
 def test_unknown_is_left_unknown():

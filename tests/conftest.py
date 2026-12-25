@@ -42,7 +42,6 @@ TEST_LIBRARY = {
     "no_llm": ["phd/referee"],
     "no_rename": [*config.DEFAULTS["no_rename"], "canvas-sync"],
     "layout": "phd",
-    "material_dirs": ["canvas-sync"],
     "bib_files": [],                   # tests list their own .bib files
 }
 

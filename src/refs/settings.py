@@ -111,8 +111,6 @@ FIELDS = [
           placeholder="e.g. Classes/{term}/{course}",
           help="Tried before the layout. {term} is a term folder (Fall 2026), {course} a course (Econ 240A), "
                "{name} any folder, {area} any folder that names the area."),
-    Field("material_dirs", "organize", "Course folders", kind="names", placeholder="Add a folder name",
-          help="Their PDFs are slides and handouts, not papers."),
     Field("no_rename", "organize", "Never rename in", kind="names", placeholder="Add a folder name",
           help="Folders that another tool keeps in sync."),
 

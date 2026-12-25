@@ -8,7 +8,6 @@ export const state = {
   collectionFilter: "all", // per-collection filter pill: all | queued | unread | reading | skimmed | read | wanted
   collectionAll: null,     // full unfiltered items in the current collection (for workspace pill counts)
   tag: null,          // selected field tag
-  scope: "library",   // "library" = papers only, "all" = course material too
   items: [],          // current search results
   selected: 0,        // index of the highlighted row
   picked: new Set(),  // renames view: paths ticked for renaming; downloads view: file names ticked

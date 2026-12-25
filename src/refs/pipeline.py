@@ -9,7 +9,7 @@ Statuses:
   extracted     a paper/book/chapter no registry confirmed: metadata is the
                 model's transcription (typical for drafts and job market papers)
   needs-review  something does not add up; a person should look
-  classified    not a library item (slides, problem set, ...): kind only
+  classified    not a paper, book or chapter: kind only
   confidential  in a no-LLM folder: only printed identifiers were used
 
 Without an API key, `identify` stands in for the model: a PDF that prints a DOI,
@@ -104,7 +104,7 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
     if reusing_reading:
         # Records made before volume/issue/pages (and appendix_to) were transcribed lack those keys.
         reading = llm.Reading(**{"volume": None, "issue": None, "pages": None, "appendix_to": None,
-                                 **previous["reading"]})
+                                 **previous["reading"], "kind": records.kind_of(previous["reading"])})
         result["usage"], result["model"] = previous.get("usage", {}), previous.get("model")
         result["reused_reading"] = True
     else:
@@ -240,10 +240,8 @@ def _look_up(cfg: Config, result: dict, reading, ids: dict[str, str], refresh: b
 
 # --- Without the model: printed identifiers only ------------------------------------------
 
-# Kinds a file's name or folder suggests (index.guess_kind) that are not papers.
-# They often print the DOI of a paper they discuss.
-_NOT_PAPERS = {"slides", "syllabus", "problem-set", "notes", "course-material"}
-# The same, from the words at the top of the first page.
+# Words at the top of the first page of what is not a paper. Such a PDF often
+# prints the DOI of a paper it discusses.
 _NOT_PAPER_RE = re.compile(r"\b(syllabus|reading list|referee report|office hours|problem set|lecture \d+)\b", re.I)
 # More different DOIs than this on the opening pages: a list of papers, not one.
 _MAX_DOIS = 3
@@ -340,8 +338,8 @@ def identify(cfg: Config, file_hash: str, rel: str, *, kind: str | None = None,
     the file stays "not identified" for the model to read one day. Raises if a
     registry cannot be reached. `kind`: what the file's name suggests it is.
     """
-    if kind in _NOT_PAPERS:
-        return None, f"its name or folder suggests {kind.replace('-', ' ')}, not a paper"
+    if kind == "other":
+        return None, "its name or folder suggests it is not a paper"
     info = extract.read_pdf(cfg.absolute(rel))
     if info.error:
         return None, f"could not open the PDF ({info.error})"

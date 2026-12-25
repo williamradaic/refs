@@ -133,7 +133,7 @@ function findPaper({ title, about, skipId, pick }) {
     clearTimeout(timer);
     timer = setTimeout(async () => {
       const q = input.value.trim();
-      const data = q ? await get(`/api/search?q=${encodeURIComponent(q)}&view=all&scope=library&ask=off`) : {};
+      const data = q ? await get(`/api/search?q=${encodeURIComponent(q)}&view=all&ask=off`) : {};
       found = (data.items ?? []).filter((i) => i.work_id && i.work_id !== skipId).slice(0, 8);
       at = 0;
       draw();

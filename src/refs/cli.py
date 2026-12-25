@@ -217,6 +217,8 @@ def cmd_find(args: argparse.Namespace) -> int:
             print(f"refs: {error}. Filters: #collection, course, project, term, area, in, topic, "
                   "section, kind, year, author, status, tag, read, queued, has.", file=sys.stderr)
             return 2
+    if not {"kind", "status"} & set(filters):       # what was read and is no paper: only when asked for
+        found = [i for i in found if i["work_id"] or i["status"] != "classified"]
     results = found if args.all else found[:args.limit]
 
     if args.json:

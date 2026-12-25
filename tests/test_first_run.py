@@ -133,8 +133,8 @@ def test_a_cited_arxiv_number_is_still_refused(arxiv, text):
     assert read is None and "arXiv 1608.00060 is registered as" in why and DML.title in why
 
 
-def test_slides_by_name_are_left_alone(mac):
-    assert identify(mac, PAPER, kind="slides")[0] is None and mac.asked == []
+def test_what_its_name_says_is_no_paper_is_left_alone(mac):
+    assert identify(mac, PAPER, kind="other")[0] is None and mac.asked == []
 
 
 def test_an_appendix_is_filed_with_its_paper(mac):

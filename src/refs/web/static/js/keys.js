@@ -141,11 +141,6 @@ document.addEventListener("keydown", async (event) => {
   }
   else if (key === "n" && $("note")) { event.preventDefault(); revealDetails(); focusNote(); }
   else if (/^[1-4]$/.test(key) && $("detail").querySelector(".dtabs")) { revealDetails(); showTab(Number(key)); }
-  else if (key === "m") {
-    state.scope = state.scope === "all" ? "library" : "all";
-    say(state.scope === "all" ? "Showing course material too." : "Showing papers only.");
-    search();
-  }
   else if (key === "R") {
     say("Checking the folders …", 0);
     const result = await post("/api/scan");

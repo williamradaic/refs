@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS files (
     supersedes  TEXT,               -- hash of the earlier version, if edited in place
     work_id     TEXT,               -- the work (paper) this file is a copy or version of
     citekey     TEXT,
-    kind        TEXT,               -- paper, slides, syllabus, problem-set, notes, ...
+    kind        TEXT,               -- paper, book, chapter, report, appendix, other, unknown
     kind_source TEXT,               -- 'path' = guess from names/folders; 'read' = pipeline
     g_title     TEXT,               -- title, authors, year: from the read record when the
     g_authors   TEXT,               --   file has been processed, else guessed from its name
@@ -356,13 +356,13 @@ def _detect_reading(cfg: Config, conn: sqlite3.Connection, all_works: dict) -> l
 
 # --- Provisional document kind ------------------------------------------------
 
-_SYLLABUS_RE = re.compile(r"syllab|reading[ _-]?list")
-_PSET_RE = re.compile(
+# Words that say a PDF is not a paper: refs keeps papers, books and chapters, and
+# tells slides, problem sets, syllabi and notes apart only to leave them alone.
+_LIST_RE = re.compile(r"syllab|reading[ _-]?list")
+_NOT_PAPER_RE = re.compile(
     r"problem[ _-]?set|pset|(?<![a-z])ps[ _-]?\d|homework|(?<![a-z])hw[ _-]?\d"
     r"|solutions?(?![a-z])|exams?(?![a-z])|midterm|(?<![a-z])final(?![a-z ]| paper)"
-)
-_SLIDES_RE = re.compile(
-    r"slides?(?![a-z])|lecture|handout|(?<![a-z])week[ _-]?\d|class[ _-]?\d"
+    r"|notes|slides?(?![a-z])|lecture|handout|(?<![a-z])week[ _-]?\d|class[ _-]?\d"
     r"|(?<![a-z])sections?(?![a-z])"
 )
 
@@ -373,12 +373,9 @@ def _stem(path: str) -> str:
     return name[:dot] if dot > 0 else name
 
 
-def guess_kind(rel: str, ctx: contexts.Context, guess: naming.NameGuess,
-               material_dirs: list[str] | set[str] | frozenset[str] = ()) -> str:
-    """First, cheap guess at what a PDF is, from its name and folder alone.
-
-    Phase 2 replaces this with a classification that actually reads the PDF.
-    """
+def guess_kind(rel: str, ctx: contexts.Context, guess: naming.NameGuess) -> str:
+    """First, cheap guess at what a PDF is, from its name and folder alone:
+    "paper", "other" (not a paper) or "unknown". Reading the PDF replaces it."""
     folders_raw, _, name_raw = rel.rpartition("/")
     name = name_raw.lower()
     folders = folders_raw.lower()
@@ -394,22 +391,13 @@ def guess_kind(rel: str, ctx: contexts.Context, guess: naming.NameGuess,
     # Otherwise look for tell-tale words, first in the file name, then in the
     # folders above it ("Problem Sets/coding/plot.pdf").
     for text in (name, folders):
-        if _SYLLABUS_RE.search(text):
-            return "syllabus"
+        if _LIST_RE.search(text):
+            return "other"
         if text is folders and "reading" in text:
             break       # inside a readings folder: leave it to the rules below
-        if _PSET_RE.search(text):
-            return "problem-set"
-        if "notes" in text:
-            return "notes"
-        if _SLIDES_RE.search(text):
-            return "slides"
+        if _NOT_PAPER_RE.search(text):
+            return "other"
 
-    # A course-site sync folder (config.toml `material_dirs`, e.g. canvas-sync).
-    if ctx.section:
-        mats = material_dirs if isinstance(material_dirs, frozenset) else {d.lower() for d in material_dirs}
-        if ctx.section.lower() in mats:
-            return "course-material"
     # Anything inside a readings/<topic>/ folder, or named like "Author 2017".
     if ctx.topic or guess.looks_like_paper:
         return "paper"
@@ -457,7 +445,6 @@ def _refresh_derived_with_aux(
     file_to_work, all_works, all_reads = works.sync_with_state(cfg)
     note_text = notes.bodies(cfg)           # your reading notes, by citekey
     hl_text = highlights.all_text_by_hash(conn)
-    material_dirs = frozenset(d.lower() for d in cfg.material_dirs)
 
     # Collections (collection.py). A work is in the collections its PDFs'
     # folders stand for, wherever each PDF is, and in those you put it in.
@@ -523,7 +510,7 @@ def _refresh_derived_with_aux(
         # Defaults: guessed from names and folders.
         kind_ctx = next((ctx for _, _, ctx in guesses if ctx.topic), best_ctx)
         title, authors, year = best.title, best.authors, best.year
-        kind, kind_source = guess_kind(best_path, kind_ctx, best, material_dirs), "path"
+        kind, kind_source = guess_kind(best_path, kind_ctx, best), "path"
         status = venue = doi = description = None
         is_wp = 0
         tags: list[str] = []
@@ -542,7 +529,7 @@ def _refresh_derived_with_aux(
                 authors = meta["surnames"] or authors
                 year = meta["year"] or year
                 venue, doi = meta["venue"], meta["doi"]
-                kind, kind_source = printed["kind"], "read"
+                kind, kind_source = records.kind_of(printed), "read"
                 if kind == "appendix" and work_of_hash[file_hash] and file_hash not in label_of:
                     kind = "paper"          # you said it is not one
                 description = printed.get("description")
@@ -1188,7 +1175,7 @@ def search(
         results.append(item)
 
     if terms:
-        # Papers first: library works rank above slides and other course material
+        # Papers first: library works rank above other PDFs
         # that merely mention the same words. (sort is stable: relevance order
         # is kept within each group.)
         results.sort(key=lambda r: r["work_id"] is None)
