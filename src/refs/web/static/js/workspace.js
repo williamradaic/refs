@@ -70,13 +70,22 @@ export function renderCollectionBar(state) {
     <div class="wsacts">
       <button class="act" data-ws="add">+ add to #${esc(name)}</button>
       <button class="act" data-ws="import">import list/.bib/.ris</button>
-      ${info.bib_file ? `<button class="act" data-ws="append-bib" title="append all papers in #${esc(name)} to ${esc(info.bib_file)}">append to .bib</button>` : ""}
-      ${total ? `<button class="act" data-ws="bibtex">copy BibTeX</button>` : ""}
-      ${info.folder ? `<button class="act" data-ws="folder">open folder</button>` : ""}
       ${openProxyBtn}
+      ${exportButton()}${total ? citeButton() : ""}
     </div>
     <div class="wspills">${pills}</div>
   </div>`;
+}
+
+// Add every paper of a collection to its .bib (the ones already there stay as they are).
+export async function appendAllToBib(name) {
+  say(`appending #${name} to its .bib …`, 0);
+  const res = await post("/api/collections/append-bib", { name, work_ids: [] });
+  if (res.detail) { say(res.detail, 9000); return; }
+  const n = res.added?.length ?? 0;
+  const p = res.present?.length ?? 0;
+  say(n ? `appended ${n} new ${n === 1 ? "entry" : "entries"} to ${res.bib_file}${p ? ` (${p} already there)` : ""}`
+        : `all ${p} papers are already in ${res.bib_file}`, 9000);
 }
 
 export async function handleWorkspaceAction(action, state, hooks) {
@@ -96,13 +105,7 @@ export async function handleWorkspaceAction(action, state, hooks) {
       `copied BibTeX for #${name}`
     );
   } else if (action === "append-bib") {
-    say(`appending #${name} to its .bib …`, 0);
-    const res = await post("/api/collections/append-bib", { name, work_ids: [] });
-    if (res.detail) { say(res.detail, 9000); return; }
-    const n = res.added?.length ?? 0;
-    const p = res.present?.length ?? 0;
-    say(n ? `appended ${n} new ${n === 1 ? "entry" : "entries"} to ${res.bib_file}${p ? ` (${p} already there)` : ""}`
-          : `all ${p} papers are already in ${res.bib_file}`, 9000);
+    await appendAllToBib(name);
   } else if (action === "folder") {
     const res = await post("/api/collections/open", { name, what: "folder" });
     if (res.detail) say(res.detail, 8000);

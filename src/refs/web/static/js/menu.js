@@ -2,12 +2,12 @@
 // What is in the menus is menus.js; this file knows nothing about papers.
 //
 // An item is
-//   { label, run, key, off, danger, on, radio, dot, icon, stay, sub }
+//   { label, run, key, off, danger, on, radio, icon, stay, sub }
 //     key     the shortcut or count at the right
 //     off     true, or the reason it cannot be chosen (its tooltip)
 //     on      true or false: the item has a checkmark column
 //     radio   one of a set, for screen readers (with `on`)
-//     dot     a colour shown before the label; icon: markup shown there
+//     icon    markup shown before the label
 //     stay    the menu stays open and is drawn again after it runs
 //     sub     the items of a submenu, or a function that returns them
 // or SEP. Anything false or null is skipped, so a builder can write `cond && {...}`.
@@ -67,7 +67,6 @@ function itemHtml(item, n, id, checks) {
     typeof item.off === "string" && `title="${esc(item.off)}"`].filter(Boolean).join(" ");
   return `<div class="mitem${item.danger ? " danger" : ""}${item.off ? " off" : ""}" ${attrs}>${
     checks ? `<span class="mcheck" aria-hidden="true">${item.on ? "✓" : ""}</span>` : ""}${
-    item.dot ? `<span class="mdot" aria-hidden="true" style="background:${esc(item.dot)}"></span>` : ""}${
     item.icon ? `<span class="micon" aria-hidden="true">${item.icon}</span>` : ""}<span class="mlabel">${
     esc(item.label)}</span>${item.sub ? `<span class="mkey">${CHEVRON}</span>`
       : item.key != null ? `<span class="mkey">${esc(item.key)}</span>` : ""}</div>`;

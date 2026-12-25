@@ -3,12 +3,14 @@
 import { setAdding } from "./js/add.js";
 import { $, say } from "./js/api.js";
 import { applyLayout } from "./js/columns.js";
-import { ICONS } from "./js/icons.js";
 import { wireImportEvents } from "./js/importer.js";
 import { search } from "./js/list.js";
 import { maybeOnboard } from "./js/onboarding.js";
+import { loadLook, useFilter, wireMenus } from "./js/menus.js";
+import { wirePanels } from "./js/panels.js";
 import { decodeHash } from "./js/router.js";
 import { wireSettingsEvents } from "./js/settings.js";
+import { wireShortcuts } from "./js/shortcuts.js";
 import { loadSidebar, markSidebar } from "./js/sidebar.js";
 import { state } from "./js/state.js";
 import { modCtx } from "./js/views.js";
@@ -25,13 +27,14 @@ import "./js/inbox.js";
 import "./js/folders.js";
 import "./js/collections.js";
 import "./js/sidebar_page.js";
-import "./js/menus.js";
-import "./js/menubar.js";
 import "./js/keys.js";
 import "./js/watch.js";
 
 wireSettingsEvents(modCtx);
 wireImportEvents(modCtx);
+wireMenus();
+wirePanels();
+wireShortcuts({ useFilter });
 
 // --- start & URL hash routing ------------------------------------------------------------
 
@@ -56,10 +59,7 @@ window.addEventListener("hashchange", () => {
 
 // --- start --------------------------------------------------------------------------------
 
-try {
-  const saved = localStorage.getItem("refs-theme");
-  if (saved) document.documentElement.dataset.mode = saved;
-} catch {}
+loadLook();
 // Links into the app: /?q=blp opens with that search, /?add=<link> opens the
 // add bar with the link filled in (Enter confirms). Used by the Raycast quicklinks.
 const params = new URLSearchParams(location.search);
@@ -68,9 +68,6 @@ if (params.get("q")) {
   $("q").value = state.query;
 }
 setAdding(false);
-$("toggle-side").innerHTML = ICONS.side(true);
-$("toggle-detail").innerHTML = ICONS.detail(true);
-$("narrow-menu").innerHTML = ICONS.lines;
 const initialWork = applyHashRoute();
 applyLayout();
 loadSidebar();

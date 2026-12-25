@@ -13,7 +13,6 @@ import { takeDownloads } from "./downloads.js";
 import { openPicker, pickerChoose, pickerInside } from "./folders.js";
 import { takeInbox } from "./inbox.js";
 import { renderList, search, sortItems } from "./list.js";
-import { setRead } from "./menus.js";
 import { noteSaved, saveNote } from "./notes.js";
 import { workLink } from "./router.js";
 import { loadSidebar, markSidebar } from "./sidebar.js";
@@ -257,19 +256,7 @@ $("detail").addEventListener("click", async (event) => {
   }
   else if (el.dataset.act === "merge" && state.currentWork) openMergePicker(state.currentWork.id);
   else if (el.dataset.act === "appendix-of" && state.currentWork) openAppendixPicker({ workId: state.currentWork.id });
-  else if (el.dataset.act === "remove" && state.currentWork) {
-    const hasFiles = (state.items[state.selected]?.locations?.length ?? 0) + state.currentExtras.length > 0;
-    const msg = hasFiles
-      ? `Remove @${state.currentWork.citekey} from refs and move its PDF${state.currentExtras.length ? " and appendices" : ""} to the macOS Trash?\n\nTo undo, drag the PDF back from the Trash: its notes and collections return with it.`
-      : `Delete this stub (@${state.currentWork.citekey}) from refs?`;
-    if (!confirm(msg)) return;
-    const res = await post(`/api/work/${state.currentWork.id}/remove`, { trash_files: hasFiles });
-    if (res.detail) { say(res.detail, 9000); return; }
-    say(res.skipped.length
-      ? `@${res.citekey} stays listed: ${res.skipped[0].path} was left in place (${res.skipped[0].why})`
-      : `removed @${res.citekey}`, res.skipped.length ? 9000 : 7000);
-    loadSidebar(); search();
-  }
+  else if (el.dataset.act === "remove" && state.currentWork) removePapers([state.currentWork.id]);
   else if (el.dataset.act === "fetch-doi") {
     const doi = $("editform").doi.value.trim();
     if (doi) changeWork("doi", { doi }, "record replaced from the registry");

@@ -8,21 +8,33 @@
 // details. In a text field, on selected text, or where nothing has a menu, the
 // browser's own menu appears.
 
-import { $, esc, get, post, say, copyText, copyBibtex, saveRis, saveText } from "./api.js";
-import { SEP, openMenu, closeMenu, toggleMenu, menuOpen, menuOwner, dragFrom } from "./menu.js";
-import { panelShows, togglePanel, revealDetails } from "./panels.js";
-import { openShortcuts, openFilters } from "./shortcuts.js";
+import { act, identify, removePapers, rereadPdfs, setRead, trashCopy } from "./actions.js";
+import { $, copyBibtex, copyText, get, post, saveRis, saveText, say } from "./api.js";
+import { attachAppendix, detachAppendix, pullMarks, renameAppendix } from "./appendices.js";
+import { batchAct, clearMarks, markRow, paintMarks } from "./batch.js";
+import { CITE_STYLES, citeStyle, copyCitations, preferredCitekey, retractedNote } from "./cite.js";
 import {
-  state, side, layout, COLUMNS, visibleColumns, resetColumns, toggleColumn, saveLayout, applyLayout, setSort,
-  act, select, batchAct, detailDone, detailTab, currentWork, currentExtras, renderList, search, loadSidebar, markSidebar,
-  identify, setRead, rereadPdfs, changeWork, showEditor, showTab, focusNote, openPicker, openCollectionPicker, collect,
-  preferredCitekey, copyCitations, CITE_STYLES, citeStyle, retractedNote,
-  openAppendixPicker, attachAppendix, detachAppendix, renameAppendix, pullMarks, trashCopy, removePapers,
-  markRow, paintMarks, clearMarks,
-  topName, tucked, groupOrder, sectionTops, sectionTitle, SORT_CHOICES, SORTS, saveSide, drawSidebar, foldSection,
-  hideCollections, pinCollections, stepIn, renderNewCollection, renameCollection, deleteCollection, openCollectionPlace,
-  appendAllToBib, isDark,
-} from "../app.js";
+  collect, deleteCollection, openCollectionPicker, openCollectionPlace, renameCollection, renderNewCollection,
+} from "./collections.js";
+import {
+  COLUMNS, applyLayout, layout, resetColumns, saveLayout, setSort, toggleColumn, visibleColumns,
+} from "./columns.js";
+import { detailDone, detailTab, focusNote, showTab } from "./detail.js";
+import { openAppendixPicker } from "./detail_extras.js";
+import { openPicker } from "./folders.js";
+import { ICONS } from "./icons.js";
+import { search, select } from "./list.js";
+import { SEP, closeMenu, dragFrom, menuOpen, menuOwner, openMenu, toggleMenu } from "./menu.js";
+import { panelShows, revealDetails, togglePanel } from "./panels.js";
+import { openPicker as openLook } from "./projects.js";
+import { changeWork, showEditor } from "./record.js";
+import { openFilters, openShortcuts } from "./shortcuts.js";
+import {
+  SORTS, SORT_CHOICES, drawSidebar, foldSection, groupOrder, hideCollections, loadSidebar, markSidebar,
+  pinCollections, saveSide, sectionTitle, sectionTops, stepIn, topName, tucked,
+} from "./sidebar.js";
+import { state } from "./state.js";
+import { appendAllToBib } from "./workspace.js";
 
 const papers = (n) => `${n.toLocaleString()} ${n === 1 ? "paper" : "papers"}`;
 // Press a key for you: the menu item and its key can then never differ.
@@ -93,7 +105,7 @@ export function paperMenu(row) {
       && { label: "Accept the record as it is", run: async () => { await ready; changeWork("confirm", {}, "accepted as it is"); } },
     has && (w || item.status) && { label: "Read the PDF again…", run: async () => {
       await ready;
-      const edits = currentWork?.id === w ? currentWork?.user?.overrides : null;
+      const edits = state.currentWork?.id === w ? state.currentWork.user?.overrides : null;
       rereadPdfs(w
         ? { workIds: [w], hasOverrides: Boolean(edits && Object.keys(edits).length), label: item.citekey ?? path.split("/").pop(), keepId: item.id }
         : { paths: [path], label: path.split("/").pop(), keepId: item.id });
@@ -172,6 +184,7 @@ function collectionMenu(el) {
   const at = shown.indexOf(name);
   const byFolder = c.implicit && "its papers are in it because of their folder: rename or move the folder instead";
   return { title: `${name}, ${papers(c.works)}`, items: [
+    top && { label: "Icon and color…", run: () => openLook(document.querySelector(`#side .nav[data-collection="${CSS.escape(name)}"]`) ?? $("list"), name) },
     { label: "Edit details…", run: () => { revealDetails(); renderNewCollection(c.kind, "", c); } },
     { label: "Rename…", off: byFolder, run: () => renameCollection(c) },
     { label: "New part…", run: () => { revealDetails();
@@ -224,16 +237,16 @@ function sectionMenu(el) {
     kind && { label: `New ${kind}…`, run: () => { revealDetails(); renderNewCollection(kind); } },
     SEP,
     ...(SORT_CHOICES[key] ?? []).map((mode) => ({ label: SORT_NAMES[mode] ?? capital(SORTS[mode]), radio: true,
-      on: side.sort[key] === mode, run: () => { side.sort[key] = mode; saveSide(); } })),
+      on: state.side.sort[key] === mode, run: () => { state.side.sort[key] = mode; saveSide(); } })),
     SEP,
-    kind && { label: "Hide empty ones", on: Boolean(side.empty[kind]), run: () => {
-      side.empty[kind] = !side.empty[kind]; saveSide(); } },
-    key === "review" && { label: "Hide empty lists", on: Boolean(side.quiet), run: () => { side.quiet = !side.quiet; saveSide(); } },
+    kind && { label: "Hide empty ones", on: Boolean(state.side.empty[kind]), run: () => {
+      state.side.empty[kind] = !state.side.empty[kind]; saveSide(); } },
+    key === "review" && { label: "Hide empty lists", on: Boolean(state.side.quiet), run: () => { state.side.quiet = !state.side.quiet; saveSide(); } },
     away && { label: `Show the ${away} hidden`, on: Boolean(state.showHidden[kind]),
       run: () => { state.showHidden[kind] = !state.showHidden[kind]; drawSidebar(); } },
     pinned.length && { label: "Unpin all", run: () => pinCollections(pinned, false) },
     SEP,
-    { label: side.folded[key] ? "Unfold" : "Fold", run: () => foldSection(key) },
+    { label: state.side.folded[key] ? "Unfold" : "Fold", run: () => foldSection(key) },
     { label: "Sidebar and list…", run: () => goTo("sidebar") },
   ] };
 }
@@ -270,8 +283,8 @@ function columnMenu(el) {
 function fileMenu(el) {
   const path = el.dataset.path, item = state.items[state.selected], name = path.split("/").pop();
   const several = (item?.locations.length ?? 0) > 1;
-  const extra = currentExtras.find((x) => x.path === path);
-  const only = extra ? currentExtras.filter((x) => x.hash === extra.hash).length < 2 : !several;
+  const extra = state.currentExtras.find((x) => x.path === path);
+  const only = extra ? state.currentExtras.filter((x) => x.hash === extra.hash).length < 2 : !several;
   return { title: name, items: [
     { label: "Open", run: () => window.open(`/file?path=${encodeURIComponent(path)}`, "_blank") },
     { label: "Open in Preview", run: () => post("/api/open", { path }) },
@@ -340,12 +353,10 @@ export function openPaperMenu() {
 
 // --- Cite and Export, in a project's or course's heading ----------------------------------------
 
-export const CARET = `<svg class="caret" aria-hidden="true" width="8" height="8" viewBox="0 0 8 8" fill="none"
-  stroke="currentColor" stroke-width="1.4"><path d="M1.5 2.8 4 5.3 6.5 2.8"/></svg>`;
 export const exportButton = () =>
-  `<button type="button" class="k" data-opens="export" aria-haspopup="menu" aria-expanded="false">Export${CARET}</button>`;
-export const citeButton = () => `<span class="split-k"><button type="button" class="k" data-cite-all>Cite all</button><button
-  type="button" class="k" data-opens="cite" aria-label="Choose a citation style" aria-haspopup="menu" aria-expanded="false">${CARET}</button></span>`;
+  `<button type="button" class="btn" data-opens="export" aria-haspopup="menu" aria-expanded="false">Export${ICONS.down}</button>`;
+export const citeButton = () => `<span class="btn-split"><button type="button" class="btn" data-cite-all>Cite all</button><button
+  type="button" class="btn" data-opens="cite" aria-label="Choose a citation style" aria-haspopup="menu" aria-expanded="false">${ICONS.down}</button></span>`;
 
 const BUTTON_MENUS = {
   cite: () => {
@@ -450,7 +461,29 @@ const BAR = {
   ],
 };
 
-const appearanceItems = () => [{ label: "Dark", key: "t", on: isDark(), run: press("t") }];
+// The look: light or dark, and the four themes. (Until settings keep it, this browser does.)
+const THEMES = { "paper-orange": "Paper orange", "paper-blue": "Paper blue", bondi: "Bondi", harbor: "Harbor" };
+const look = document.documentElement.dataset;
+export function setLook(change) {
+  Object.assign(look, change);
+  try { localStorage.setItem("refs-look", JSON.stringify({ theme: look.theme, mode: look.mode })); } catch {}
+}
+export function loadLook() {
+  try {
+    const { theme, mode } = JSON.parse(localStorage.getItem("refs-look")) ?? { mode: localStorage.getItem("refs-theme") };
+    if (theme in THEMES) look.theme = theme;
+    if (["auto", "light", "dark"].includes(mode)) look.mode = mode;
+  } catch {}
+}
+// Dark on the screen, whether you chose it or the Mac did.
+export const isDark = () => look.mode === "dark" || (look.mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+const modeItem = (mode, label) => ({ label, radio: true, on: look.mode === mode, stay: true, run: () => setLook({ mode }) });
+const appearanceItems = () => [
+  modeItem("auto", "Match the Mac"), modeItem("light", "Light"), modeItem("dark", "Dark"),
+  SEP,
+  ...Object.entries(THEMES).map(([theme, label]) => ({ label, radio: true, on: look.theme === theme, stay: true,
+    icon: `<span class="mdot" data-theme="${theme}"></span>`, run: () => setLook({ theme }) })),
+];
 
 // Open one of the bar's menus under its title.
 export function openBar(name, keyboard = false) {

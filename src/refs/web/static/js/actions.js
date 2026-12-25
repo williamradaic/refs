@@ -1,7 +1,7 @@
 // What a key or a button does to the selected paper.
 
 import { follow } from "./add.js";
-import { $, post, say } from "./api.js";
+import { $, get, post, say } from "./api.js";
 import { copyCitations, preferredCitekey, retractedNote } from "./cite.js";
 import { detailDone } from "./detail.js";
 import { READ_ORDER } from "./detail_extras.js";
@@ -94,4 +94,37 @@ export async function act(name) {
     const keep = state.selected;
     renderList(); select(Math.min(keep, Math.max(0, state.items.length - 1)), false);
   }
+}
+
+// Set a paper's reading status (r steps through them, a menu goes straight to one).
+export async function setRead(item, status) {
+  const done = await post(`/api/work/${item.work_id}/read`, { status, context: state.collection });
+  if (done.detail) { say(done.detail); return; }
+  Object.assign(item, done);
+  say(`${item.citekey}: ${status}`);
+  loadSidebar();
+  if (["unread", "reading", "skimmed", "read"].includes(state.view)) { search(item.id); return; }
+  if (state.collection && state.collectionAll) {
+    state.raw = filterCollectionItems(state.collectionAll, state.collectionFilter);
+    sortItems();
+  }
+  const keep = state.selected;
+  renderList(); select(Math.min(keep, Math.max(0, state.items.length - 1)), false);
+}
+
+// Take one paper out of refs, and its PDF to the Trash.
+export async function removePapers([id]) {
+  const { work, appendices = [] } = await get(`/api/work/${id}`);
+  const item = [...state.items, ...state.marked.values()].find((i) => i.work_id === id);
+  const hasFiles = (item?.locations?.length ?? 0) + appendices.length > 0;
+  if (!confirm(hasFiles
+    ? `Remove @${work.citekey} from refs and move its PDF${appendices.length ? " and appendices" : ""} to the macOS Trash?\n\nTo undo, drag the PDF back from the Trash: its notes and collections return with it.`
+    : `Delete this stub (@${work.citekey}) from refs?`)) return;
+  const res = await post(`/api/work/${id}/remove`, { trash_files: hasFiles });
+  if (res.detail) { say(res.detail, 9000); return; }
+  if (item) state.marked.delete(item.id);
+  say(res.skipped.length
+    ? `@${res.citekey} stays listed: ${res.skipped[0].path} was left in place (${res.skipped[0].why})`
+    : `removed @${res.citekey}`, res.skipped.length ? 9000 : 7000);
+  loadSidebar(); search();
 }

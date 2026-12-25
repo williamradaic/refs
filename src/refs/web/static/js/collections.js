@@ -3,7 +3,7 @@
 import { $, esc, get, post, say, termRank } from "./api.js";
 import { renderDetail } from "./detail.js";
 import { search } from "./list.js";
-import { loadSidebar, topName } from "./sidebar.js";
+import { loadSidebar, markSidebar, topName } from "./sidebar.js";
 import { state } from "./state.js";
 
 // --- collections (collection.py) -------------------------------------------------------------
@@ -183,4 +183,40 @@ export async function createCollection(form) {
   state.collection = answer.name; state.context = null; state.tag = null; state.view = "all";
   await loadSidebar();
   search();
+}
+
+// Show its folder or its .bib in the Finder (what: "folder" or "bib").
+export async function openCollectionPlace(name, what) {
+  const answer = await post("/api/collections/open", { name, what });
+  if (answer.detail) say(answer.detail, 8000);
+}
+
+export async function renameCollection(c) {
+  const typed = prompt(`Rename #${c.name} (its parts follow) to:`, c.name);
+  if (typed == null || !typed.trim() || typed.trim() === c.name) return;
+  const answer = await post("/api/collections/rename", { old: c.name, new: typed.trim() });
+  if (answer.detail) { say(answer.detail, 8000); return; }
+  state.collectionList = null;
+  const stays = c.from_folders ? "; papers in it because of their folder keep the old name" : "";
+  say(`renamed #${answer.old} to #${answer.name} (${answer.papers} papers)${stays}`, 9000);
+  if (state.collection && (state.collection === answer.old || state.collection.startsWith(answer.old + "/"))) {
+    state.collection = answer.name + state.collection.slice(answer.old.length);
+  }
+  await loadSidebar(); markSidebar(); search();
+}
+
+export async function deleteCollection(c) {
+  const papers = c.works === 1 ? "1 paper" : `${c.works} papers`;
+  if (!confirm(`Delete #${c.name}${c.name.includes("/") ? "" : " and its parts"}?\n\n` +
+               `${c.works ? `Its ${papers} leave it but stay in the library` : "It has no papers"}` +
+               `${c.from_folders ? " (papers in it because of their folder stay in it)" : ""}. ` +
+               `Its details (term, folder, .bib) are forgotten; no file is touched.`)) return;
+  const answer = await post("/api/collections/delete", { name: c.name });
+  if (answer.detail) { say(answer.detail, 8000); return; }
+  state.collectionList = null;
+  say(`deleted #${answer.name} (${answer.papers} papers taken out)`, 8000);
+  if (state.collection && (state.collection === answer.name || state.collection.startsWith(answer.name + "/"))) {
+    state.collection = null; state.view = "all";
+  }
+  await loadSidebar(); markSidebar(); search();
 }

@@ -10,6 +10,7 @@
 // shown | hidden | over.
 
 import { $ } from "./api.js";
+import { ICONS } from "./icons.js";
 
 export const MEDIUM = 1040, SMALL = 760;      // at or under this many pixels
 export const windowSize = (width) => (width <= SMALL ? "small" : width <= MEDIUM ? "medium" : "wide");
@@ -49,6 +50,7 @@ function apply() {
     const shows = now[which] !== "hidden";
     for (const button of document.querySelectorAll(`[data-panel-toggle="${which}"]`)) {
       button.setAttribute("aria-pressed", String(shows));
+      button.innerHTML = button.id === "narrow-menu" ? ICONS.lines : ICONS[which](shows);
     }
   }
   document.dispatchEvent(new CustomEvent("refs:panels", { detail: now }));

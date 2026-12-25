@@ -194,32 +194,22 @@ $("list").addEventListener("drop", (event) => {
   saveLayout(); applyLayout(); renderList();
 });
 
-// --- columns menu: show or hide each column -----------------------------------------
+// --- show or hide a column (the menus) ------------------------------------------------
 
-export function renderColumnMenu() {
-  $("colmenu").innerHTML = layout.order.map((id) => {
-    const shown = !layout.hidden.includes(id);
-    const name = COLUMNS[id].name ?? COLUMNS[id].label;
-    return `<div data-col="${id}" class="${shown ? "" : "off"}">[${shown ? "x" : " "}] ${esc(name)}</div>`;
-  }).join("");
-}
-$("colbutton").addEventListener("click", (event) => {
-  event.stopPropagation();
-  renderColumnMenu();
-  $("colmenu").hidden = !$("colmenu").hidden;
-});
-$("colmenu").addEventListener("click", (event) => {
-  event.stopPropagation();                       // keep the menu open while toggling
-  const id = event.target.closest("[data-col]")?.dataset.col;
-  if (!id) return;
+export function toggleColumn(id) {
   const shown = !layout.hidden.includes(id);
-  // Never hide the last visible column.
-  if (shown && visibleColumns().length === 1) return;
+  if (shown && visibleColumns().length === 1) return;      // never the last one
   layout.hidden = shown ? [...layout.hidden, id] : layout.hidden.filter((x) => x !== id);
   if (layout.sort && layout.hidden.includes(layout.sort.col)) { layout.sort = null; sortItems(); }
-  saveLayout(); applyLayout(); renderColumnMenu(); renderList();
-});
-document.addEventListener("click", () => { $("colmenu").hidden = true; $("watchpanel").hidden = true; });
+  saveLayout(); applyLayout(); renderList();
+}
+// Which columns show, their order and widths as they came. The sort and the panels' widths stay.
+export function resetColumns() {
+  const { order, hidden } = structuredClone(DEFAULT_LAYOUT);
+  Object.assign(layout, { order, hidden, widths: {} });
+  if (layout.sort && hidden.includes(layout.sort.col)) { layout.sort = null; sortItems(); }
+  saveLayout(); applyLayout(); renderList();
+}
 
 // --- pane dividers -----------------------------------------------------------------
 

@@ -6,6 +6,7 @@ import { $, esc, get, say } from "./api.js";
 import { markRow, paintMarks } from "./batch.js";
 import { COLUMNS, applyLayout, last, layout, searchWords, visibleColumns } from "./columns.js";
 import { renderDetail } from "./detail.js";
+import { pickedPaper } from "./panels.js";
 import { pushHash } from "./router.js";
 import { state } from "./state.js";
 import { TRIAGE_VIEWS } from "./triage.js";
@@ -280,6 +281,7 @@ $("list").addEventListener("click", (event) => {
   }
   select(i, false);
   if (event.metaKey || event.ctrlKey || event.shiftKey || !state.marked.size) paintMarks();
+  if (!event.metaKey && !event.ctrlKey && !event.shiftKey) pickedPaper();
 });
 // ⇧-click would otherwise select the text between the two rows.
 $("list").addEventListener("mousedown", (event) => {

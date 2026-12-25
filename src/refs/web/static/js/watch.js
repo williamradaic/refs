@@ -155,8 +155,9 @@ function renderWatchPanel() {
 
 export function toggleWatchPanel(open = $("watchpanel").hidden) {
   $("watchpanel").hidden = !open;
-  if (open) { $("colmenu").hidden = true; renderWatchPanel(); checkChanges(); }
+  if (open) { renderWatchPanel(); checkChanges(); }
 }
+document.addEventListener("click", () => toggleWatchPanel(false));
 $("watch").addEventListener("click", (event) => { event.stopPropagation(); toggleWatchPanel(); });
 $("watchpanel").addEventListener("click", (event) => event.stopPropagation());
 
