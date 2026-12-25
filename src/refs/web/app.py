@@ -189,7 +189,7 @@ def create_app(watch: bool = False) -> FastAPI:
         if not work or "meta" not in work:
             return None
         meta = work["meta"]
-        surnames = meta.get("surnames") or []
+        surnames = [a["family"] for a in meta.get("authors") or [] if a.get("family")]
         who = surnames[0] + (" et al." if len(surnames) > 2 else f" and {surnames[1]}" if len(surnames) == 2 else "") \
             if surnames else (meta.get("title") or work["citekey"])
         return {"id": work["id"], "label": f"{who} ({meta['year']})" if meta.get("year") else who,

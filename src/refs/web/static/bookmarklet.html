@@ -14,7 +14,7 @@
     <a class="brand" href="/" data-app></a>
     <h1>Add papers from your browser</h1>
     <p>Drag this button to your bookmarks bar. If the bar is hidden, ⇧⌘B shows it.</p>
-    <div class="dock"><a class="btn main off" id="grab" href="#">+ <span data-app></span></a></div>
+    <div class="dock"><a class="btn main off" id="grab" href="#"><span>+ <span data-app></span></span></a></div>
     <p class="note" id="note" role="status" hidden></p>
     <ol>
       <li>Open a paper’s PDF, or its page at the journal, arXiv, NBER, SSRN or its author’s site.</li>
@@ -23,7 +23,7 @@
     </ol>
     <p class="dim">Behind a paywall? With a library proxy in settings, the page opens again through your library. Sign in there, then click the button once more.</p>
     <p class="dim">The button holds a key made for this Mac, so only yours can add to your library. After an update, or if you have an older button, replace it with this one.</p>
-    <div class="foot"><span class="space"></span><a class="btn" href="/">Open <span data-app></span></a></div>
+    <div class="foot"><span class="space"></span><a class="btn" href="/"><span>Open <span data-app></span></span></a></div>
   </main>
   <script type="module">
     import { APP } from "/static/js/brand.js";
@@ -343,7 +343,10 @@
         }
         /* No PDF fetched (e.g. paywalled landing page): hand metadata to capture window. */
         var msg = { type: "refs-capture", cid: cid, token: token, url: loc, meta: meta, pdf: null };
-        if (ready && win) { sent = true; postWin(msg); }
+        if (!win) {
+          toast("There is no PDF to take from this page. Open the PDF itself, then click the button again.", "bad");
+          hideToast(8000);
+        } else if (ready) { sent = true; postWin(msg); }
         else pendingPayload = { msg: msg, transfer: [] };
       });
     }

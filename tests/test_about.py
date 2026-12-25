@@ -1,11 +1,18 @@
-"""The About window: papers counted once, and the PDFs in each folder."""
+"""What the dialogs ask the server: the About window's numbers, the PDFs in each
+folder, and which paper was just added."""
+
+import subprocess
+import time
 
 from fastapi.testclient import TestClient
 
 from refs import __version__, about, index, records, scan as scanner, works
+from refs.web import app
 from refs.web.app import create_app
 
 from test_appendices import TITLE, cfg, hash_of, paper_and_appendix, pdf, scan, write_read  # noqa: F401
+
+H = {"X-Refs": "1"}
 
 
 def library(cfg):
@@ -79,3 +86,38 @@ def test_folders_say_how_many_pdfs_they_hold(cfg):
     assert set(found["pdfs"]) == set(found["folders"])
     assert found["pdfs"]["phd/research/readings"] == 2     # what is in its folders too
     assert found["pdfs"]["phd/research/readings/iv"] == 1
+
+
+# --- what adding a paper tells the page --------------------------------------------------
+
+def finished(client, begun):
+    while (job := client.get(f"/api/job/{begun['job']}").json())["state"] == "running":
+        time.sleep(0.01)
+    return job
+
+
+def test_a_finished_add_names_its_paper(cfg, monkeypatch):
+    conn, ids = library(cfg)
+    key = works.load_one(cfg, ids["a"])["citekey"]
+    client = TestClient(create_app(watch=False))
+
+    def says(text, code=0):
+        done = subprocess.CompletedProcess([], code, stdout=text, stderr="")
+        monkeypatch.setattr(app.subprocess, "run", lambda *_, **__: done)
+        return finished(client, client.post("/api/add", headers=H, json={"thing": "10.1000/a"}).json())
+
+    assert says(f"Added a paper\n  2 pages   @{key}  \n")["work"] == {
+        "id": ids["a"], "label": "Berry (1990)", "has_pdf": True, "review": False}
+    assert says("Added something\n  @nobody2020nothing")["work"] is None     # no such paper: only what `refs add` said
+    assert says(f"No\n  @{key}", code=1)["work"] is None
+
+
+def test_a_pdf_refs_already_has_can_go_on_the_queue(cfg):
+    conn, ids = library(cfg)
+    client = TestClient(create_app(watch=False))
+    body = (cfg.dropbox_root / "papers-dump/a.pdf").read_bytes()
+    first = client.post("/api/upload?name=a.pdf", headers=H, content=body).json()
+    assert "Already in the library" in first["message"] and not works.load_one(cfg, ids["a"])["user"].get("queued")
+    client.post("/api/upload?name=a.pdf&queue=true", headers=H, content=body)
+    assert works.load_one(cfg, ids["a"])["user"]["queued"]
+    assert len(list((cfg.dropbox_root / "papers-dump").glob("*.pdf"))) == 3        # no second copy

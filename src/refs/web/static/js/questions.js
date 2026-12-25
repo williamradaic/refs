@@ -11,7 +11,7 @@ import { state } from "./state.js";
 import { count, fileName } from "./words.js";
 
 const redraw = (keep = state.items[state.selected]?.id ?? null) => { loadSidebar(); search(keep); };
-const isPart = (name) => name.includes("/");
+const hasParts = (name) => Object.keys(state.collectionInfo ?? {}).some((other) => other.startsWith(`${name}/`));
 
 // "Kleinberg et al. (2018)"
 export function byline(item) {
@@ -122,7 +122,7 @@ async function projectsChanged() {
 export function renameProject(c) {
   return askText({
     title: `Rename ${c.name}`, label: "New name", value: c.name, ok: "Rename",
-    hint: `${isPart(c.name) ? "" : "Its parts follow. "}Its folder keeps its name.${
+    hint: `${hasParts(c.name) ? "Its parts follow. " : ""}Its folder keeps its name.${
       c.from_folders ? " Papers that are in it because of their folder keep the old name." : ""}`,
     save: async (name) => {
       const answer = await post("/api/collections/rename", { old: c.name, new: name });
@@ -138,7 +138,7 @@ export function renameProject(c) {
 export async function deleteProject(c) {
   const papers = c.works ? `${c.works === 1 ? "Its paper stays" : `Its ${count(c.works, "paper")} stay`} in your library.` : "It has no papers.";
   if (!await ask({
-    title: `Delete ${c.name}${isPart(c.name) ? "" : " and its parts"}?`, ok: "Delete", danger: true,
+    title: `Delete ${c.name}${hasParts(c.name) ? " and its parts" : ""}?`, ok: "Delete", danger: true,
     body: [`${papers} Its icon, color, folder link and .bib link are forgotten. No file is touched.`,
       c.from_folders ? "Papers that are in it because of their folder stay in it." : ""] })) return false;
   const answer = await post("/api/collections/delete", { name: c.name });

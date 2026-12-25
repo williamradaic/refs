@@ -63,6 +63,7 @@
     }
 
     $("from").textContent = pageUrl;
+    $("from").hidden = !pageUrl;
     try { $("queue").checked = localStorage.getItem("refs-capture-queue") === "1"; } catch {}
     try { $("into").value = localStorage.getItem("refs-capture-into") ?? ""; } catch {}
     const into = () => $("into").value.split(/[\s,]+/).map((w) => w.replace(/^#/, "")).filter(Boolean);
@@ -116,11 +117,12 @@
           show(`${stage} … ${job.seconds} s${saved ? "\nYou can close this window: the rest goes on without it." : ""}`);
           continue;
         }
-        const failed = job.state === "failed";
-        const noPdf = /without a PDF/i.test(job.message ?? "");
-        show((job.message || (failed ? "That did not work." : "Added.")) + (noPdf
-          ? `\n\nOpen the PDF in your browser and click + ${APP} there, and it joins this paper.`
-          : ""), failed ? "bad" : "ok");
+        const failed = job.state === "failed", { work } = job;
+        const noPdf = work ? !work.has_pdf : /without a PDF/i.test(job.message ?? "");
+        const said = !work ? job.message || (failed ? "That did not work." : "Added.")
+          : noPdf ? `Added ${work.label}, without a PDF: no open copy was found.`
+          : `Added ${work.label}.${work.review ? ` Check its details: ${APP} is not sure of them.` : ""}`;
+        show(said + (noPdf ? `\n\nOpen the PDF in your browser and click + ${APP} there, and it joins this paper.` : ""), failed ? "bad" : "ok");
         if (noPdf && proxy && !proxied(pageUrl)) {
           $("lib").hidden = false;
           $("lib").onclick = () => throughLibrary(pageUrl);
