@@ -1,7 +1,7 @@
 """The web interface: a small local server and a JSON API.
 
 Run with `refs serve`. It listens on this computer only (127.0.0.1). The page
-itself is three static files in web/static/; everything it shows comes from
+itself is plain files in web/static/ (docs/interface.md); everything it shows comes from
 the endpoints below, which reuse the same index and work files as the CLI.
 """
 
