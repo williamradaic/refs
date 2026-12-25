@@ -18,7 +18,7 @@ const SHADES = ["light", "", "dark"];
 // [["red-light", "Red, light"], ["red", "Red"], …], as COLORS in looks.py.
 const COLORS = HUES.flatMap((hue) => SHADES.map((shade) =>
   [hue.toLowerCase() + (shade && `-${shade}`), hue + (shade && `, ${shade}`)]));
-const MANY = 4;            // so many icons after the first name, then "+2"
+const MANY = 4;            // more icons than this after the first name become "+2"
 
 
 export const projectInfo = (name) => state.collectionInfo?.[name] ?? {};
@@ -59,7 +59,7 @@ export function inCell(names) {
   // "bets" is left out of the hover text when "bets/lit" is there: it says so.
   const every = names.filter((n) => !names.some((m) => m.startsWith(n + "/")));
   const [first, ...rest] = tops;
-  const more = rest.length > MANY + 1 ? rest.slice(0, MANY) : rest;
+  const more = rest.length > MANY ? rest.slice(0, MANY - 1) : rest;
   return `<span class="incell" title="${esc(every.join(", "))}">${projectIcon(first)}<span class="inname">${esc(first)}</span>` +
     (rest.length ? `<span class="inmore" role="img" aria-label="also in ${esc(rest.join(", "))}">${more.map((n) => projectIcon(n)).join("")}${
       more.length < rest.length ? `<span>+${rest.length - more.length}</span>` : ""}</span>` : "") + "</span>";
@@ -91,8 +91,8 @@ let picker = null;                     // { box, anchor, close }
 export const closePicker = () => picker?.close();
 
 // Icon and color of the project or course `name`, under `anchor`. A click on
-// one shows and saves it at once. With `use` ({ look, set(look), reset() }),
-// it changes that instead: the window for a project that does not exist yet.
+// one shows and saves it at once. With `use` ({ look(), set(change) }),
+// it changes that instead: the window that makes or edits a project.
 export function openPicker(anchor, name, use = null) {
   if (picker?.anchor === anchor) { picker.close(); return; }
   picker?.close();
@@ -104,7 +104,6 @@ export function openPicker(anchor, name, use = null) {
   (anchor.closest?.("dialog") ?? document.body).append(box);   // what is outside an open window is inert
 
   const now = () => use ? use.look() : lookOf(name);
-  const chosen = () => { const l = now(); return l.icon_chosen || l.color_chosen; };
   const set = async (change) => { if (use) await use.set(change); else await saveLook(name, change); mark(); };
   const cells = COLORS.map(([color, label], i) => `<button type="button" class="swatch pc-${color}" data-color="${color}"
       style="grid-area: ${i % 3 + 1} / ${Math.floor(i / 3) + 1}" title="${label}" aria-label="${label}"><i></i></button>`).join("");
@@ -112,7 +111,7 @@ export function openPicker(anchor, name, use = null) {
       title="${label}" aria-label="${label}">${drawLook({ icon, color: "now" }, 24)}</button>`).join("");
   box.innerHTML = `<h2 class="heading" id="pickcolor">Color</h2><div class="swatches" role="group" aria-labelledby="pickcolor">${cells}</div>
     <h2 class="heading" id="pickicon">Icon</h2><div class="pickicons" role="group" aria-labelledby="pickicon">${icons}</div>
-    <div class="pickfoot"><button type="button" class="link" data-default>Use the default</button></div>`;
+    <div class="pickfoot" hidden><button type="button" class="link" data-default>Back to the gray cap</button></div>`;
 
   // Show what is chosen; one button per group is in the tab order, arrows do the rest.
   function mark() {
@@ -126,7 +125,10 @@ export function openPicker(anchor, name, use = null) {
         b.tabIndex = b === (on ?? group[0]) ? 0 : -1;
       }
     }
-    box.querySelector("[data-default]").disabled = !chosen();
+    // A course starts as a gray cap, and can go back to it. A project always has a color of its own.
+    const foot = box.querySelector(".pickfoot"), had = foot.contains(document.activeElement);
+    foot.hidden = look.kind !== "course" || !(look.icon_chosen || look.color_chosen);
+    if (had && foot.hidden) box.querySelector('[data-icon][tabindex="0"]').focus();
   }
   box.addEventListener("click", (event) => {
     const b = event.target.closest("button");
