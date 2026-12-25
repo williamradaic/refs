@@ -1,0 +1,34 @@
+/* The two pages outside the main window: the one with the button for your bookmarks bar
+   (bookmarklet.html), and the small window that button opens (capture.html). */
+
+body.page { display: grid; box-sizing: border-box; min-height: 100vh; margin: 0; padding: 24px; background: var(--ground); color: var(--fg); font: 13px/20px var(--sans); }
+.page [hidden] { display: none; }
+.page .card { box-sizing: border-box; display: grid; align-content: start; gap: 12px; width: 560px; max-width: 100%; margin: auto; padding: 24px 28px; border-radius: 10px; box-shadow: var(--popsh); }
+.page :is(p, h1, ol) { margin: 0; text-wrap: pretty; }
+.page h1 { font: 600 20px/28px var(--sans); overflow-wrap: anywhere; }
+.page strong { font-weight: 600; }
+.brand { font: 700 13px/16px var(--mono); color: var(--fg); text-decoration: none; }
+.page .cut { margin-top: -8px; }
+.page ol { display: grid; gap: 8px; padding-left: 18px; }
+.page ol ::marker { color: var(--dim); }
+.dock { display: grid; place-items: center; padding: 16px; border-radius: 6px; background: var(--well); box-shadow: inset 0 1px 1px var(--inset); }
+.dock .btn { cursor: grab; }
+.dock .off { opacity: .45; pointer-events: none; }
+.note { font-weight: 500; }
+.top, .foot { display: flex; align-items: center; gap: 8px; }
+.foot { margin-top: 4px; min-height: 26px; }
+.space { flex: 1; }
+
+/* The small window is all card. */
+.page.small { padding: 0; background: var(--panel); }
+.small .card { width: 100%; min-height: 100vh; margin: 0; padding: 20px; border: 0; border-radius: 0; box-shadow: none; grid-template-rows: auto auto auto auto 1fr auto; }
+.small h1 { font: 600 16px/24px var(--sans); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.state { display: grid; gap: 8px; padding: 12px 14px 12px 28px; border: 1px solid var(--line); border-radius: 6px; position: relative; }
+.state::before { content: ""; position: absolute; left: 13px; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
+.state.ok::before { background: var(--ok); }
+.state.bad::before { background: var(--bad); }
+.state p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fields { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: end; align-content: start; gap: 16px; }
+.fields .stack { display: grid; gap: 4px; }
+.fields .stack > span { font-weight: 500; }

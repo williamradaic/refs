@@ -1,0 +1,30 @@
+/* The library sidebar. */
+
+/* A section heading; a click folds it, and while folded it ends with an arrow. */
+#side .label { display: flex; align-items: center; gap: 8px; height: 24px; margin: 8px 0 0; padding: 0 8px; cursor: pointer; user-select: none; }
+#side .label:first-child { margin-top: 3px; }
+#side .label .heading { flex: 1; margin: 0; }
+#side .label .tw { display: inline-flex; color: var(--dim); }
+#side .label .plus { width: 20px; height: 20px; margin: 0 -4px 0 4px; border-radius: 4px; }
+#side { padding-bottom: 12px; }
+
+.nav { display: flex; justify-content: flex-start; align-items: center; gap: 8px; height: 24px; padding: 0 8px; border: 0; border-radius: 5px;
+       cursor: default; white-space: nowrap; color: var(--fg); }
+.nav > span:not(.n) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nav .ni { display: grid; place-items: center; width: 14px; flex: none; color: var(--dim); }
+.nav .n, .nav.on .n { font: 12px/16px var(--mono); color: var(--dim); }
+.nav:hover { background: var(--soft); }
+.nav.on { background: var(--side); color: var(--fg); font-weight: 600; }
+.nav.on .ni { color: var(--fg); }
+.nav.sub { padding-left: 30px; }
+.nav.more { color: var(--dim); }
+.nav.hid { opacity: 1; color: var(--dim); }
+.nav.dragged { opacity: .5; }
+.nav.drop-before { box-shadow: inset 0 2px 0 var(--ink); }
+.nav.drop-after { box-shadow: inset 0 -2px 0 var(--ink); }
+.nav.ctxon, .label.ctxon { box-shadow: inset 0 0 0 1px var(--edge); }
+/* A term, over its courses. */
+#side .group { height: 20px; padding: 0 8px; font: 12px/20px var(--mono); color: var(--dim); }
+
+/* The chosen row already shows where you are; it is never reached with Tab. */
+#side .nav:focus-visible { outline: 0; }

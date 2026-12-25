@@ -1,0 +1,118 @@
+/* The settings window (js/settings.js): sections on the left, one at a time on
+   the right. The window itself, buttons, fields, chips and .seg are shared (controls.css). */
+
+dialog.settings-window { width: min(760px, calc(100vw - 32px)); height: min(540px, calc(100vh - 32px)); top: 0; margin: auto; }
+dialog.settings-window[open] { flex-direction: row; top: min(0px, max(-8vh, calc((540px - 100vh) / 2 + 16px))); }
+.set-wait { margin: auto; color: var(--dim); }
+
+.set-nav {
+  flex: none; width: 180px; box-sizing: border-box; padding: 20px 8px; overflow-y: auto;
+  background: var(--ground); border-right: 1px solid var(--line);
+}
+.set-name { padding: 0 8px; font: 700 13px/24px var(--mono); }
+.set-nav h2 {
+  margin: 12px 0 4px; padding: 0 8px; color: var(--dim);
+  font: 500 10.5px/18px var(--mono); letter-spacing: .09em; text-transform: uppercase;
+}
+.set-nav button {
+  display: block; width: 100%; padding: 0 8px; border: 0; border-radius: 6px;
+  text-align: left; font: 500 13px/24px var(--sans); color: var(--fg); background: none;
+}
+.set-nav button:hover { background: color-mix(in srgb, var(--side) 55%, transparent); }
+.set-nav button[aria-current] { background: var(--side); }
+
+.set-main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.set-esc {
+  position: absolute; top: 20px; right: 20px; z-index: 1; padding: 0 8px;
+  font: 500 11px/22px var(--mono); color: var(--dim);
+  background: var(--panel); border: 1px solid var(--edge); border-radius: 5px;
+}
+.set-esc:hover { color: var(--fg); }
+.set-head { flex: none; padding: 20px 80px 8px 20px; }
+.set-head h1 { margin: 0; font: 600 16px/24px var(--sans); }
+.set-head p { margin: 0; color: var(--dim); }
+.set-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 20px 4px; }
+.set-body:focus-visible { outline: none; }          /* it takes the focus only so the keyboard can scroll it */
+.set-body > .set-bad { margin: 0 0 16px; }
+
+.set-row { display: grid; grid-template-columns: 128px minmax(0, 1fr); column-gap: 12px; margin: 0 0 16px; }
+.set-label { padding: 5px 0; text-align: right; font-weight: 500; line-height: 16px; }
+.set-edit { min-width: 0; display: grid; gap: 4px; justify-items: stretch; align-content: start; }
+.set-edit > .seg { justify-self: start; max-width: 100%; }
+.set-edit .seg > button { padding: 0 12px; }
+.settings-window .btn { padding: 0 12px; }
+.settings-window .btn.plain { background: none; border-color: transparent; box-shadow: none; }
+.settings-window .btn.plain:hover { background: var(--soft); }
+.set-rule { height: 1px; margin: 0 0 16px; border: 0; background: var(--line); }
+.set-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; min-height: 26px; }
+.set-line .field { flex: 1 1 160px; min-width: 0; }
+.set-line .field.set-num { flex: none; width: 84px; }
+.set-unit { font: 12px/16px var(--mono); margin-right: -2px; }
+.set-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.set-edit p { margin: 0; }
+.set-help, .set-help p { color: var(--dim); font-size: 12px; line-height: 16px; text-wrap: pretty; }
+.set-help a { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+.set-dim { color: var(--dim); }
+.set-bad { color: var(--bad); font-size: 12px; line-height: 16px; }
+.set-warn { color: var(--warn); font-size: 12px; line-height: 16px; }
+.set-ok { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
+
+.set-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.set-chips .tagchip { padding: 1px 9px; border-radius: 5px; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+.set-chips .tagchip.fixed { color: var(--dim); }
+
+.set-select { position: relative; display: block; min-width: 0; }
+.set-select select { width: 100%; padding-right: 28px; font: 13px/1 var(--sans); appearance: none; -webkit-appearance: none; }
+.set-select::after {
+  content: "▾"; position: absolute; right: 11px; top: 0;
+  font: 11px/26px var(--mono); color: var(--dim); pointer-events: none;
+}
+
+.set-ticks { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; padding: 3px 0; }
+.set-found { display: grid; gap: 2px; }
+.set-tick { display: flex; align-items: center; gap: 7px; min-height: 20px; line-height: 20px; }
+.set-tick.off { color: var(--dim); }
+
+/* The palette cards: `.mini` carries its own data-theme and data-mode, so the
+   colors inside it are that palette's. */
+.set-palettes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.set-palettes button {
+  padding: 5px; border: 0; border-radius: 9px; background: none; color: var(--fg);
+  font: 500 12.5px/20px var(--sans); text-align: left; box-shadow: 0 0 0 1px var(--line);
+}
+.set-palettes button:hover { box-shadow: 0 0 0 1px var(--edge); }
+.set-palettes button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--fg); }
+.mini {
+  display: flex; gap: 5px; height: 60px; box-sizing: border-box; margin-bottom: 3px; padding: 6px;
+  border-radius: 5px; background: var(--ground);
+}
+.mini i { display: block; height: 3px; border-radius: 2px; background: var(--dim); opacity: .6; }
+.mini-side { width: 28px; display: grid; gap: 4px; align-content: start; padding-top: 3px; }
+.mini-list, .mini-more { border: 1px solid var(--line); border-radius: 3px; background: var(--panel); }
+.mini-list { flex: 1; overflow: hidden; padding-top: 2px; }
+.mini-list i { margin: 3px 5px 6px; }
+.mini-list b { display: block; height: 9px; margin: -3px 0 0; padding-top: 3px; box-sizing: border-box; background: var(--sel); }
+.mini-list b i { margin-top: 0; background: var(--selfg); opacity: 1; }
+.mini-list b + i { margin-top: 3px; }
+.mini-more { width: 40px; box-sizing: border-box; padding: 5px; }
+.mini-more u { display: block; width: 22px; height: 8px; border-radius: 2px; background: var(--ink); }
+
+.set-foot {
+  flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 20px;
+  border-top: 1px solid var(--line); background: var(--ground);
+}
+.set-foot[hidden] { display: none; }
+.set-count { flex: 1; color: var(--dim); }
+
+@media (max-width: 640px) {
+  dialog.settings-window[open] { flex-direction: column; }
+  .set-nav { width: 100%; display: flex; flex-wrap: wrap; gap: 0 2px; padding: 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .set-nav h2 { display: none; }
+  .set-name { width: 100%; }
+  .set-nav button { width: auto; }
+  .set-main { min-height: 0; }
+}
+@media (max-width: 480px) {
+  .set-row { grid-template-columns: minmax(0, 1fr); }
+  .set-label { text-align: left; }
+}

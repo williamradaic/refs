@@ -1,0 +1,97 @@
+/* The details panel. */
+
+#detail { line-height: 20px; overflow-wrap: anywhere; }
+#detail h1 { margin: 0 0 8px; font: 600 18px/24px var(--sans); text-wrap: balance; }
+#detail h1.file { font: 500 14px/24px var(--mono); }
+#detail p { margin: 0; text-wrap: pretty; }
+#detail .dim { color: var(--dim); }
+#detail a:not(.btn):hover { text-decoration: underline; text-underline-offset: 2px; }
+#detail .pre { white-space: pre-wrap; }
+#detail .warn { color: var(--warn); }
+#detail .space { flex: 1; }
+#detail .none { padding-top: 40px; text-align: center; }
+.openline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 8px; }
+
+/* --- tabs --- */
+.dtabs { margin: 12px 0; }
+.dpanel { display: none; }
+.dpanel.on { display: grid; gap: 16px; }
+.dpanel > :empty, .dpanel > .none:not(:has(#appendix-form:not([hidden]))) { display: none; }
+.dpanel .heading { display: flex; align-items: center; }
+.heading .plus { width: 20px; height: 20px; margin: -2px -4px -2px auto; border-radius: 4px; }
+
+/* --- facts --- a name, then what it is */
+.facts { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.facts dt { color: var(--dim); }
+.facts dd { margin: 0; font: 12px/20px var(--mono); }
+.facts dt.mono { font: 12px/20px var(--mono); }
+.filename { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; overflow-wrap: anywhere; }
+.filename:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* --- chips --- × shows over the end of a chip under the pointer */
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.chip { position: relative; display: inline-flex; border: 0; }
+.chip .tagchip { cursor: pointer; }
+.chip .tagchip:hover { background: var(--well); }
+.chip .x { position: absolute; inset: 0 0 0 auto; width: 20px; padding: 0; border: 0; border-radius: 0 4px 4px 0; background: var(--well); color: var(--dim);
+           font: 13px/20px var(--mono); opacity: 0; }
+.chip:hover .x, .chip .x:focus-visible { opacity: 1; }
+.chip .x:hover { color: var(--fg); }
+.tagchip.add { height: 20px; padding: 0 4px; background: none; color: var(--dim); }
+.tagchip.add:hover { background: var(--soft); color: var(--fg); }
+.chips .field { width: 120px; height: 22px; padding: 0 6px; }
+.chips .field[hidden] { display: none; }
+
+/* --- rows of actions --- */
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+#detail p.links { margin-top: 8px; }
+.links .link { color: var(--dim); }
+.links .link:hover { color: var(--fg); }
+
+/* --- something to know, or to decide --- */
+.callout { margin: 12px 0 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); }
+#detail .callout.bad { color: var(--fg); border-color: light-dark(#e0aea3, #6b332c); background: light-dark(#fbe9e4, #3a1f1b); }
+.callout:first-child { margin: 0 0 12px; }
+.callout > .btn { margin-top: 8px; }
+.callout .name { font-weight: 600; }
+.callout.bad .name { color: var(--bad); }
+
+/* --- files --- */
+.filecard { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); }
+.filecard:last-child { margin: 0; }
+#detail .filecard p.links { margin-top: 4px; }
+
+/* --- note --- */
+.notepeek { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; white-space: pre-wrap; text-wrap: pretty; }
+.notebox { display: grid; gap: 8px; }
+textarea.note { display: block; field-sizing: content; min-height: 300px; max-height: 60vh; padding: 8px 10px; line-height: 20px; }
+.notebar { display: flex; align-items: center; gap: 8px; }
+.notebar > span { flex: 1; min-width: 0; }
+
+/* --- highlights --- the bar has the color of the mark in the PDF */
+.hlhead { display: flex; align-items: center; justify-content: space-between; min-height: 26px; margin-bottom: -4px; }
+.hls { display: grid; gap: 12px; }
+.hl { display: grid; grid-template-columns: 32px 3px minmax(0, 1fr); gap: 0 8px; }
+.hl > i { border-radius: 2px; }
+
+/* --- the finished reference --- */
+.citation { margin-top: 8px; }
+pre.bib { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--fg);
+          font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* --- a form in a dialog --- names, then fields */
+.form { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 8px 12px; }
+.form > label { color: var(--dim); }
+.form select.field { justify-self: start; }
+.inline { display: flex; gap: 8px; }
+.inline > .field { flex: 1; }
+#appendix-form { display: grid; gap: 8px; }
+#appendix-form[hidden] { display: none; }
+
+/* --- finding a paper in a dialog --- */
+.hits { display: grid; }
+.hit { display: flex; gap: 12px; min-height: 28px; padding: 4px 8px; border: 0; border-radius: 4px; background: none; text-align: left; font: 13px/20px var(--sans); }
+.hit > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit[aria-selected="true"], .hit:hover { background: var(--mhot); color: var(--mhotfg); }
+.hit[aria-selected="true"] .dim, .hit:hover .dim { color: inherit; }

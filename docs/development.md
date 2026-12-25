@@ -28,6 +28,10 @@ ln -s "$PWD/src/refs/skill" ~/.codex/skills/refs
 
 ## Trying changes without touching your library
 
+`uv run python tests/demo.py` serves a made-up library at `http://127.0.0.1:8765`,
+in a temporary folder with its own settings and Downloads. It is the quickest way
+to look at the page, on Linux too; `--empty` and `--setup` show the other starts.
+
 `.claude/launch.json` defines four local servers:
 
 | Entry | Port | What it serves |
@@ -52,10 +56,11 @@ select the view). Never capture your real library for them.
 | Module | Job |
 |---|---|
 | `config.py` | settings: generic defaults, `~/.config/refs/config.toml`, environment |
-| `settings.py` | the settings page's back end: checks a change, writes it with tomlkit (comments kept) |
+| `settings.py` | the settings window's back end: its sections and settings, checks a change, writes it with tomlkit (comments kept) |
 | `onboarding.py` | first run: library candidates, the folder survey, private-folder and term-rule suggestions |
 | `contexts.py` | folders → course or project (`Layout`: own rules, a preset, a generic rule per watched folder) |
 | `collection.py` | collections (courses, projects): the registry, memberships on works, the collections folders stand for |
+| `looks.py` | the icon and color of each collection: the choices, and what one gets without a choice |
 | `librarybib.py` | `library.bib`, every work with its PDF and collections, rewritten by the watcher's process |
 | `library.py` | the library folder: which copy is the library's, placing a PDF there under its canonical name (journaled) |
 | `shared.py` | collections shared with coauthors: copies in their folders, recorded copies, `collect` (memberships + copies + index) |
@@ -87,7 +92,7 @@ select the view). Never capture your real library for them.
 | `capture.py` | quick add: reading links and identifiers, finding a PDF, the bookmarklet's key |
 | `ask.py` | the model ranks a shortlist when local search is unsure |
 | `doctor.py`, `agents.py`, `service.py`, `keys.py` | `refs doctor` and `uninstall`, the agent skill, the login service, the Keychain |
-| `web/app.py`, `web/static/` | the local server and JSON API; the page (plain HTML, CSS and JavaScript, no build step); `bookmarklet.html` builds the bookmarklet, `capture.html` is the window it opens |
+| `web/app.py`, `web/static/` | the local server and JSON API; the page (plain HTML, CSS and JavaScript, no build step; see [interface.md](interface.md)); `bookmarklet.html` builds the bookmarklet, `capture.html` is the window it opens |
 | `cli.py` | the `refs` command |
 
 ## How it identifies files

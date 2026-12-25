@@ -165,6 +165,16 @@ def destinations(cfg: Config, conn: sqlite3.Connection) -> list[str]:
     return sorted(allowed)
 
 
+def pdfs_under(conn: sqlite3.Connection, folders: list[str]) -> dict[str, int]:
+    """How many PDFs each folder holds, everything inside it included."""
+    counts = dict.fromkeys(folders, 0)
+    for (path,) in conn.execute("SELECT path FROM paths"):
+        for folder in PurePosixPath(path).parents:
+            if (key := str(folder)) in counts:
+                counts[key] += 1
+    return counts
+
+
 def _target(cfg: Config, conn: sqlite3.Connection, rel: str, folder: str) -> tuple[str, Path, Path]:
     """Check that `rel` may be filed into `folder`. Returns (hash, source, target)."""
     file_hash = _hash_of(conn, rel)

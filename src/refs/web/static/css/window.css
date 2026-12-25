@@ -1,0 +1,55 @@
+/* The window: top bar, the three panels and the grips between them, bottom line. */
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: grid; grid-template: 42px minmax(0, 1fr) 34px / minmax(0, 1fr); overflow: hidden;
+  background: var(--ground); color: var(--fg); font: 13px/20px var(--sans);
+}
+button { font: inherit; color: inherit; }
+::selection { background: var(--sel); color: var(--selfg); }
+a { color: inherit; text-decoration: none; }
+svg.ic { display: block; flex: none; }
+
+/* --- top bar --- */
+body > header { position: relative; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; background: none; }
+.brandbox { display: flex; align-items: center; justify-content: space-between; width: var(--side-w, 200px); min-width: 72px; flex: none; padding-left: 8px; }
+.brand { font: 700 15px/24px var(--mono); letter-spacing: 0; color: var(--fg); }
+.brand:hover { color: var(--fg); }
+.icon-btn[hidden] { display: none; }
+.searchbox { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 26px; padding: 0 8px; margin-left: 8px;
+             border-radius: 6px; background: var(--well); color: var(--dim); box-shadow: inset 0 1px 1px var(--inset); }
+.searchbox:focus-within { box-shadow: 0 0 0 1px var(--ink); }
+.searchbox .prompt { display: grid; place-items: center; width: 12px; color: inherit; font: 500 14px/16px var(--mono); }
+#q { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--fg); font: 12px/16px var(--mono); caret-color: var(--fg); }
+#q:focus-visible { outline: 0; }
+.menuwrap { position: relative; }
+.watch { height: 26px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--dim); font: 12px/16px var(--mono); white-space: nowrap; }
+.watch:hover { background: var(--soft); color: var(--fg); }
+
+/* --- panels --- the columns, and what hides, are in panels.css */
+main { position: relative; display: grid; min-height: 0; padding: 0 8px;
+       grid-template-columns: var(--side-w, 200px) 8px minmax(0, 1fr) 8px var(--detail-w, 360px); }
+main > * { min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
+#side { padding: 0; }
+#list, #detail { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--panelsh); }
+#list { outline: 0; }
+#detail { padding: 16px; }
+/* The gap between two panels, with three raised lines in the middle to take hold of. */
+.split { cursor: col-resize; background: none; overflow: hidden !important; touch-action: none; }
+.split::before { content: ""; display: block; position: relative; top: calc(50% - 12px); width: 4px; height: 23px; margin: 0 auto;
+                 background: repeating-linear-gradient(to bottom, var(--grip) 0 1px, var(--griplit) 1px 2px, transparent 2px 4px); }
+.split:hover { background: none; }
+.split:hover::before { filter: brightness(.8); }
+body.dragging { cursor: col-resize; user-select: none; }
+
+/* --- bottom line --- */
+footer { display: flex; justify-content: flex-start; align-items: center; gap: 16px; padding: 0 16px; border: 0; background: none;
+         color: var(--dim); font: 12px/16px var(--sans); white-space: nowrap; overflow: hidden; }
+.keys { display: flex; align-items: center; gap: 16px; }
+.keys > span { display: inline-flex; align-items: center; gap: 4px; }
+footer .count { order: 9; margin-left: auto; color: var(--dim); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .btn, .icon-btn, .seg > button, .row, .nav { transition: background-color 60ms linear; }
+}

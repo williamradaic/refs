@@ -1,7 +1,7 @@
 """The web interface: a small local server and a JSON API.
 
 Run with `refs serve`. It listens on this computer only (127.0.0.1). The page
-itself is three static files in web/static/; everything it shows comes from
+itself is plain files in web/static/ (docs/interface.md); everything it shows comes from
 the endpoints below, which reuse the same index and work files as the CLI.
 """
 
@@ -21,16 +21,17 @@ import sys
 import threading
 import time
 from contextlib import asynccontextmanager, closing
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Body, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .. import (access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads,
-                highlights, inbox, index, ingest, keys, library, notes, notices, onboarding, organize, providers, reading, records, rename, resolve,
+from .. import (about, access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads,
+                highlights, inbox, index, ingest, keys, library, looks, notes, notices, onboarding, organize, providers, reading, records, rename, resolve,
                 ris, settings, shared, subjects, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
@@ -115,7 +116,7 @@ def create_app(watch: bool = False) -> FastAPI:
     async def revalidate(request, call_next):
         response = await call_next(request)
         if request.url.path == "/" or request.url.path.startswith("/static/") \
-                or request.url.path == "/bookmarklet":
+                or request.url.path in {"/bookmarklet", "/capture"}:
             response.headers["Cache-Control"] = "no-cache"
         return response
 
@@ -168,7 +169,8 @@ def create_app(watch: bool = False) -> FastAPI:
                     last = f"{type(error).__name__}: {error}"
                     failed.append(f"{Path(one).name}: {last}")
             if len(things) == 1:
-                jobs[job_id].update(state="failed" if failed else "done", message=last)
+                jobs[job_id].update(state="failed" if failed else "done", message=last,
+                                    work=None if failed or appendix_of else added_work(last))
             else:
                 summary = f"read {len(things) - len(failed)} of {len(things)} PDFs"
                 jobs[job_id].update(state="failed" if len(failed) == len(things) else "done",
@@ -177,6 +179,21 @@ def create_app(watch: bool = False) -> FastAPI:
 
         threading.Thread(target=run, daemon=True).start()
         return {"job": job_id}
+
+    def added_work(output: str) -> dict | None:
+        """The paper `refs add` says it added (its second line names the
+        citekey), so the page can call it by its name and show it."""
+        found = re.match(r"[^\n]*\n  (?:.*   )?@(\S+)", output)
+        work = found and next((w for w in works.load_all_readonly(cfg).values()
+                               if w.get("citekey") == found[1]), None)
+        if not work or "meta" not in work:
+            return None
+        meta = work["meta"]
+        surnames = [a["family"] for a in meta.get("authors") or [] if a.get("family")]
+        who = surnames[0] + (" et al." if len(surnames) > 2 else f" and {surnames[1]}" if len(surnames) == 2 else "") \
+            if surnames else (meta.get("title") or work["citekey"])
+        return {"id": work["id"], "label": f"{who} ({meta['year']})" if meta.get("year") else who,
+                "has_pdf": bool(work.get("files")), "review": meta.get("status") == "needs-review"}
 
     def db():
         return closing(index.connect(cfg))
@@ -392,20 +409,34 @@ def create_app(watch: bool = False) -> FastAPI:
 
     # --- pages -------------------------------------------------------------------
 
+    def page(name: str) -> HTMLResponse:
+        """One of refs' pages, with the look chosen in settings written on its
+        <html> tag, so it is drawn right from the start (prefs.js changes it)."""
+        look = (f'data-theme="{cfg.theme}" data-mode="{cfg.mode}" '
+                f'data-helper="{"on" if cfg.helper else "off"}" data-cite-style="{cfg.cite_style}"')
+        text = (STATIC / name).read_text(encoding="utf-8")
+        return HTMLResponse(re.sub(r'<html lang="en"[^>]*>', f'<html lang="en" {look}>', text, count=1))
+
     @app.get("/")
-    def home() -> FileResponse:
-        return FileResponse(STATIC / "index.html")
+    def home() -> HTMLResponse:
+        return page("index.html")
 
     @app.get("/bookmarklet")
-    def bookmarklet() -> FileResponse:
+    def bookmarklet() -> HTMLResponse:
         """A page with the "+ refs" bookmarklet to drag to the bookmarks bar."""
-        return FileResponse(STATIC / "bookmarklet.html")
+        return page("bookmarklet.html")
 
     @app.get("/capture")
-    def capture_page() -> FileResponse:
+    def capture_page() -> HTMLResponse:
         """The small window the bookmarklet opens: it receives the paper from
         the page and follows the add."""
-        return FileResponse(STATIC / "capture.html")
+        return page("capture.html")
+
+    @app.get("/api/about")
+    def about_refs() -> dict:
+        """The About window: the version, the papers, and how far you have read."""
+        with db() as conn:
+            return about.numbers(cfg, conn)
 
     @app.get("/api/bookmarklet")
     def bookmarklet_token() -> dict:
@@ -731,6 +762,16 @@ def create_app(watch: bool = False) -> FastAPI:
             reading.set_queued(found, on, note=note, for_collection=for_collection, priority=priority)
         return save_reading(found)
 
+    def queue_known(path: str) -> None:
+        """A PDF refs already has, added again for the queue."""
+        with db() as conn:
+            row = conn.execute("SELECT f.work_id FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path=?",
+                               (path,)).fetchone()
+        found = works.load_one(cfg, row["work_id"]) if row and row["work_id"] else None
+        if found is not None and not found["user"].get("queued"):
+            reading.set_queued(found, True)
+            save_reading(found)
+
     def save_reading(found: dict) -> dict:
         """Write a work's read status or queue change, and copy it into the
         index so `read:` and `queued:` searches see it (no rescan needed)."""
@@ -846,7 +887,8 @@ def create_app(watch: bool = False) -> FastAPI:
         guard(x_refs)
         try:
             name = existing(name)
-            count = collection.delete(cfg, name)
+            with db() as conn:
+                count = collection.delete(cfg, name, conn)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
         with db() as conn:
@@ -863,6 +905,8 @@ def create_app(watch: bool = False) -> FastAPI:
                         shared: bool = Body(default=False, embed=True),
                         bib_file: str | None = Body(default=None, embed=True),
                         make_folder: bool = Body(default=False, embed=True),
+                        icon: str | None = Body(default=None, embed=True),
+                        color: str | None = Body(default=None, embed=True),
                         x_refs: str | None = Header(default=None)) -> dict:
         """A new collection (or new details for one): `refs project new` on the page."""
         guard(x_refs)
@@ -881,8 +925,11 @@ def create_app(watch: bool = False) -> FastAPI:
                 # watched folders, a place refs may write. Made before the
                 # collection is saved, so a refused folder saves nothing.
                 folder = organize.make_folder(cfg, folder, anywhere=shared)
+            with db() as conn:                 # the others keep their colors
+                collection.settle_looks(cfg, conn)
             entry = collection.register(cfg, name, kind=kind, term=term or "", folder=folder,
-                                        shared=shared, bib_file=(bib_file or "").strip())
+                                        shared=shared, bib_file=(bib_file or "").strip(),
+                                        icon=icon, color=color)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
         except organize.Refused as error:
@@ -891,6 +938,32 @@ def create_app(watch: bool = False) -> FastAPI:
         collections_moved()                    # a shared folder is watched from now on
         watched = bool(entry["folder"]) and cfg.is_watched(entry["folder"])
         return {"name": name, "entry": entry, "watched": watched}
+
+    @app.get("/api/collections/default-look")
+    def collections_default_look(name: str = "", kind: str = "project") -> dict:
+        """The icon and color a new project or course would get, for the
+        window that makes one."""
+        with db() as conn:
+            rows = [c | {"icon": c["icon_chosen"] and c["icon"], "color": c["color_chosen"] and c["color"]}
+                    for c in collection.listing(cfg, conn)]
+        new = {"name": name.replace("/", "-") or "new", "kind": kind, "created_at": None}
+        icon, color = looks.deal([c for c in rows if c["name"] != new["name"]] + [new])[new["name"]]
+        return {"icon": icon, "color": color}
+
+    @app.post("/api/collections/look")
+    def collections_look(name: str = Body(embed=True), icon: str | None = Body(default=None, embed=True),
+                         color: str | None = Body(default=None, embed=True),
+                         x_refs: str | None = Header(default=None)) -> dict:
+        """Give a project or course an icon, a color, or both (looks.py).
+        "" goes back to the default; one left out stays as it is."""
+        guard(x_refs)
+        try:
+            name = existing(name)
+            with db() as conn:
+                icon, color = collection.set_look(cfg, name, conn, icon=icon, color=color)
+        except collection.Invalid as error:
+            raise HTTPException(400, str(error))
+        return {"name": name, "icon": icon, "color": color}
 
     @app.post("/api/collections/arrange")
     def collections_arrange(names: list[str] = Body(embed=True), reset: bool = Body(default=False, embed=True),
@@ -948,7 +1021,8 @@ def create_app(watch: bool = False) -> FastAPI:
             with db() as conn:
                 if any(collection.matches(c["name"], new) for c in collection.listing(cfg, conn)):
                     raise collection.Invalid(f"#{new} exists already")
-            count = collection.rename(cfg, old, new)
+            with db() as conn:
+                count = collection.rename(cfg, old, new, conn)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
         with db() as conn:
@@ -1395,7 +1469,8 @@ def create_app(watch: bool = False) -> FastAPI:
     def folders() -> dict:
         """Where a PDF can be filed (for the "file to…" picker)."""
         with db() as conn:
-            return {"folders": organize.destinations(cfg, conn)}
+            found = organize.destinations(cfg, conn)
+            return {"folders": found, "pdfs": organize.pdfs_under(conn, found)}
 
     @app.post("/api/move")
     def move(path: str = Body(embed=True), folder: str = Body(embed=True),
@@ -1562,6 +1637,35 @@ def create_app(watch: bool = False) -> FastAPI:
                         scanner.scan(new_cfg, bg_conn)
             threading.Thread(target=_scan_bg, daemon=True).start()
 
+    def use_look(new_cfg: config.Config) -> None:
+        """Use new settings that only the page has a use for. Nothing else in
+        the file is taken up, because the folders are not scanned again."""
+        nonlocal cfg
+        cfg = replace(cfg, **settings.page_only(new_cfg))
+
+    @app.post("/api/preferences")
+    def save_preferences(changes: dict = Body(embed=True), only_unset: bool = Body(default=False, embed=True),
+                         x_refs: str | None = Header(default=None)):
+        """Save how the page looks and copies (config.PAGE_ONLY), as soon as it
+        is changed. `only_unset`: what the browser remembered before these were
+        settings, which never replaces a choice already in config.toml."""
+        guard(x_refs)
+        if other := set(changes) - set(config.PAGE_ONLY):
+            return JSONResponse({"error": f"{min(other)} is saved with the other settings"}, status_code=400)
+        try:
+            use_look(settings.save(changes, only_unset=only_unset))
+        except settings.SettingError as error:
+            return JSONResponse({"error": str(error), "key": error.key}, status_code=400)
+        return settings.page_only(cfg)
+
+    @app.post("/api/settings/file")
+    def open_settings_file(reveal: bool = Body(default=False, embed=True),
+                           x_refs: str | None = Header(default=None)) -> dict:
+        """Open config.toml in the Mac's text editor, or show it in Finder."""
+        guard(x_refs)
+        subprocess.run(["open", "-R" if reveal else "-t", str(settings.ensure_file())])
+        return {"ok": True}
+
     @app.get("/api/settings")
     def get_settings():
         """The settings page: config.toml as refs reads it now, field by field."""
@@ -1600,7 +1704,10 @@ def create_app(watch: bool = False) -> FastAPI:
         if zotero_import and first_run and config.not_set_up(new_cfg) is None:
             zotero.request(new_cfg, Path(zotero_import["folder"]).expanduser(),
                            copy_pdfs=bool(zotero_import.get("copy_pdfs", True)))
-        apply_settings(new_cfg)
+        if set(changes) <= set(config.PAGE_ONLY):
+            use_look(new_cfg)
+        else:
+            apply_settings(new_cfg)
         if approve_reads and watcher is not None:
             watcher.approve()
         return settings.current(new_cfg)
@@ -1643,8 +1750,11 @@ def create_app(watch: bool = False) -> FastAPI:
         `library`: the library folder chosen on the first-run page, not saved yet."""
         guard(x_refs)
         root = Path(library).expanduser().resolve() if library else cfg.dropbox_root
+        if kind == "bib":                          # a file, wherever it is on this Mac
+            chosen = settings.choose_bib(prompt, root)
+            return {"path": config.short_home(chosen) if chosen else None}
         start = cfg.notes_folder.parent if kind == "notes" and cfg.notes_folder \
-            else Path.home() if kind in {"notes", "library", "zotero"} else root
+            else Path.home() if kind in {"notes", "library", "zotero", "local"} else root
         chosen = settings.choose_folder(prompt, start)
         if chosen is None:
             return {"path": None}
@@ -1654,7 +1764,8 @@ def create_app(watch: bool = False) -> FastAPI:
                 return {"path": str(chosen.resolve().relative_to(root))}
             except ValueError:
                 return {"path": None, "error": f"{chosen} is not inside the library folder"}
-        return {"path": str(settings.notes_folder_in(chosen) if kind == "notes" else chosen)}
+        path = settings.notes_folder_in(chosen) if kind == "notes" else chosen
+        return {"path": str(path), "short": config.short_home(path)}
 
     # --- first run (onboarding.py); the answers are saved through /api/settings ------------
 
@@ -2102,11 +2213,12 @@ def create_app(watch: bool = False) -> FastAPI:
 
     @app.post("/api/upload")
     async def upload(request: Request, name: str = "upload.pdf", to: str = "", appendix_of: str = "",
-                     x_refs: str | None = Header(default=None)) -> dict:
+                     queue: bool = False, x_refs: str | None = Header(default=None)) -> dict:
         """A PDF dropped on the page: save it into the dump, then add it like any
         other. `to`: collections to put it in, comma-separated (the one the
-        page shows, when you drop it there). `appendix_of`: a work id, when it is
-        dropped on that paper's appendices."""
+        page shows, when you drop it there). `queue`: put it on the reading
+        queue too. `appendix_of`: a work id, when it is dropped on that
+        paper's appendices."""
         guard(x_refs)
         if appendix_of and works.load_one(cfg, appendix_of) is None:
             raise HTTPException(404, "that paper is no longer in refs")
@@ -2123,9 +2235,11 @@ def create_app(watch: bool = False) -> FastAPI:
             return start_add(str(cfg.absolute(known["path"])), Path(known["path"]).name, appendix_of=appendix_of)
         if known is not None and known["status"] is None:
             # On disk, but never identified (an earlier attempt was interrupted).
-            return start_add(str(cfg.absolute(known["path"])), Path(known["path"]).name, collections=names)
+            return start_add(str(cfg.absolute(known["path"])), Path(known["path"]).name, queue, collections=names)
         if known is not None:
             used = collect_known([known["path"]], names)
+            if queue:
+                queue_known(known["path"])
             return {"ok": True, "message": f"Already in the library: {known['path']}"
                                           + (f"; now in {', '.join('#' + n for n in used)}" if used else "")}
         # Keep the dropped file's name, minus anything unsafe in a file name.
@@ -2138,7 +2252,7 @@ def create_app(watch: bool = False) -> FastAPI:
             target = target.with_name(f"{Path(safe).stem}-{number}.pdf")
             number += 1
         target.write_bytes(body)
-        return start_add(str(target), target.name, collections=names, appendix_of=appendix_of or None)
+        return start_add(str(target), target.name, queue, collections=names, appendix_of=appendix_of or None)
 
     # --- published updates (updates.py) & batch import (batch.py) ----------------------
 

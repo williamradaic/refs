@@ -1,0 +1,115 @@
+/* The shared controls: buttons, choices, fields, chips, keys, progress, and the surfaces they
+   sit on. Use these classes; a file for one screen should only place things. */
+
+/* --- buttons ---
+   <button class="btn">Add paper… <kbd>a</kbd></button>   and .main (one per screen), .danger, .icon
+   <span class="btn-split"><button class="btn">…</button><button class="btn">⌄</button></span>
+   <div class="btn-group"><button>Citation</button><button>BibTeX</button></div>  */
+.btn, .btn-group {
+  box-sizing: border-box; height: 26px; border: 1px solid var(--edge); border-radius: 6px;
+  background: linear-gradient(var(--key1), var(--key2)); color: var(--fg);
+  box-shadow: inset 0 1px 0 var(--keyhi), inset 0 -1px 0 var(--keylo), 0 1px 1px var(--shade);
+  font: 500 13px/16px var(--sans); white-space: nowrap;
+}
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 9px;
+       cursor: default; text-decoration: none; flex: none; }
+.btn:hover { background: var(--keyhot); text-decoration: none; }
+.btn:active, .btn[aria-expanded="true"] { background: var(--keyhot); box-shadow: inset 0 1px 3px rgba(0, 0, 0, .28); }
+.btn > kbd { font: 11px/16px var(--mono); color: inherit; border: 0; padding: 0; margin: 0; background: none; }
+.btn.main, .btn.danger {
+  background: var(--ink); border-color: var(--inkedge); color: var(--onink);
+  box-shadow: inset 0 1px 0 var(--gloss), inset 0 -1px 0 rgba(0, 0, 0, .13), 0 1px 1px var(--shade);
+}
+.btn.danger { background: var(--dangerbg); border-color: var(--dangerbg); color: var(--dangerfg); }
+.btn.main:hover, .btn.danger:hover { filter: brightness(1.05); }
+.btn:is(.main, .danger):active { box-shadow: inset 0 1px 3px rgba(0, 0, 0, .28); }
+.btn:disabled, .btn-group > :disabled { opacity: .45; pointer-events: none; }
+.btn-split { display: inline-flex; flex: none; }
+.btn-split > .btn:first-child { border-radius: 6px 0 0 6px; }
+.btn-split > .btn:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; padding: 0 7px; }
+.btn-group { display: inline-flex; overflow: hidden; flex: none; }
+.btn-group > button { border: 0; background: none; color: inherit; font: inherit; padding: 0 8px; }
+.btn-group > button + button { border-left: 1px solid var(--edge); }
+.btn-group > button:hover { background: var(--keyhot); }
+/* A button that is only an icon (top bar, section headings). */
+.icon-btn { display: grid; place-items: center; width: 26px; height: 26px; flex: none; padding: 0;
+            border: 0; border-radius: 5px; background: none; color: var(--dim); }
+.icon-btn:hover { background: var(--soft); color: var(--fg); }
+/* An action inside running text. */
+.link { border: 0; padding: 0; background: none; font: inherit; color: var(--fg);
+        text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 2px; cursor: pointer; }
+.link:hover { text-decoration-color: currentColor; }
+:is(button, a, summary, [tabindex]):focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
+
+/* --- choices ---
+   <div class="seg" role="group"><button aria-pressed="true">Reading</button>…</div>
+   <div class="tabs" role="tablist"><button role="tab" aria-selected="true">Overview</button>…</div>
+   <label class="check"><input type="checkbox"> <span>Put it on the queue</span></label>  */
+.seg { display: flex; gap: 2px; padding: 2px; border-radius: 6px; background: var(--well);
+       box-shadow: inset 0 1px 1px var(--inset); }
+.seg > button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px; height: 22px;
+                padding: 0 8px; border: 0; border-radius: 4px; background: none; color: var(--dim);
+                font: 500 12.5px/16px var(--sans); white-space: nowrap; }
+.seg > button:hover { color: var(--fg); }
+.seg > button[aria-pressed="true"] { background: var(--key); color: var(--fg); box-shadow: 0 1px 1px var(--shade); }
+.tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--line); }
+.tabs > button { height: 32px; padding: 0; margin-bottom: -1px; border: 0; border-bottom: 1.5px solid transparent;
+                 background: none; color: var(--dim); font: 500 13px/16px var(--sans); white-space: nowrap; }
+.tabs > button:hover { color: var(--fg); }
+.tabs > button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--fg); }
+.check { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; }
+:is(input[type="checkbox"], input[type="radio"]) { width: 14px; height: 14px; margin: 0; flex: none; align-self: center; accent-color: var(--ink); }
+
+/* --- fields --- <input class="field">, <select class="field">, <textarea class="field">
+   .field.text is for prose; without it a field is mono, for names, links and numbers. */
+.field { box-sizing: border-box; width: 100%; min-width: 0; height: 28px; padding: 0 9px; border-radius: 6px;
+         border: 1px solid var(--edge); background: var(--panel); color: var(--fg); font: 12px/16px var(--mono);
+         box-shadow: inset 0 1px 1px var(--inset); outline: 0; }
+.field.text { font: 13px/20px var(--sans); }
+textarea.field { height: auto; padding: 8px 9px; line-height: 20px; resize: vertical; }
+select.field { width: auto; font: 500 13px/16px var(--sans); }
+.field:focus, .field:focus-within { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.field[aria-invalid="true"] { border-color: var(--bad); }
+.field:disabled { color: var(--dim); }
+::placeholder { color: var(--dim); opacity: 1; }
+/* A field that holds chips as well as a text box. */
+.field.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; height: auto; min-height: 28px; padding: 2px 4px; }
+.field.chips > input { flex: 1; min-width: 100px; border: 0; outline: 0; background: none; color: inherit; font: inherit; }
+
+/* --- small pieces --- */
+.tagchip { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px; border: 0; border-radius: 4px;
+           background: var(--soft); color: var(--fg); font: 12px/20px var(--mono); text-decoration: none; }
+.tagchip > button { border: 0; padding: 0 3px; margin-right: -4px; background: none; color: var(--dim); font: inherit; }
+.tagchip > button:hover { color: var(--fg); }
+kbd { font: 500 10.5px/14px var(--mono); color: var(--dim); border: 1px solid var(--edge); border-radius: 3px; padding: 0 4px; }
+.heading { margin: 0 0 4px; font: 500 10.5px/16px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+.mono { font: 12px/20px var(--mono); }
+.dim { color: var(--dim); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--panelsh); }
+
+/* --- progress --- <div class="progress" role="progressbar"><span style="width: 37%"></span></div>
+   .busy: how far is not known. .still: no moving stripes (the few-pixel bar of a project). */
+.progress { height: 8px; border-radius: 4px; overflow: hidden; background: var(--well); box-shadow: inset 0 1px 1px var(--inset); }
+.progress > span { display: block; position: relative; height: 100%; border-radius: 4px; overflow: hidden; background: var(--ink);
+                   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -1px 0 rgba(0, 0, 0, .1); transition: width .6s; }
+.progress.busy > span { width: 100% !important; }
+.progress:not(.still) > span::after { content: ""; position: absolute; inset: 0 0 0 -24px;
+  background: repeating-linear-gradient(-60deg, transparent 0 4px, rgba(255, 255, 255, .2) 5px 9px, transparent 10px 10.392px); }
+@media (prefers-reduced-motion: no-preference) {
+  .progress:not(.still) > span::after { animation: progress-roll 1.8s linear infinite; }
+}
+@keyframes progress-roll { to { transform: translateX(12px); } }
+
+/* --- surfaces that float --- .pop is a menu or a small panel; a dialog is js/dialog.js. */
+.pop { box-sizing: border-box; padding: 4px; border: 1px solid var(--edge); border-radius: 8px; background: var(--mbg); color: var(--fg);
+       box-shadow: inset 0 1px 0 var(--mhi), inset 0 -1px 0 var(--mlo), var(--popsh); }
+dialog.dialog { box-sizing: border-box; width: min(var(--dialog-w, 480px), calc(100vw - 32px)); max-height: calc(100vh - 32px);
+                margin: auto; top: -8vh; padding: 0; border: 1px solid var(--edge); border-radius: 10px;
+                background: var(--panel); color: var(--fg); font: 13px/20px var(--sans); box-shadow: var(--popsh); }
+dialog.dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+dialog.dialog::backdrop { background: var(--veil); }
+.dialog-body { display: grid; gap: 12px; align-content: start; padding: 20px; overflow: auto; }
+.dialog-body > p { margin: 0; text-wrap: pretty; }
+.dialog-title { margin: 0; font: 600 16px/24px var(--sans); }
+.dialog-foot { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); flex: none; }
+.dialog-foot > .space { flex: 1; }

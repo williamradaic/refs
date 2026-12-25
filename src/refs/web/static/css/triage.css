@@ -1,0 +1,43 @@
+/* Triage, Downloads, the Inbox and "Published since": things to decide on. */
+
+/* --- rows --- a tick, what kind it is, the paper or file, and what refs says of it */
+.row.tri, .row.pick { grid-template-columns: 24px 112px minmax(0, 1fr) minmax(0, 1fr); padding: 0 4px; }
+.row > .tick { display: grid; place-items: center; height: 24px; padding: 0; color: var(--fg); font-weight: 700; }
+.row > .kind { padding: 0 8px 0 0; }
+.kind::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 1.5px; background: var(--dim); vertical-align: 1px; }
+.k-review::before, .k-unreadable::before { background: var(--bad); }
+.k-copies::before, .k-maybe::before { background: var(--warn); }
+.k-rename::before, .k-paper::before { background: var(--ink); }
+.row > .su { padding-left: 0; font: 13px/24px var(--sans); color: var(--fg); }
+.row.tri.sel > .su { font-weight: 600; }
+.listtop + .topic, .topic:has(+ .row.tri, + .row.pick) { padding-bottom: 4px; }
+.topic.folder { letter-spacing: 0; text-transform: none; font-size: 12px; }
+.topic > .link { margin-left: 8px; font: 12px/16px var(--sans); letter-spacing: 0; text-transform: none; }
+.row .link { font: 12px/20px var(--sans); }
+.row > .pr > .link { margin-left: 12px; }
+.row.pick { grid-template-columns: 24px 104px minmax(0, 1.4fr) minmax(0, 1fr) max-content 64px; }
+.row.pick > .to { grid-column: 5 / 7; text-align: right; }
+.row.pick > .to .chip { font-size: inherit; }
+.row.pick > .link { grid-column: 7; margin: 0 8px; }
+.row.pick:has(> .link) { grid-template-columns: 24px 104px minmax(0, 1.4fr) minmax(0, 1fr) max-content 64px max-content; }
+.row > .size, .row > .day { text-align: right; }
+.row.pick.off > .su { color: var(--dim); }
+.kept > summary { cursor: default; list-style-position: inside; }
+
+/* --- the panel --- */
+#detail .place { margin-bottom: 4px; color: var(--dim); font: 12px/20px var(--mono); }
+.tripanel > section, .choices, .takein > section { margin-top: 16px; }
+#detail .takein > p:last-child { margin-top: 16px; }
+.takein .field, .takein .picker:not(:empty) { margin-top: 8px; }
+.takein .heading + .field { margin-top: 0; }
+#detail b.ok { color: var(--ok); }
+#detail b.bad { color: var(--bad); }
+#detail b.warn { color: var(--warn); }
+.choices > .btn { display: flex; justify-content: flex-start; gap: 8px; width: 100%; min-height: 30px; margin-bottom: 8px; }
+.choices > .btn > kbd { width: 8px; margin: 0; text-align: center; }
+.choices > .btn > .end { margin-left: auto; width: auto; }
+#detail .choices > p { margin-top: 8px; }
+
+/* --- published since --- */
+.update { padding: 12px; border-bottom: 1px solid var(--line); }
+.update h2 { margin: 0 0 4px; font: 600 13px/20px var(--sans); text-wrap: pretty; }

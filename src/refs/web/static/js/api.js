@@ -1,5 +1,9 @@
 // Shared DOM, HTTP, formatting and clipboard helpers for refs.
 
+import { say, sayBad } from "./messages.js";
+
+export { say, sayBad };    // most files get it from here, with the rest
+
 export const $ = (id) => document.getElementById(id);
 
 export const esc = (text) => String(text ?? "").replace(/[&<>"]/g,
@@ -38,15 +42,6 @@ export async function post(url, body) {
   return response.json();
 }
 
-let sayTimer = null;
-export function say(text, ms = 4000) {
-  const el = $("message");
-  if (!el) return;
-  el.textContent = text;
-  clearTimeout(sayTimer);
-  if (ms) sayTimer = setTimeout(() => (el.textContent = ""), ms);
-}
-
 export async function copyText(text, message) {
   try {
     if (typeof text !== "string" && window.ClipboardItem) {
@@ -55,9 +50,9 @@ export async function copyText(text, message) {
     } else {
       await navigator.clipboard.writeText(await text);
     }
-    say(typeof message === "function" ? message(await text) : message ?? "copied");
+    say(typeof message === "function" ? message(await text) : message ?? "Copied.");
   } catch {
-    say("could not copy: the browser refused the clipboard", 8000);
+    sayBad("Could not copy: the browser refused the clipboard.");
   }
 }
 
@@ -78,29 +73,34 @@ export async function copyReference(made, message) {
     }
     say(message(await made), 6000);
   } catch {
-    say("could not copy the citation", 8000);
+    sayBad("Could not copy the citation.");
   }
 }
 
 export function copyBibtex(ids, note = "") {
   const text = Promise.all(ids.map((id) => get(`/api/work/${id}`).then((d) => d.bibtex ?? "", () => "")))
     .then((entries) => entries.filter(Boolean).join("\n"));
-  copyText(text, `${note}copied BibTeX for ${ids.length === 1 ? "1 paper" : `${ids.length} papers`}`);
+  copyText(text, `Copied BibTeX for ${ids.length === 1 ? "1 paper" : `${ids.length} papers`}.${note}`);
 }
 
 // An RIS file of some papers ({ work_ids }) or a collection ({ name }), saved
 // by the browser: EndNote, Mendeley and Zotero import it.
 export async function saveRis(which) {
   const made = await post("/api/ris", which);
-  if (!made.count) { say(made.detail ?? "nothing to export", 8000); return; }
+  if (!made.count) { sayBad(made.detail ?? "Nothing to export."); return; }
+  saveText(made.ris, made.filename, "application/x-research-info-systems", made.count);
+}
+
+// Have the browser save `text`, the references of `count` papers, as a file.
+export function saveText(text, filename, type, count) {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([made.ris], { type: "application/x-research-info-systems" }));
-  link.download = made.filename;
+  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.download = filename;
   document.body.append(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-  say(`saved ${made.filename} (${made.count} ${made.count === 1 ? "paper" : "papers"})`, 6000);
+  say(`Saved ${filename}, with ${count === 1 ? "1 paper" : `${count} papers`}.`, 6000);
 }
 
 // What to know about an AI service before sending it your papers.

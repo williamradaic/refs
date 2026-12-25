@@ -3,55 +3,48 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>refs: add</title>
+  <title>refs</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/app.css">
-  <style>
-    body { display: block; overflow: auto; }
-    .page { max-width: 80ch; margin: 1.5em auto; padding: 0 16px; line-height: 1.6; }
-    .page h1 { font-size: 15px; margin: 0 0 .3em; overflow-wrap: anywhere; }
-    .dim { color: var(--dim); overflow-wrap: anywhere; }
-    .state { margin: 1em 0; padding: 6px 1.5ch; border-left: 2px solid var(--accent); white-space: pre-wrap; }
-    .state.ok { border-left-color: var(--ok); }
-    .state.bad { border-left-color: var(--bad); }
-    .row2 { display: flex; gap: 1.5ch; align-items: center; flex-wrap: wrap; margin-top: .6em; }
-    label { color: var(--dim); cursor: pointer; }
-    input[type=checkbox] { accent-color: var(--accent); }
-    #into { font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px solid currentColor;
-            width: 18ch; padding: 0 2px; outline: 0; }
-  </style>
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/controls.css">
+  <link rel="stylesheet" href="/static/css/pages.css">
 </head>
-<body>
-  <div class="page">
-    <h1 id="title">adding to refs</h1>
-    <div class="dim" id="from"></div>
-    <div class="state" id="state">grabbing PDF from the browser …</div>
-    <div class="row2">
-      <button class="act" id="go" hidden>add it (Enter)</button>
-      <button class="act" id="lib" hidden>open it through the library</button>
-      <label><input type="checkbox" id="queue"> also put it on the reading queue</label>
-      <label>into <input id="into" list="colls" placeholder="#bets #220a" spellcheck="false" autocomplete="off"
-             title="collections to put it in; remembered for the next paper (for a literature review)"></label>
+<body class="page small">
+  <main class="card">
+    <div class="top"><span class="brand" data-app></span><span class="space"></span><a class="link" href="/" target="refs-main">Open <span data-app></span></a></div>
+    <h1 id="title">Add a paper</h1>
+    <p class="mono dim cut" id="from"></p>
+    <div class="state" id="state" role="status"><p id="words">Getting the PDF from the browser …</p><div class="progress busy" id="bar"><span></span></div></div>
+    <div class="fields">
+      <label class="stack"><span>Put it in</span><input class="field" id="into" list="colls" placeholder="#bets #220a" spellcheck="false" autocomplete="off"
+        title="Projects and courses. Remembered for the next paper"></label>
       <datalist id="colls"></datalist>
-      <button class="act" id="stay" hidden>keep this window open</button>
-      <a class="act" href="/" target="refs-main">open refs</a>
+      <label class="check"><input type="checkbox" id="queue"> <span>Put it on the queue</span></label>
     </div>
-  </div>
-  <script>
+    <div class="foot"><span class="space"></span>
+      <button class="btn" id="stay" hidden>Keep this window open</button>
+      <button class="btn" id="lib" hidden>Open it through the library</button>
+      <button class="btn main" id="go" hidden>Add it<kbd aria-hidden="true">⏎</kbd></button>
+    </div>
+  </main>
+  <script type="module">
     // The window the "+ refs" bookmarklet opens (bookmarklet.html builds it).
     // Supports three delivery channels cleanly with `cid` deduplication:
     //   1. postMessage ArrayBuffer -> raw upload (/api/capture-raw) — works under strict connect-src CSP,
     //      and Chrome does not ask about local network access
     //   2. Direct raw upload from the bookmarklet (/api/capture-upload) — works under COOP
     //   3. Multipart <form> redirect (/capture-form -> /capture?cid=...) — works under both
+    import { APP } from "/static/js/brand.js";
+
+    for (const el of document.querySelectorAll("[data-app]")) el.textContent = APP;
+    document.title = `${APP}: add a paper`;
     const $ = (id) => document.getElementById(id);
     const params = new URLSearchParams(location.search);
     const pageUrl = params.get("add") ?? "";
     const cid = params.get("cid") ?? "";
     let started = false, closing = null, pending = false;
     let heard = false;
-    let stage = "adding";
+    let stage = "Adding", saved = false;
     let proxy = "";
     const ready = fetch("/api/bookmarklet").then((r) => r.json())
       .then((data) => { proxy = data.proxy ?? ""; }).catch(() => {});
@@ -70,6 +63,7 @@
     }
 
     $("from").textContent = pageUrl;
+    $("from").hidden = !pageUrl;
     try { $("queue").checked = localStorage.getItem("refs-capture-queue") === "1"; } catch {}
     try { $("into").value = localStorage.getItem("refs-capture-into") ?? ""; } catch {}
     const into = () => $("into").value.split(/[\s,]+/).map((w) => w.replace(/^#/, "")).filter(Boolean);
@@ -97,9 +91,11 @@
       $("colls").innerHTML = (data.collections ?? []).map((c) => `<option value="#${c.name}">`).join("");
     }).catch(() => {});
 
+    // `kind`: ok, bad, ask (it waits for you), or none while it works.
     function show(text, kind = "") {
-      $("state").textContent = text;
+      $("words").textContent = text;
       $("state").className = "state " + kind;
+      $("bar").hidden = Boolean(kind);          // it rolls while there is something to wait for
     }
     const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
 
@@ -110,22 +106,23 @@
     }
 
     async function follow(begun) {
-      if (begun.data.message) { show("✓ " + begun.data.message, "ok"); closeSoon(3500); return; }
-      if (!begun.data.job) { show(begun.data.detail ?? "could not start", "bad"); return; }
+      if (begun.data.message) { show(begun.data.message, "ok"); closeSoon(3500); return; }
+      if (!begun.data.job) { show(begun.data.detail ?? `${APP} could not start.`, "bad"); return; }
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, 900));
         let job;
         try { job = await (await fetch(`/api/job/${begun.data.job}`)).json(); }
-        catch { show("lost contact with refs. If the PDF was saved, it is in the library folder.", "bad"); return; }
+        catch { show(`${APP} stopped answering. If the PDF was saved, it is in the library folder.`, "bad"); return; }
         if (job.state === "running") {
-          show(`${stage} … ${job.seconds}s\n(PDF is safely saved; reading and renaming in the background — safe to close this window)`);
+          show(`${stage} … ${job.seconds} s${saved ? "\nYou can close this window: the rest goes on without it." : ""}`);
           continue;
         }
-        const failed = job.state === "failed";
-        const noPdf = /without a PDF/i.test(job.message ?? "");
-        show((failed ? "" : "✓ ") + (job.message || job.state) + (noPdf
-          ? "\n\nOpen the PDF in your browser and click + refs directly on the PDF to attach it."
-          : ""), failed ? "bad" : "ok");
+        const failed = job.state === "failed", { work } = job;
+        const noPdf = work ? !work.has_pdf : /without a PDF/i.test(job.message ?? "");
+        const said = !work ? job.message || (failed ? "That did not work." : "Added.")
+          : noPdf ? `Added ${work.label}, without a PDF: no open copy was found.`
+          : `Added ${work.label}.${work.review ? ` Check its details: ${APP} is not sure of them.` : ""}`;
+        show(said + (noPdf ? `\n\nOpen the PDF in your browser and click + ${APP} there, and it joins this paper.` : ""), failed ? "bad" : "ok");
         if (noPdf && proxy && !proxied(pageUrl)) {
           $("lib").hidden = false;
           $("lib").onclick = () => throughLibrary(pageUrl);
@@ -147,10 +144,9 @@
       if (started) return;
       started = heard = true;
       $("go").hidden = true;
-      $("title").textContent = result.title || meta.title || "adding to refs";
-      stage = result.bytes
-        ? `✓ PDF saved (${mb(result.bytes)}); identifying & renaming`
-        : "✓ PDF saved; identifying & renaming";
+      $("title").textContent = result.title || meta.title || `Adding to ${APP}`;
+      saved = true;
+      stage = `The PDF is in your library${result.bytes ? ` (${mb(result.bytes)})` : ""}. Working out what it is`;
       show(stage + " …");
       await follow({ ok: true, status: 200, data: result });
     }
@@ -160,24 +156,23 @@
       started = heard = true;
       $("go").hidden = true;
       const meta = message.meta ?? {};
-      $("title").textContent = meta.title || "adding to refs";
+      $("title").textContent = meta.title || `Adding to ${APP}`;
       const pdf = message.pdf instanceof ArrayBuffer && message.pdf.byteLength ? message.pdf : null;
       await ready;
       const url = message.url ?? pageUrl;
 
       if (!pdf && meta.pdf_problem === "paywall" && proxy && !proxied(url)) {
-        show("Paywalled here. Opening the page through your library's proxy …\n\n" +
-             "Sign in there if asked, then open the PDF or click + refs again.");
         throughLibrary(url);
-        offerEnter("Paywalled here; the page is opening through your library's proxy. Sign in there " +
-                   "if asked, then click + refs again.\n\nOr press Enter to save the paper without its PDF.", meta);
-        $("go").textContent = "save without the PDF (Enter)";
+        offerEnter(`This page wants you to sign in, so it is opening through your library. Sign in there if it asks, then click + ${APP} again.` +
+                   "\n\nOr add the paper now, without its PDF.", meta);
+        $("go").firstChild.textContent = "Add without the PDF";
         started = false;
         return;
       }
 
       if (pdf) {
-        stage = `✓ PDF received (${mb(pdf.byteLength)}); identifying & renaming`;
+        saved = true;
+        stage = `The PDF is in your library (${mb(pdf.byteLength)}). Working out what it is`;
         show(stage + " …");
         const q = new URLSearchParams({
           cid: message.cid || cid || "",
@@ -199,15 +194,15 @@
         const data = await response.json().catch(() => ({}));
         if (response.status === 403) {
           started = false;
-          offerEnter(`${data.detail}\n\nPress Enter to add it anyway.`, meta);
+          offerEnter(`${data.detail}\n\nYou can still add it by its address.`, meta);
           return;
         }
         await follow({ ok: response.ok, status: response.status, data });
         return;
       }
 
-      stage = meta.pdf_url ? "the page's PDF needs another site or a sign-in; refs tries the link, then an open copy"
-        : "no PDF on the page; refs looks for an open copy";
+      stage = meta.pdf_url ? "The PDF is on another site or needs a sign-in. Trying its link, then an open copy"
+        : "No PDF on this page. Looking for an open copy";
       show(stage + " …");
       const begun = await postJson("/api/capture", {
         token: message.token ?? "", url, meta, queue: $("queue").checked,
@@ -215,21 +210,21 @@
       });
       if (begun.status === 403) {
         started = false;
-        offerEnter(`${begun.data.detail}\n\nPress Enter to add it anyway.`, meta);
+        offerEnter(`${begun.data.detail}\n\nYou can still add it by its address.`, meta);
         return;
       }
       await follow(begun);
     }
 
     function offerEnter(text, meta = {}) {
-      show(text);
+      show(text, "ask");
       $("go").hidden = false;
       $("go").focus();
       $("go").onclick = async () => {
         if (started) return;
         started = true;
         $("go").hidden = true;
-        show("adding …");
+        show("Adding …");
         await follow(await postJson("/api/add", { thing: pageUrl, queue: $("queue").checked, collections: into(),
           doi: meta.doi || params.get("doi") || null, pdf_url: meta.pdf_url || null }));
       };
@@ -243,16 +238,16 @@
     // Mac, and the PDF waits for the answer. The page cannot tell this window so
     // when the link between them is cut; so say it whenever the PDF takes a while.
     const ASKED = "\n\nIf the browser asks whether that site may reach your local network, or other apps on " +
-      "this device, choose Allow: that is how the PDF gets to refs.";
+      `this device, choose Allow: that is how the PDF gets to ${APP}.`;
     setTimeout(() => {
-      if (!started && (pageUrl || cid) && $("go").hidden) show($("state").textContent + ASKED);
+      if (!started && (pageUrl || cid) && $("go").hidden) show($("words").textContent + ASKED);
     }, 4000);
 
     window.addEventListener("message", (event) => {
       if (window.opener && event.source !== window.opener) return;
       if (event.data?.type === "refs-pending" && !started && !pending) {
         pending = true;
-        show("fetching PDF in the browser tab …");
+        show("Getting the PDF from the browser tab …");
       }
       if (event.data?.type === "refs-uploaded") fromUploaded(event.data.result, event.data.meta);
       if (event.data?.type === "refs-capture") fromBookmarklet(event.data);
@@ -272,7 +267,7 @@
     }
 
     if (!pageUrl && !cid) {
-      show("Nothing to add. Use the + refs bookmarklet on a PDF or paper's page.", "bad");
+      show(`There is nothing to add. Click + ${APP} in your bookmarks bar on a paper’s PDF or page.`, "bad");
     } else {
       if (cid) pollRendezvous();
       if (window.opener) {
@@ -282,17 +277,17 @@
           try { window.opener.postMessage({ type: "refs-ready" }, "*"); } catch {}
           if (++tries > (pending ? 240 : 40)) {
             clearInterval(hello);
-            if (!started) offerEnter("The page did not hand anything over. Press Enter to add its address.");
+            if (!started) offerEnter("The page did not hand anything over. You can add it by its address.");
           }
         }, 400);
       } else if (!cid) {
-        offerEnter("Press Enter to add it.");
+        offerEnter("Add this page’s paper?");
       } else {
         // COOP cut window.opener: pollRendezvous() is already watching for Channel 2 / 3;
         // only show the Enter fallback if nothing arrives after 12 seconds.
         setTimeout(() => {
           if (!started && pageUrl) {
-            offerEnter("Could not receive the PDF automatically from that tab. Press Enter to add its address." + ASKED);
+            offerEnter("The PDF did not come through from that tab. You can add the paper by its address." + ASKED);
           }
         }, 12000);
       }

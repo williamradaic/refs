@@ -1,0 +1,192 @@
+/* Setup, the dialogs' own contents, messages, folder activity, empty screens, the helper
+   and the About window. The dialog itself (.dialog) and the controls are in controls.css. */
+
+.bad { color: var(--bad); }
+.warn { color: var(--warn); }
+.ok { color: var(--ok); }
+
+/* --- forms ---
+   <label class="stack"><span>Name</span><input class="field"></label>   a name over its field
+   <div class="inline">a field, then its button</div>   <div class="pair">two halves</div> */
+.asking form { display: grid; gap: 12px; }
+.asking form > p, .stack > p { margin: 0; text-wrap: pretty; }
+.stack { display: grid; gap: 4px; min-width: 0; align-content: start; }
+.stack > :is(span, label):first-child { font-weight: 500; }
+.stack select.field { width: 100%; }
+.inline { display: flex; align-items: center; gap: 8px; }
+.inline > .field { flex: 1; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.hint { text-wrap: pretty; }
+.asking .hint { margin: 0; color: var(--dim); }
+.form-bad { color: var(--bad); }
+.asking [hidden] { display: none; }
+.asking.waiting form { opacity: .6; pointer-events: none; }
+.keyhint { color: var(--dim); }
+.keyhint kbd { margin-right: 4px; }
+.ask .subject { display: grid; }
+.ask .subject b { font-weight: 600; }
+.files { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+
+/* What a field finds, in a list under it. The first one is what Enter takes. */
+.choices { max-height: 266px; overflow-y: auto; scrollbar-width: thin; }
+.picker .choices { min-height: 132px; }
+.choice { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 2px 8px; border-radius: 5px; cursor: default; }
+.choice .name { flex: 1; min-width: 0; font: 12px/20px var(--mono); overflow-wrap: anywhere; }
+.choice .n { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
+.choice :is(.folder, .icon, .plus) { flex: none; width: 14px; text-align: center; color: var(--dim); }
+.choice:hover { background: var(--soft); }
+.choice.at { background: var(--sel); color: var(--selfg); }
+.choice.at :is(.dim, .folder, .plus) { color: inherit; }
+.choices > .none { margin: 0; padding: 3px 8px; }
+.chips + .choices { margin-top: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 6px; }
+
+/* Importing: what was found for each entry. */
+.entries { max-height: min(420px, calc(100vh - 340px)); overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; scrollbar-width: thin; }
+.entry { display: grid; grid-template-columns: 14px minmax(0, 1fr) 150px 36px 84px; align-items: center; gap: 10px; height: 28px; padding: 0 10px; white-space: nowrap; }
+.entry + .entry { border-top: 1px solid var(--line); }
+.entry > span { overflow: hidden; text-overflow: ellipsis; }
+.entry .t { font-weight: 500; }
+.entry > :last-child { font: 12px/20px var(--mono); }
+.entry.off .t { color: var(--dim); font-weight: 400; }
+
+/* --- the helper --- drawn in js/helper.js, shown or not by <html data-helper> */
+.helper { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.helper.at-side { justify-content: flex-start; }
+html[data-helper="off"] .helper { display: none; }
+.helper-art { flex: none; overflow: visible; }
+.helper-art :is(.h-line, .h-card, .h-ink, .h-box, .h-face) { stroke: var(--fg); }
+.h-card { fill: var(--key); }
+.h-ink { fill: var(--ink); }
+.h-dim { stroke: var(--dim); }
+.h-eye { fill: var(--fg); }
+.h-box { fill: light-dark(color-mix(in srgb, var(--well) 55%, var(--edge)), color-mix(in srgb, #fff 9%, var(--key))); }
+.h-face { fill: light-dark(color-mix(in srgb, var(--well) 55%, var(--panel)), var(--key)); }
+.h-shine { stroke: light-dark(rgba(255, 255, 255, .8), rgba(255, 255, 255, .18)); }
+.balloon { position: relative; box-sizing: border-box; max-width: 200px; padding: 8px 12px; border-radius: 10px;
+           border: 1px solid color-mix(in srgb, var(--dim) 45%, var(--edge)); background: var(--key); color: var(--fg);
+           font: 13px/18px var(--sans); text-align: left; text-wrap: balance; }
+.balloon .mono { line-height: inherit; }
+.balloon > svg { position: absolute; left: -8px; top: calc(50% - 7px); fill: var(--key); stroke: color-mix(in srgb, var(--dim) 45%, var(--edge)); }
+@media (prefers-reduced-motion: no-preference) {
+  .helper-art :is(.blink, .wave) { transform-box: fill-box; }
+  .helper-art .blink { transform-origin: center; animation: helper-blink 4.6s infinite; }
+  .helper-art .wave { transform-origin: 0% 100%; animation: helper-wave 2.4s ease-in-out infinite; }
+  .helper-art .snore { animation: helper-snore 3s ease-in-out infinite; }
+}
+@keyframes helper-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.1); } }
+@keyframes helper-wave { 0%, 100% { transform: rotate(-9deg); } 50% { transform: rotate(7deg); } }
+@keyframes helper-snore { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+
+/* --- messages --- over the bottom of the panels, one or two */
+#messages { position: fixed; z-index: 30; left: 50%; bottom: 42px; display: grid; justify-items: center; gap: 8px; transform: translateX(-50%);
+            max-width: calc(100vw - 32px); pointer-events: none; }
+#messages .message { display: flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 40px; max-width: 640px; padding: 6px 8px 6px 14px;
+           border: 1px solid var(--edge); border-radius: 8px; background: var(--mbg); color: var(--fg); font: 13px/18px var(--sans);
+           box-shadow: inset 0 1px 0 var(--mhi), inset 0 -1px 0 var(--mlo), var(--popsh); pointer-events: auto; }
+#messages .message[hidden] { display: none; }
+#messages i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+#messages .ok > i { color: var(--ok); }
+#messages .warn > i { color: var(--warn); }
+#messages .bad > i { color: var(--bad); }
+#messages .dim > i { color: var(--dim); }
+#messages span { flex: 1; min-width: 0; padding-right: 6px; overflow-wrap: anywhere; text-wrap: pretty; }
+
+/* --- folder activity --- the chip, the line over the window, the panel */
+.watch { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.watch.bad { color: var(--bad); }
+.watchbar { position: absolute; z-index: 3; left: 0; right: 0; top: 0; height: 2px; overflow: hidden; }
+.watchbar > span { display: block; height: 100%; background: var(--ink); transition: width .6s; }
+.watchbar.unknown > span { width: 30% !important; }
+@media (prefers-reduced-motion: no-preference) { .watchbar.unknown > span { animation: watch-sweep 1.6s ease-in-out infinite; } }
+@keyframes watch-sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.watchpanel { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; display: grid; gap: 12px; width: min(420px, calc(100vw - 16px)); max-height: calc(100vh - 60px);
+              padding: 16px; overflow-y: auto; white-space: normal; cursor: default; scrollbar-width: thin; }
+.watchpanel [hidden], .watchpanel[hidden] { display: none; }
+.watchpanel .now { display: grid; gap: 6px; }
+.watchpanel [data-part="now"] { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.watchpanel strong { font-weight: 600; }
+.watchpanel [data-part="file"] { display: grid; color: var(--dim); }
+.watchpanel .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watchpanel :is(ul, p) { margin: 0; padding: 0; list-style: none; }
+.watchpanel li { display: grid; grid-template-columns: 40px 56px minmax(0, 1fr); gap: 0 8px; padding: 4px 0; overflow-wrap: anywhere; }
+.watchpanel .sub { display: block; font-size: 12px; line-height: 16px; }
+.watchpanel .foot { padding-top: 12px; border-top: 1px solid var(--line); color: var(--dim); text-wrap: pretty; }
+
+/* A folder this Mac will not let refs read (js/access.js). */
+.blocked { display: grid; gap: 8px; box-sizing: border-box; max-width: 640px; padding: 12px; border: 1px solid color-mix(in srgb, var(--bad) 60%, var(--edge)); border-radius: 6px; }
+.blocked.waiting { border-color: var(--edge); }
+.blocked p { margin: 0; text-wrap: pretty; }
+.blocked b.mono { font-weight: 600; }
+.blocked .program { overflow-wrap: anywhere; user-select: all; }
+.blocked .buttons { margin-top: 0; }
+#list > .blocked { margin: 12px; }
+
+/* --- in the list: no answer, and nothing to list --- */
+.offline { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--line); }
+.offline > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--bad); }
+.offline > p { flex: 1; margin: 0; text-wrap: pretty; }
+.offline code, .hint code { font: 12px/20px var(--mono); }
+.empty-screen { display: grid; place-items: center; box-sizing: border-box; min-height: min(420px, calc(100% - 28px)); height: calc(100% - 100px); padding: 24px; text-align: center; }
+.empty-screen > div { max-width: 420px; }
+.empty-screen .helper { margin-bottom: 16px; }
+.empty-screen h2 { margin: 0 0 4px; font: 600 16px/24px var(--sans); }
+.empty-screen p { margin: 0; text-wrap: balance; }
+.empty-screen .buttons { justify-content: center; margin-top: 16px; }
+
+/* While something is dragged over the window. */
+#drop { position: fixed; z-index: 40; inset: 0; box-sizing: border-box; padding: 12px; background: color-mix(in srgb, var(--ground) 93%, transparent); pointer-events: none; }
+#drop[hidden] { display: none; }
+#drop > div { display: grid; place-content: center; justify-items: center; gap: 4px; height: 100%; box-sizing: border-box; border: 2px dashed var(--ink); border-radius: 10px; text-align: center; }
+#drop strong { display: inline-flex; align-items: center; font: 600 20px/28px var(--sans); white-space: pre-wrap; }
+#drop strong .pi { margin: 0 8px 0 4px; }
+#drop p { margin: 0; color: var(--dim); }
+
+/* --- About --- */
+.about-top { display: flex; align-items: center; justify-content: space-between; }
+.about-id { display: flex; align-items: center; justify-content: center; gap: 24px; padding: 4px 0; }
+.about-id > div:last-child { display: grid; }
+.about-id .name { font: 700 22px/32px var(--mono); }
+.about dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
+.about dd { display: grid; grid-template-columns: minmax(0, 1fr) 40px; align-items: center; gap: 8px; margin: 0; text-align: right; }
+.about .progress { height: 6px; }
+
+/* --- first run --- one question on each screen, over the whole window */
+#onboard { position: fixed; z-index: 10; inset: 0; display: grid; box-sizing: border-box; padding: 24px; overflow-y: auto; background: var(--ground); }
+#onboard > form { box-sizing: border-box; display: flex; flex-direction: column; width: 560px; max-width: 100%; min-height: 448px; margin: auto; padding: 24px 28px;
+                  border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: var(--popsh); }
+#onboard .top { display: flex; align-items: center; gap: 4px; height: 16px; margin-bottom: 20px; }
+#onboard .top .brand { font: 700 13px/16px var(--mono); }
+#onboard .space { flex: 1; }
+.dashes { display: flex; gap: 4px; margin-right: 6px; }
+.dashes i { width: 20px; height: 3px; border-radius: 2px; background: var(--well); }
+.dashes .on { background: var(--ink); }
+#onboard .step { flex: 1; display: grid; align-content: start; gap: 12px; }
+#onboard h1 { margin: 0; font: 600 20px/28px var(--sans); outline: 0; text-wrap: balance; }
+#onboard .step p { margin: 0; text-wrap: pretty; }
+#onboard .step .name { margin-bottom: -8px; font-weight: 500; }
+#onboard strong { font-weight: 600; }
+#onboard .helper { justify-content: flex-start; padding-left: 20px; }
+#onboard .where { color: var(--dim); }
+#onboard .buttons { margin-top: 0; }
+#onboard .options { display: grid; gap: 2px; }
+#onboard .options .mono { overflow-wrap: anywhere; }
+#onboard .check .dim { margin-left: 4px; }
+#onboard .foot { display: flex; align-items: center; gap: 8px; margin-top: 24px; }
+#onboard .back { border-color: transparent; background: none; box-shadow: none; }
+#onboard .back:hover { background: var(--soft); }
+.tree { max-height: 320px; padding: 4px 0; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); scrollbar-width: thin; }
+.leaf { display: flex; align-items: center; height: 24px; padding: 0 8px 0 calc(4px + var(--depth) * 18px); }
+.leaf > :is(button, i) { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--dim); font: 11px/20px var(--mono); }
+.leaf > button:hover { background: var(--soft); color: var(--fg); }
+.leaf > label { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.leaf label > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leaf.off label { color: var(--dim); }
+.counts { margin: 0; padding: 0; list-style: none; }
+.counts .mono { display: inline-block; min-width: 40px; margin-right: 4px; text-align: right; }
+.keylist { display: grid; grid-template-columns: max-content 1fr; align-items: center; gap: 6px 12px; margin: 0; }
+.keylist dd { margin: 0; }
+@media (max-width: 560px) {
+  #onboard { padding: 0; }
+  #onboard > form { min-height: 100%; border: 0; border-radius: 0; }
+  .pair { grid-template-columns: minmax(0, 1fr); }
+}

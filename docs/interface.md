@@ -1,0 +1,77 @@
+# The interface
+
+The page is plain ES modules and CSS in `src/refs/web/static/`: no build step, nothing loaded from the network. This says where things are and which shared pieces to use.
+
+## Colors and type: `css/tokens.css`
+
+`<html data-theme="paper-orange | paper-blue | bondi | harbor" data-mode="auto | light | dark">`. Each theme is one block of variables, and every color is `light-dark(light, dark)`; the mode only sets `color-scheme`. So any element can carry its own `data-theme` and `data-mode` (the theme cards in settings do), and new colors should be written with `light-dark()` too. No file but this one names a theme or a plain color.
+
+| Variable | For |
+|---|---|
+| `--ground` | the window behind the panels |
+| `--panel`, `--line` | a panel (list, details, dialog) and the lines in it |
+| `--fg`, `--dim` | text, and secondary text. Both can be read at 12px |
+| `--side` | the chosen row in a sidebar |
+| `--sel`, `--selfg` | the chosen row in the list |
+| `--soft` | hover, and the background of chips |
+| `--well`, `--inset` | grooves: search box, segmented control, progress track |
+| `--edge` | borders of controls |
+| `--key`, `--keyhot`, `--key1`, `--key2`, `--keyhi`, `--keylo` | buttons (use `.btn`) |
+| `--ink`, `--inkedge`, `--onink` | the theme's color: main button, progress, focused field. Not for text |
+| `--bad`, `--ok`, `--warn` | text of an error, a good result, a caution |
+| `--dangerbg`, `--dangerfg` | a button that removes something |
+| `--mbg`, `--mhi`, `--mlo`, `--msep`, `--mhot`, `--mhotfg`, `--mbad`, `--mbadfg` | menus: surface, its top and bottom line, separators, the item under the pointer |
+| `--panelsh`, `--popsh` | shadows of a panel, and of what floats |
+| `--sans`, `--mono` | `--sans` for the interface, `--mono` for data: names, numbers, keys, paths |
+
+Small text needs a contrast of 4.5:1 with what is behind it (aim for 7:1), icons 3:1. Color never says something alone.
+
+Spacing is 4, 8, 12, 16 or 24px. Rows are 24px, buttons 26px, fields 28px. Shadows stay as faint as the ones here. Icons only where they help find something.
+
+## Shared controls: `css/controls.css`
+
+`.btn` (`.main`, one per screen; `.danger`), `.btn-split`, `.btn-group`, `.icon-btn`, `.link`, `.seg`, `.tabs`, `.check`, `.field` (`.text` for prose, `.chips`), `.tagchip`, `kbd`, `.heading`, `.mono`, `.dim`, `.card`, `.progress` (`.busy`, `.still`), `.pop` (menus and popovers). Each has its markup in a comment there.
+
+`js/dialog.js`: `openDialog({ title, body, foot, width, label, className, onClose })` returns a native `<dialog>`; escape, a click outside and `[data-close]` buttons close it. `dialogOpen()` says whether one is open.
+
+`js/forms.js`: `openForm({ title, … })`, a dialog that is filled in (fields, chips, a list to pick from, an error under the field). `js/ask.js`: `ask({ title, body, ok, danger })` resolves to yes or no, `askText()` to a line of text. Use these, never the browser's `confirm`, `prompt` or `alert`; a test looks for them. The questions before something is removed, renamed or read again are all in `js/questions.js`.
+
+`js/messages.js`: `say("Copied the key.")` for what just happened, `sayBad(answer.detail)` for what went wrong, `sayBusy()` while something runs, `notice()` for what waits until it is dealt with. Whole sentences, with a capital and a full stop; projects without `#`. Give `say` an Undo when there is one.
+
+`js/empty.js`: `screen({ title, text, buttons, says })` for a place with nothing in it.
+
+`js/icons.js`: the reading marks (`MARKS`) and the few other icons (`ICONS`).
+
+Buttons and menu items start with a capital (“Copy citation”), and end with … when they ask something before acting. Escape everything that comes from a paper with `esc()`.
+
+## The app's name and its helper: `js/brand.js`
+
+Both names may change, so both are written there and nowhere else: use `APP` and `HELPER.name` in sentences. (Not yet covered: the brand in `index.html`, and sentences the server writes.) `js/helper.js` draws the helper and its balloon. It shows only in setup, on empty screens, during long reads and in About, never over something you are doing, and `data-helper="off"` hides it, so never let it be the only one to say something.
+
+## Menus, keys and hidden panels
+
+`js/menu.js` draws every menu: `openMenu({ x, y, title, items })`, or `toggleMenu(button, { items })` for one under a button. An item is `{ label, key, run }`, with `sub` for a submenu, `on` for a checkmark, `off` for one that cannot be chosen (give the reason), `danger` and `stay`. What is in the menus is `js/menus.js`. A button with `data-popup="name"` opens the menu of that name in `POPUPS`.
+
+A new key goes in `js/keys.js` and in `SHORTCUTS` in `js/shortcuts.js`; a test compares the two.
+
+`js/panels.js` keeps `data-window` (`wide`, `medium` up to 1040px, `small` up to 760px), `data-side` and `data-detail` (`shown`, `hidden`, `over`) on `<html>`, and `css/panels.css` follows them. The details may be hidden, so call `revealDetails()` before putting the keyboard or a form there.
+
+## Files
+
+`js/state.js` holds what the page knows now, shared by every module. `app.js` only starts the page. `views.js` has `modCtx`, a small object for modules that should not import the whole page.
+
+| Part | Files |
+|---|---|
+| Window, sidebar, list, details | `sidebar.js`, `list.js`, `columns.js`, `detail.js`, `detail_extras.js`, `notes.js`, `record.js`, `cite.js`, `collections.js`, `searchbar.js`, `appendices.js`, `batch.js`, `keys.js`, `workspace.js`, `css/window.css`, `sidebar.css`, `list.css`, `detail.css` |
+| Triage, Downloads, Inbox | `triage.js`, `downloads.js`, `inbox.js`, `updates.js`, `css/triage.css` |
+| Menus, shortcuts, hidden sidebars, narrow windows | `menu.js`, `menus.js`, `shortcuts.js`, `panels.js`, `css/menus.css`, `shortcuts.css`, `panels.css` |
+| Settings | `settings.js`, `prefs.js`, `css/settings.css` |
+| Project colors and icons, their windows | `projects.js`, `project_windows.js`, `project-icons.js`, `css/projects.css` |
+| Setup, dialogs, messages, the helper | `brand.js`, `helper.js`, `forms.js`, `ask.js`, `questions.js`, `adding.js`, `importer.js`, `pickers.js`, `activity.js`, `access.js`, `messages.js`, `empty.js`, `about.js`, `onboarding.js`, `words.js`, `css/dialogs.css` |
+| Bookmarklet pages | `bookmarklet.html`, `capture.html`, `css/pages.css` |
+
+**Settings.** `openSettings("ai")` opens the window at a section (the ids are `SECTIONS` in `settings.py`) or at a setting's key. What shows how things look (`theme`, `mode`, `helper`, `cite_style`) is in config.toml like every other setting; the server writes it on `<html>` as `data-*`, so read it with `pref("mode")` and change it with `setPref("mode", "dark")` from `prefs.js`, which also announces it (`refs-pref` on `document`). A new setting is a `Field` in `settings.py`; the window draws it by its kind.
+
+Style sheets load in the order of `index.html`: tokens, controls, then one per part.
+
+To work on the page away from a Mac, see [development.md](development.md).
