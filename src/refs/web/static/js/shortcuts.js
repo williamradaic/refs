@@ -47,7 +47,7 @@ let box = null;             // the window, while one is open
 function openWindow(title, body) {
   box?.close();
   box = openDialog({ label: title, width: 880, className: "keywindow", onClose: () => { box = null; }, body:
-    `<div class="keyhead"><h2 class="dialog-title">${esc(title)}</h2><button type="button" class="btn" data-close>Close <kbd>esc</kbd></button></div>${body}` });
+    `<div class="keyhead"><h2 class="dialog-title" tabindex="-1" autofocus>${esc(title)}</h2><button type="button" class="btn" data-close>Close <kbd>esc</kbd></button></div>${body}` });
   box.addEventListener("click", (event) => {
     const filter = event.target.closest("[data-filter]")?.dataset.filter;
     if (filter) { box.close(); show?.(filter); }

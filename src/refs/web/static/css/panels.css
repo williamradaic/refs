@@ -11,6 +11,8 @@ main { grid-template-columns: var(--side-col, var(--side-w, 200px) 8px) minmax(0
 /* The name and the panel's button stay together when there is no sidebar above which to spread them. */
 [data-side="hidden"] .brandbox { width: auto; min-width: 0; gap: 12px; }
 
+:is(#side, #detail)[tabindex]:focus-visible { outline: 0; }
+
 /* The details, over the list. */
 [data-detail="over"] #detail {
   position: absolute; z-index: 20; top: 0; right: 8px; bottom: 0;
@@ -24,7 +26,7 @@ main { grid-template-columns: var(--side-col, var(--side-w, 200px) 8px) minmax(0
 /* A small window: the list alone, and one button for the sidebar and the menus. */
 #narrow-menu, #panelshade { display: none; }
 [data-window="small"] #narrow-menu { display: grid; }
-[data-window="small"] :is(#toggle-side, #toggle-detail, .menubar, header .menuwrap, #qkey) { display: none; }
+[data-window="small"] :is(#toggle-side, #toggle-detail, #qkey), [data-window="small"] :is(.menubar, header .menuwrap) { display: none; }
 [data-window="small"] .brandbox { width: auto; min-width: 0; padding-left: 0; }
 [data-window="small"] #addbutton .rest { display: none; }
 [data-window="small"] .keys .more { display: none; }

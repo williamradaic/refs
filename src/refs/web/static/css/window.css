@@ -3,7 +3,7 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
-  display: grid; grid-template-rows: 42px minmax(0, 1fr) 34px; overflow: hidden;
+  display: grid; grid-template: 42px minmax(0, 1fr) 34px / minmax(0, 1fr); overflow: hidden;
   background: var(--ground); color: var(--fg); font: 13px/20px var(--sans);
 }
 button { font: inherit; color: inherit; }

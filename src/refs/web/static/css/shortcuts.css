@@ -10,10 +10,11 @@
 .filterlist dd { color: var(--dim); }
 .filterlist .sign { font: 12px/20px var(--mono); }
 .filter {
-  padding: 0; border: 0; background: none; color: var(--fg); font: 12px/20px var(--mono); cursor: pointer;
+  display: block; padding: 0; border: 0; background: none; color: var(--fg); font: 12px/20px var(--mono); cursor: pointer;
 }
 .filter:hover { text-decoration: underline; }
 .keyhead { display: flex; align-items: center; justify-content: space-between; }
+.keyhead h2:focus-visible { outline: 0; }
 .keynote { color: var(--dim); }
 @media (max-width: 860px) { .keycolumns { columns: 2; } }
 @media (max-width: 560px) { .keycolumns { columns: 1; } .filtercolumns { grid-template-columns: 1fr; } }

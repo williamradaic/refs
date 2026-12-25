@@ -17,11 +17,16 @@ export function setAdding(on) {
   $("prompt").innerHTML = on ? "+" : ICONS.search;
   $("qkey").hidden = on;
   $("q").value = on ? "" : state.query;
-  $("q").placeholder = on
-    ? "add a paper: a URL, DOI, arXiv id or NBER number, then Enter; #220a puts it in a course (Tab completes)"
-    : "#220a   author:smith   tag:theory   year:2019";
+  setPlaceholder();
   if (on) $("q").focus();
 }
+
+function setPlaceholder() {
+  $("q").placeholder = state.adding
+    ? "add a paper: a URL, DOI, arXiv id or NBER number, then Enter; #220a puts it in a course (Tab completes)"
+    : document.documentElement.dataset.window === "small" ? "Search" : "#220a   author:smith   tag:theory   year:2019";
+}
+document.addEventListener("refs:panels", setPlaceholder);       // the window changed its size
 
 $("addbutton").addEventListener("click", () => setAdding(true));
 
