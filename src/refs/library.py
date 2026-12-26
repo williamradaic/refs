@@ -14,8 +14,6 @@ rename, so `refs rename --undo` reverses it.
 
 from __future__ import annotations
 
-import os
-import shutil
 import sqlite3
 from pathlib import PurePosixPath
 
@@ -83,12 +81,8 @@ def place(cfg: Config, conn: sqlite3.Connection, rel: str, work: dict | None, *,
     target = target_dir / name
     if target.exists():                                  # never overwrite
         raise Refused(f"the library already has a file called {name}")
-    if mode == "copy":
-        shutil.copy2(source, target)                     # keeps the modification time
-    else:
-        os.rename(source, target)
     new_rel = f"{folder(cfg)}/{name}"
-    rename.journal(cfg, rel, new_rel, file_hash, action=mode)
+    rename.relocate(cfg, rel, new_rel, file_hash, mode)
     if mode == "copy" and file_hash:
         # The original stays on purpose (a managed or shared folder): not a
         # copy to review.

@@ -221,11 +221,19 @@ function drawCount() {
     : `${papers(n)}${unid?.matching ? ` · ${unid.matching.toLocaleString()} not identified` : ""}`;
 }
 
+// A long list is drawn a part at a time, as you scroll: `drawRest` draws rows up to a number.
+const PART = 400;
+let drawn = 0, drawRest = null;
+
 export function renderList() {
   const items = state.items, unid = state.unidentified, firstUnid = unid ? items.length - unid.items.length : -1;
   applyLayout();
   drawCount();
   const chunks = [`<div id="listtop" class="listtop">${topBar()}${renderHead()}</div>`, listAlerts()];
+  // Drawn again where you are, not from the top: what was drawn stays drawn.
+  const before = $("list").scrollTop > 0 ? drawn : 0;
+  drawn = 0;
+  drawRest = null;
   if (!items.length) {
     $("list").innerHTML = chunks.join("") + emptyHtml();
     return;
@@ -236,29 +244,43 @@ export function renderList() {
   const grouped = !inQueue && !state.query && !layout.sort && hasParts();
   const cols = visibleColumns().map((id) => COLUMNS[id]);
   let lastTopic;
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (i === firstUnid) chunks.push(unidentifiedHead(unid));
-    const heading = i >= firstUnid && unid ? lastTopic
-      : hasUpNext ? (item.queue_priority === "next" ? "Up next" : "Later") : grouped ? groupOf(item).heading : lastTopic;
-    if (heading !== lastTopic) {
-      lastTopic = heading;
-      chunks.push(`<div class="topic">${esc(heading)}</div>`);
+  const rows = (upTo) => {
+    const chunks = [];
+    for (let i = drawn; i < upTo; i++) {
+      const item = items[i];
+      if (i === firstUnid) chunks.push(unidentifiedHead(unid));
+      const heading = i >= firstUnid && unid ? lastTopic
+        : hasUpNext ? (item.queue_priority === "next" ? "Up next" : "Later") : grouped ? groupOf(item).heading : lastTopic;
+      if (heading !== lastTopic) {
+        lastTopic = heading;
+        chunks.push(`<div class="topic">${esc(heading)}</div>`);
+      }
+      let row = `<div class="row${i === state.selected ? " sel" : ""}${state.marked.has(item.id) ? " mk" : ""}" data-i="${i}">`;
+      for (const column of cols) {
+        row += column.cell ? column.cell(item)
+          : `<span class="${column.cls} ${column.align ?? "left"}">${esc(column.text(item))}</span>`;
+      }
+      chunks.push(row + `</div>`);
     }
-    let row = `<div class="row${i === state.selected ? " sel" : ""}${state.marked.has(item.id) ? " mk" : ""}" data-i="${i}">`;
-    for (const column of cols) {
-      row += column.cell ? column.cell(item)
-        : `<span class="${column.cls} ${column.align ?? "left"}">${esc(column.text(item))}</span>`;
-    }
-    chunks.push(row + `</div>`);
-  }
-  $("list").innerHTML = chunks.join("");
+    drawn = upTo;
+    return chunks.join("");
+  };
+  const first = Math.min(items.length, Math.max(PART, before, state.selected + PART / 2));
+  $("list").innerHTML = chunks.join("") + rows(first);
+  drawRest = (upTo) => {
+    if (items === state.items && upTo > drawn) $("list").insertAdjacentHTML("beforeend", rows(Math.min(items.length, upTo)));
+  };
 }
+$("list").addEventListener("scroll", () => {
+  const box = $("list");
+  if (drawRest && drawn < state.items.length && box.scrollTop + 3 * box.clientHeight > box.scrollHeight) drawRest(drawn + PART);
+}, { passive: true });
 
 export function select(i, scroll = true) {
   if (!state.items.length) return;
   const next = Math.max(0, Math.min(state.items.length - 1, i));
   state.selected = next;
+  if (next >= drawn) drawRest?.(next + PART / 2);
   const listEl = $("list");
   const prevRow = listEl.querySelector(".row.sel");
   const nextRow = listEl.querySelector(`.row[data-i="${next}"]`);

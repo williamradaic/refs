@@ -129,15 +129,16 @@ def test_undo_never_trashes_a_copy_whose_original_is_gone(lib):
     scan.scan(lib.cfg, index.connect(lib.cfg))
     organize.copy_many(lib.cfg, index.connect(lib.cfg), [DUMP_NAME], READINGS)
     (lib.root / DUMP_NAME).unlink()                  # the copy is now the only one
-    assert lib.client.post("/api/undo", json={"count": 1}, headers=H).json() == {"restored": 0}
+    answer = lib.client.post("/api/undo", json={"count": 1}, headers=H).json()
+    assert answer["restored"] == 0 and "the only copy left" in answer["problem"]
     assert (lib.root / READINGS / "w4264.pdf").exists()
 
 
 def test_a_move_made_before_december_2026_can_still_be_undone(lib):
     """refs could move a PDF to another folder then; its journal still says so."""
     os.rename(lib.root / DUMP_NAME, lib.root / READINGS / "w4264.pdf")
-    rename.journal_many(lib.cfg, [json.dumps({"at": "2026-12-01T10:00:00+00:00", "from": DUMP_NAME,
-        "to": f"{READINGS}/w4264.pdf", "hash": lib.hash, "action": "move"}) + "\n"])
+    rename.journal_path(lib.cfg).write_text(json.dumps({"at": "2026-12-01T10:00:00+00:00", "from": DUMP_NAME,
+        "to": f"{READINGS}/w4264.pdf", "hash": lib.hash, "action": "move"}) + "\n")
     assert lib.client.post("/api/undo", json={"count": 1}, headers=H).json() == {"restored": 1}
     assert (lib.root / DUMP_NAME).exists() and not (lib.root / READINGS / "w4264.pdf").exists()
 

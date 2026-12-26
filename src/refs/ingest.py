@@ -13,6 +13,7 @@ seconds later, and the model would be paid twice to read it.
 
 from __future__ import annotations
 
+import copy
 import fcntl
 import os
 import sqlite3
@@ -22,12 +23,9 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Callable, Iterator
 
-from . import appendices, budget, providers, records, rename, works
+from . import appendices, budget, providers, records, rename, storage, works
 from . import scan as scanner
 from .config import Config
-
-# How much of the end of a file to search for the PDF end marker.
-TAIL_BYTES = 4096
 
 
 @dataclass
@@ -74,16 +72,7 @@ def looks_complete(cfg: Config, rel: str) -> bool:
     reading it then would cache a reading of half a document. A file that is
     not complete yet is skipped, and its next change triggers another look.
     """
-    try:
-        with cfg.absolute(rel).open("rb") as handle:
-            if handle.read(5) != b"%PDF-":
-                return False
-            handle.seek(0, os.SEEK_END)
-            size = handle.tell()
-            handle.seek(max(0, size - TAIL_BYTES))
-            return b"%%EOF" in handle.read()
-    except OSError:
-        return False
+    return storage.whole_pdf(cfg.absolute(rel))
 
 
 def _existing_read_hashes(cfg: Config) -> set[str]:
@@ -175,7 +164,9 @@ def _identify(cfg: Config, conn: sqlite3.Connection, item: Ingested,
         return
     if item.read is None:
         item.looked_up = True
-        item.skipped = f"{why}; with an API key, {providers.of(cfg).provider.name} can read it"
+        # A PDF that cannot be opened is no better off with a key.
+        item.skipped = why if why.startswith(pipeline.CANNOT_OPEN) else \
+            f"{why}; with an API key, {providers.of(cfg).provider.name} can read it"
         conn.execute("INSERT OR REPLACE INTO lookups VALUES (?, ?, ?)",
                      (item.file_hash, datetime.now(timezone.utc).isoformat(timespec="seconds"), why))
     else:
@@ -252,7 +243,7 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
         if item.read is not None:
             continue
         if check_complete and not looks_complete(cfg, item.rel):
-            item.skipped = "the file looks incomplete (still downloading?)"
+            item.skipped = "the file looks incomplete (still downloading, or cut short?)"
             _tell(on_result, item)
             continue
         confidential = cfg.is_confidential(item.rel)
@@ -297,7 +288,7 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
         item.work = all_works.get(file_to_work.get(item.file_hash, ""))
         if item.work and source_url and not item.work["user"].get("source_url"):
             # Load a mutable copy before writing so readonly cache stays untouched.
-            mutable = works.load_one(cfg, item.work["id"]) or dict(item.work)
+            mutable = works.load_one(cfg, item.work["id"]) or copy.deepcopy(item.work)
             mutable["user"]["source_url"] = source_url
             records.write_json(works.works_dir(cfg) / f"{mutable['id']}.json", mutable)
             item.work = mutable

@@ -29,23 +29,19 @@ import hashlib
 import itertools
 import os
 import re
-import shutil
 import sqlite3
 import threading
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import access, naming, organize, pdf, reading, rename
+from . import access, naming, organize, pdf, reading, rename, storage
 from .config import Config
 
 # How many PDFs the view lists, newest first. Each is read once (about 20 ms)
 # and remembered until it changes, but a Downloads folder of years can hold
 # thousands; the older ones are counted, not listed.
 LIMIT = 300
-
-# A PDF still being written by the browser has no end marker yet (ingest.py).
-TAIL_BYTES = 4096
 
 
 class Refused(organize.Refused):
@@ -123,19 +119,6 @@ class Verdict:
 _WS_RE = re.compile(r"\s+")
 
 
-def _complete(path: Path) -> bool:
-    """Does the file start like a PDF and end with the end marker?"""
-    try:
-        with path.open("rb") as handle:
-            if handle.read(5) != b"%PDF-":
-                return False
-            handle.seek(0, os.SEEK_END)
-            handle.seek(max(0, handle.tell() - TAIL_BYTES))
-            return b"%%EOF" in handle.read()
-    except OSError:
-        return False
-
-
 def _hash_and_complete(path: Path) -> tuple[str, bool]:
     """Read a file once to compute its SHA-256 and check %PDF- / %%EOF."""
     hasher = hashlib.sha256()
@@ -146,16 +129,16 @@ def _hash_and_complete(path: Path) -> tuple[str, bool]:
             if len(head) < 5:
                 head += chunk[:5 - len(head)]
             hasher.update(chunk)
-            if len(chunk) >= TAIL_BYTES:
-                tail = chunk[-TAIL_BYTES:]
+            if len(chunk) >= storage.TAIL_BYTES:
+                tail = chunk[-storage.TAIL_BYTES:]
             else:
-                tail = (tail + chunk)[-TAIL_BYTES:]
-    return hasher.hexdigest(), head == b"%PDF-" and b"%%EOF" in tail
+                tail = (tail + chunk)[-storage.TAIL_BYTES:]
+    return hasher.hexdigest(), head == b"%PDF-" and (b"%%EOF" in tail or storage.whole_pdf(path))
 
 
 def judge(path: Path, *, _is_complete: bool | None = None) -> Verdict:
     """Sort one PDF into paper / maybe / other, from its first and last pages."""
-    complete = _complete(path) if _is_complete is None else _is_complete
+    complete = storage.whole_pdf(path) if _is_complete is None else _is_complete
     if not complete:
         return Verdict("incomplete", "not a whole PDF (still downloading?)")
     from . import extract
@@ -439,9 +422,9 @@ def take(cfg: Config, conn: sqlite3.Connection, names: list[str], mode: str = "m
         try:
             target = _free_name(target_dir, name)
             if mode == "copy":
-                shutil.copy2(source, target)        # keeps the modification time
+                storage.copy_file(source, target)
             else:
-                shutil.move(source, target)
+                storage.move_file(source, target)
         except OSError as error:
             refused.append((name, f"{type(error).__name__}: {error}"))
             continue

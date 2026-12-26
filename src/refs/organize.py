@@ -14,7 +14,6 @@ trashed, and nothing is ever put into their folders.
 
 from __future__ import annotations
 
-import shutil
 import sqlite3
 from pathlib import Path
 
@@ -176,9 +175,6 @@ def copy_many(cfg: Config, conn: sqlite3.Connection, paths: list[str],
     The originals may be in a managed folder: they are only read. The pairs are
     marked as kept on purpose, so they do not turn up under Copies.
     """
-    import json
-    from datetime import datetime, timezone
-
     unique_paths = list(dict.fromkeys(paths))
     if not unique_paths:
         return [], []
@@ -202,7 +198,6 @@ def copy_many(cfg: Config, conn: sqlite3.Connection, paths: list[str],
     hash_by_path = dict(conn.execute(
         f"SELECT path, hash FROM paths WHERE path IN ({placeholders})", unique_paths
     ).fetchall())
-    journal_lines: list[str] = []
     kept_hashes: list[str] = []
     done, refused = [], []
 
@@ -215,20 +210,15 @@ def copy_many(cfg: Config, conn: sqlite3.Connection, paths: list[str],
             target = target_dir / source.name
             if target.exists():
                 raise Refused(f"{folder} already has a file called {source.name}")
-            shutil.copy2(source, target)                 # keeps the modification time
-            kept_hashes.append(file_hash)
             new_rel = f"{folder}/{source.name}"
-            journal_lines.append(json.dumps({
-                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "from": rel, "to": new_rel, "hash": file_hash, "action": "copy",
-            }, ensure_ascii=False) + "\n")
+            rename.relocate(cfg, rel, new_rel, file_hash, "copy")
+            kept_hashes.append(file_hash)
             done.append((rel, new_rel))
         except Refused as error:
             refused.append((rel, str(error)))
         except OSError as error:                     # e.g. the file vanished meanwhile
             refused.append((rel, f"{type(error).__name__}: {error}"))
 
-    rename.journal_many(cfg, journal_lines)
     if kept_hashes:
         keep_copies_many(cfg, kept_hashes)
     return done, refused

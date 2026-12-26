@@ -368,7 +368,11 @@ def load(config_file: Path | None = None) -> Config:
     user = None
     if config_file.is_file():
         with config_file.open("rb") as handle:
-            user = tomllib.load(handle)
+            try:
+                user = tomllib.load(handle)
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+                raise SystemExit(f"{short_home(config_file)} cannot be read: {error}. Fix that line, or put back "
+                                 f"the version before the last save, {config_file.name}.bak.") from None
     return _build(user)
 
 

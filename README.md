@@ -53,7 +53,8 @@ Everything else stays out until you bring it in. `~/Downloads`, and any folder y
 | Layer | Location | Role |
 |---|---|---|
 | **Your PDFs** | Your library folder (Dropbox, iCloud, etc.) | Plain files you can open in Preview, annotate on an iPad, or browse in Finder. |
-| **Synced records** | `<library>/.refs/` | Small, versioned JSON files per work (`works/`), read records, `collections.json`, undo journal, annotation backups, and a continuously updated `library.bib`. Syncs across Macs; older versions never overwrite newer schemas. |
+| **Synced records** | `<library>/.refs/` | Small, versioned JSON files per work (`works/`), read records, `collections.json`, undo journal, annotation backups, and a continuously updated `library.bib`. Syncs across Macs: changes made on two Macs at once are combined, and older versions never overwrite newer schemas. |
+| **Daily copies** | `~/Library/Application Support/refs/copies/` | A copy of the records, made once a day on this Mac: the last 7 days, then one a week for 8 weeks (`refs backups`). |
 | **Reading notes** | Any folder you choose, such as one in an Obsidian vault (`<citekey>.md`) | Standard Markdown with YAML front matter. |
 | **Local index** | `~/Library/Application Support/refs/index.db` | Fast SQLite FTS5 index, semantic vectors, cached highlights, and reading ledger — purely a rebuildable cache. |
 
@@ -260,9 +261,21 @@ The AI tags each paper with one or two broad fields and up to two methods, chose
 
 ### Privacy & safety
 - **Never sent to AI**: Filenames, your notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to the AI*).
-- **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. The weekly retraction check sends the DOIs in your library to Crossref. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings → Paper sources*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
-- **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1` and uses a per-Mac token for the bookmarklet.
-- **Non-destructive file handling**: `refs` only renames files automatically in your quick-add/library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero.
+- **Registry lookups**: Send the paper's identifiers, or its title with up to three author surnames, the year and the journal, to Crossref, OpenAlex and arXiv. The weekly retraction check sends the DOIs in your library to Crossref. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings → Paper sources*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
+- **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1`, answers only programs of your own account on this Mac, cannot be shown inside another website, and uses a per-Mac token for the bookmarklet.
+- **Non-destructive file handling**: `refs` only renames files automatically in your quick-add/library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero. Undo stops at a step it cannot reverse (you renamed the file since, say) and says so.
+
+### Backups
+Your PDFs and notes are ordinary files, so whatever backs up your Mac backs them up too; a sync service alone is not a backup, since a deletion syncs as well. Time Machine, or any other backup of the library folder and the notes folder, covers everything `refs` cannot make again: keep `.refs` inside the library in it (it is a hidden folder).
+
+Besides that, `refs` copies its own records (tags, projects, corrections, reading history) once a day to this Mac, outside the library. A record that gets damaged is put back from the newest good copy, and the damaged file is kept in `.refs/damaged`. To go back to an earlier day yourself:
+
+```sh
+refs backups                               # which copies there are
+refs backups restore 2026-12-20            # put the records back as they were that day
+```
+
+On a new Mac, install `refs`, choose the same library folder, and everything is there. The index is rebuilt from the records.
 
 ---
 
@@ -274,6 +287,7 @@ refs init                                  # interactive first-run setup
 refs setup-key                             # store an API key in Keychain (--provider openai, google, openrouter)
 refs compare                               # try effort levels on 20 of your papers, scored
 refs setup-key --openalex                  # optional free OpenAlex key: more searches a day
+refs backups                               # daily copies of tags, projects and other records (now, restore)
 refs doctor                                # check setup, folders, index, key, service
 refs service status                        # background service (install, restart, uninstall)
 refs serve --open                          # run in the foreground instead of background

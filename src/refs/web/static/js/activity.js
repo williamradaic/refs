@@ -61,6 +61,7 @@ function drawChip() {
   const [text, title, bad] = !s ? ["no answer", `${APP} is not answering`, true]
     : !s.watching ? ["not watching", `This ${APP} does not follow your folders: it was started with --no-watch, or another one already does`]
     : p ? [`${p.stage}${stageNumbers(p).share === null ? " …" : ` ${p.done}/${p.total}`}`, p.file ? fileName(p.file) : stageName(s)]
+    : blocked && s.blocked.every((b) => b.by === "missing") ? ["folder not found", "A folder of your library is not there", true]
     : refused ? [`${count(blocked, "folder")} blocked`, "macOS is not letting it be read", true]
     : blocked ? ["waiting for macOS", "macOS is asking whether a folder may be read"]
     : s.pending ? ["changes seen", "Waiting for the folders to settle before reading them"]
@@ -108,7 +109,7 @@ function drawPanel() {
       <div data-part="recent"></div><div data-part="foot" class="foot"></div>`;
   }
   put("helper", longRead(p) ? helper("reading", { size: 0.72 }) : "");
-  put("blocked", blockedHtml(s?.blocked, s?.program));
+  put("blocked", blockedHtml(s?.blocked, s?.program, { library: s?.library }));
   const bar = panel.querySelector(".progress");
   bar.hidden = !p;
   if (p) {
@@ -169,6 +170,12 @@ function drawNotice(s) {
   } else if (s.blocked?.length && !s.blocked.every((b) => b.by === "waiting") && !explained()) {
     notice(`${APP} cannot read ${s.blocked.length === 1 ? s.blocked[0].path || "your library folder" : `${s.blocked.length} folders`}.`,
            { tone: "bad", actions: [{ label: "How to fix it", run: () => toggleActivity(true) }] });
+  } else if (s.safety?.length) {
+    // Records that were damaged, or that two Macs changed at once (safety.py).
+    const last = s.safety.at(-1), more = s.safety.length - 1;
+    notice(last.text + (more ? ` (And ${count(more, "earlier message")} of this kind.)` : ""),
+           { tone: ["damaged", "gone"].includes(last.kind) ? "bad" : "warn",
+             actions: [{ label: "OK", run: () => { s.safety = []; post("/api/safety/seen"); } }] });
   } else if (s.limit_reached) {
     notice("This month’s reading limit is used up. New PDFs wait until next month.", { tone: "warn", actions: [{ label: "Change the limit", run: () => openSettings("ai") }] });
   } else if (openalex?.limited_until) {

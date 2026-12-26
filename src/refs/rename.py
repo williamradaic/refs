@@ -15,12 +15,11 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from . import naming, records, works
+from . import naming, records, storage, works
 from .config import Config
 
 
@@ -151,7 +150,7 @@ def blocked_reason(cfg: Config, rel: str) -> str | None:
 
 
 def apply(cfg: Config, rel: str, new_name: str, file_hash: str | None = None, *,
-          _checked: bool = False, _journal_entries: list[str] | None = None) -> str | None:
+          _checked: bool = False) -> str | None:
     """Rename one file in place. Returns the new relative path, or None if skipped."""
     old = cfg.absolute(rel)
     new = old.with_name(new_name)
@@ -159,37 +158,38 @@ def apply(cfg: Config, rel: str, new_name: str, file_hash: str | None = None, *,
         return None
     if new.exists():                      # never overwrite: another file has that name
         return None
-    os.rename(old, new)
     new_rel = str(PurePosixPath(rel).with_name(new_name))
-    if _journal_entries is not None:
-        _journal_entries.append(json.dumps({
-            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "from": rel, "to": new_rel, "hash": file_hash, "action": "rename",
-        }, ensure_ascii=False) + "\n")
-    else:
-        journal(cfg, rel, new_rel, file_hash)
+    relocate(cfg, rel, new_rel, file_hash)
     return new_rel
 
 
-def journal(cfg: Config, rel: str, new_rel: str, file_hash: str | None, action: str = "rename") -> None:
-    """Record one rename, move or copy, so `undo` can reverse it."""
+def relocate(cfg: Config, rel: str, new_rel: str, file_hash: str | None, action: str = "rename") -> None:
+    """Rename, move or copy ("copy") one file, with its line in the journal so
+    `undo` can reverse it. The line is written first: whatever stops refs
+    halfway through many files, every one that moved can be put back."""
     path = journal_path(cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps({
-            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "from": rel, "to": new_rel, "hash": file_hash, "action": action,
-        }, ensure_ascii=False) + "\n")
-
-
-def journal_many(cfg: Config, entries: list[str]) -> None:
-    """Append multiple pre-serialized JSONL journal lines in a single open."""
-    if not entries:
-        return
-    path = journal_path(cfg)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.writelines(entries)
+    line = (json.dumps({
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "from": rel, "to": new_rel, "hash": file_hash, "action": action,
+    }, ensure_ascii=False) + "\n").encode()
+    with records.turn(path.parent), path.open("a+b") as handle:
+        before = handle.seek(0, os.SEEK_END)
+        if before:                        # a line cut short (a full disk) ends here
+            handle.seek(before - 1)
+            if handle.read(1) != b"\n":
+                line = b"\n" + line
+        try:
+            handle.write(line)
+            handle.flush()
+            source, target = cfg.absolute(rel), cfg.absolute(new_rel)
+            (storage.copy_file if action == "copy" else storage.move_file)(source, target)
+        except BaseException:
+            try:
+                handle.truncate(before)   # it did not happen
+            except OSError:
+                pass
+            raise
 
 
 def to_trash(source: Path) -> Path:
@@ -200,8 +200,32 @@ def to_trash(source: Path) -> Path:
     while target.exists():                         # never overwrite something in the Trash
         target = trash_dir / f"{source.stem} {number}{source.suffix}"
         number += 1
-    os.rename(source, target)                      # same disk: a move, not a copy
+    storage.move_file(source, target)
     return target
+
+
+class CannotUndo(Exception):
+    """The last step cannot be reversed; the message says why. `restored` holds
+    the steps reversed before it, as `undo` returns them."""
+
+    def __init__(self, message: str, restored: list[tuple[str, str, str]]):
+        super().__init__(message)
+        self.restored = restored
+
+
+def _why_not(entry: dict, current: Path, original: Path) -> str | None:
+    """Why one step cannot be reversed, or None if it can."""
+    was, now = entry["from"], entry["to"]
+    if entry.get("action") == "copy":
+        if not current.exists():
+            return f"the copy {now} is no longer there"
+        return None if original.exists() else f"{now} is the only copy left, as {was} is no longer there"
+    if not current.exists():
+        return f"{was} is already back" if original.exists() else \
+            f"{now} has been renamed, moved or removed since"
+    if original.exists():
+        return f"there is another file at {was} now"
+    return None if original.parent.is_dir() else f"its folder, {PurePosixPath(was).parent}, is no longer there"
 
 
 def undo(cfg: Config, count: int = 1) -> list[tuple[str, str, str]]:
@@ -210,31 +234,38 @@ def undo(cfg: Config, count: int = 1) -> list[tuple[str, str, str]]:
     Returns (original path, path it had, action). A rename or move is put back;
     a copy is sent to the Trash (not deleted, since you may have marked it up),
     and only while the original is still there, so undo never removes the
-    last copy of a file.
+    last copy of a file. It stops at a step that cannot be reversed
+    (CannotUndo) instead of reversing an older one you did not mean; that step
+    is then forgotten, so undoing again goes on with the one before it.
     """
     jpath = journal_path(cfg)
     if not jpath.exists():
         return []
-    lines = jpath.read_text(encoding="utf-8").splitlines()
-    restored = []
-    while lines and len(restored) < count:
-        entry = json.loads(lines.pop())
-        action = entry.get("action", "rename")
-        current, original = cfg.absolute(entry["to"]), cfg.absolute(entry["from"])
-        if action == "copy":
-            if current.exists() and original.exists():
-                to_trash(current)
-                restored.append((entry["from"], entry["to"], action))
-        elif current.exists() and not original.exists():
-            os.rename(current, original)
-            restored.append((entry["from"], entry["to"], action))
-    temporary = jpath.with_name(f".{jpath.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        temporary.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
-        temporary.replace(jpath)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
+    with records.turn(jpath.parent):
+        lines = jpath.read_text(encoding="utf-8", errors="replace").splitlines()
+        restored, problem = [], None
+        try:
+            while lines and len(restored) < count and problem is None:
+                try:
+                    entry = json.loads(lines[-1])
+                    current, original = cfg.absolute(entry["to"]), cfg.absolute(entry["from"])
+                except (ValueError, KeyError, TypeError):
+                    lines.pop()                          # a line cut short says nothing
+                    continue
+                action = entry.get("action", "rename")
+                problem = _why_not(entry, current, original)
+                if problem is None:
+                    if action == "copy":
+                        to_trash(current)
+                    else:
+                        storage.move_file(current, original)
+                    restored.append((entry["from"], entry["to"], action))
+                lines.pop()
+        finally:
+            storage.write_file("".join(line + "\n" for line in lines).encode(), jpath)
+    if problem is not None:
+        raise CannotUndo(f"The last {'step' if not restored else 'step left'} cannot be undone: {problem}. "
+                         "Undo again for the step before it.", restored)
     return restored
 
 
@@ -347,8 +378,6 @@ def apply_many(cfg: Config, proposals: list[Proposal]) -> list[tuple[str, str]]:
     no_rename_lower = frozenset(n.lower() for n in cfg.no_rename)
     blocked_cache: dict[str, str | None] = {}
     git_cache: dict[str, bool] = {}
-    journal_lines: list[str] = []
-    dirty_works: set[str] = set()
     done = []
     for proposal in proposals:
         folder, sep, old_name = proposal.path.rpartition("/")
@@ -359,7 +388,7 @@ def apply_many(cfg: Config, proposals: list[Proposal]) -> list[tuple[str, str]]:
         if blocked_cache[folder]:
             continue
         new_rel = apply(cfg, proposal.path, proposal.new_name, proposal.file_hash,
-                        _checked=True, _journal_entries=journal_lines)
+                        _checked=True)
         if new_rel is None:
             continue
         done.append((proposal.path, new_rel))
@@ -368,9 +397,5 @@ def apply_many(cfg: Config, proposals: list[Proposal]) -> list[tuple[str, str]]:
             former = work["user"].setdefault("former_names", [])
             if old_name not in former:
                 former.append(old_name)
-                dirty_works.add(work["id"])
-    journal_many(cfg, journal_lines)
-    wdir = works.works_dir(cfg)
-    for wid in dirty_works:
-        records.write_json(wdir / f"{wid}.json", all_works[wid])
+                records.write_json(works.works_dir(cfg) / f"{work['id']}.json", work, durable=False)
     return done

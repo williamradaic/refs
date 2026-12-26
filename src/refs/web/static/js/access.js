@@ -17,6 +17,14 @@ export function blockedHtml(blocked, program, { library = "", retry = true } = {
       <p class="mono program">${esc(program)}</p>
       <p>Allow it to see the PDFs in there. If you don’t, the rest of ${APP} works the same. This page goes on by itself once you have answered.</p></div>`;
   }
+  const missing = blocked.filter((b) => b.by === "missing");
+  if (missing.length === blocked.length) {
+    const whole = missing.some((b) => !b.path), kept = missing.reduce((n, b) => n + (b.pdfs ?? 0), 0);
+    return `<div class="blocked" role="alert"><p><strong class="bad">${whole ? `Your library folder is not there${library ? `: <b class="mono">${esc(library)}</b>` : ""}` : `Not found: ${names}`}</strong></p>
+      <p>${whole ? `Your papers are not deleted: ${APP} cannot see them now.` : `${kept.toLocaleString()} ${kept === 1 ? "PDF was" : "PDFs were"} in there. ${kept === 1 ? "It stays" : "They stay"} in the list, but cannot be opened.`}
+        If it is on a disk, connect the disk. If you moved or renamed it, choose where it is now in settings.</p>
+      <div class="buttons"><button type="button" class="btn main" data-access="folders">Open settings</button>${again}</div></div>`;
+  }
   if (!blocked.some((b) => b.by === "macos")) {
     return `<div class="blocked" role="alert"><p><strong class="bad">${APP} cannot read ${names}</strong></p>
       <p>${esc(blocked[0].why)}. What is in there is not counted or listed. Check the permissions in Finder (Get Info).</p>
@@ -35,6 +43,7 @@ export function blockedHtml(blocked, program, { library = "", retry = true } = {
 document.addEventListener("click", async (event) => {
   const what = event.target.closest?.("[data-access]")?.dataset.access;
   if (!what) return;
+  if (what === "folders") { (await import("./settings.js")).openSettings("folders"); return; }
   await post("/api/access", { what });
   if (what === "retry") say("Looking again …");
 });

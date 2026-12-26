@@ -50,16 +50,17 @@ class Invalid(ValueError):
     """A project name or setting that cannot be used; the message says why."""
 
 
-# The page can send two changes at once, each on its own thread. Every function
-# that reads the registry, changes it and writes it back waits its turn.
+# The page can send two changes at once, each on its own thread, and a command
+# can run beside it. Every function that reads the registry, changes it and
+# writes it back waits its turn (records.turn is the same, across programs).
 _turn = threading.RLock()
 
 
 def _in_turn(change):
     @wraps(change)
-    def waits(*args, **kwargs):
-        with _turn:
-            return change(*args, **kwargs)
+    def waits(cfg, *args, **kwargs):
+        with _turn, records.turn(registry_path(cfg).parent):
+            return change(cfg, *args, **kwargs)
     return waits
 
 
@@ -120,7 +121,13 @@ def registry_path(cfg: Config) -> Path:
 
 def load(cfg: Config) -> dict[str, dict]:
     """Every registered collection, by name."""
-    data = records.read_json(registry_path(cfg)) or {}
+    path = registry_path(cfg)
+    data = records.read_json(path)
+    if data is None and records.state(path) == "damaged":
+        from . import safety
+        safety.mend(cfg, path)                     # a copy from an earlier day, if there is one
+        data = records.read_json(path)
+    data = data or {}
     return _without_courses(dict(data.get("collections") or {}))
 
 
