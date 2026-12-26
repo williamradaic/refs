@@ -1,0 +1,28 @@
+{
+  "name": "refs-desktop",
+  "productName": "Lampion",
+  "version": "0.1.0",
+  "private": true,
+  "description": "refs in a window of its own (a trial)",
+  "license": "MIT",
+  "repository": "github:williamradaic/refs",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "pack": "electron-builder --dir"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.williamradaic.refs.desktop",
+    "files": ["*.js", "*.html", "icon.png"],
+    "icon": "icon.png",
+    "publish": null,
+    "directories": { "output": "dist" },
+    "mac": { "target": "dir", "category": "public.app-category.education" },
+    "linux": { "target": "dir", "category": "Education" }
+  }
+}
