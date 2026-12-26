@@ -239,7 +239,7 @@ def make_folder(cfg: Config, folder: str, *, anywhere: bool = False) -> str:
     if any(ch in p for p in parts for ch in ("\\", ":", "\0")):
         raise Refused("folder names cannot contain \\, : or control characters")
     clean = "/".join(parts)
-    if not anywhere and not any(clean.startswith(root + "/") for root in cfg.watched):
+    if not anywhere and (clean in cfg.watched or not cfg.is_watched(clean)):
         raise Refused("new folders go inside one of the watched folders")
     if reason := _folder_allowed(cfg, clean):
         raise Refused(f"cannot create a folder there: {reason}")

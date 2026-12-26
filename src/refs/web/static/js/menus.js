@@ -23,6 +23,7 @@ import { detailDone, detailTab, focusNote, showTab } from "./detail.js";
 import { READ_ORDER, openAppendixPicker } from "./detail_extras.js";
 import { chooseImportFolder } from "./folder_import.js";
 import { MARKS } from "./icons.js";
+import { openIdentify } from "./identifying.js";
 import { openImport } from "./importer.js";
 import { search, select } from "./list.js";
 import { SEP, closeMenu, dragFrom, menuOpen, menuOwner, openMenu, toggleMenu } from "./menu.js";
@@ -86,6 +87,7 @@ export function paperMenu(row) {
     has && { label: "Open in Preview", key: "p", run: () => act("preview") },
     has && { label: "Show in Finder", key: "f", run: () => act("reveal") },
     has && !item.status && { label: "Identify it now", run: () => identify(path) },
+    has && !item.work_id && { label: "Say what it is…", run: () => openIdentify(path) },
     SEP,
     w && { label: item.queued ? "Take off the queue" : "Put on the queue", key: "q", run: () => act("queue") },
     w && { label: "Mark as", sub: READ_ORDER.map((status) => ({ label: capital(status), radio: true,

@@ -197,7 +197,8 @@ def test_registries_out_of_reach_are_asked_again(mac, monkeypatch):
         raise httpx.ConnectError("offline")
     monkeypatch.setattr(resolve, "by_ids", down)
     watcher = Watcher(setup(mac), notifier=None)
-    assert all("tried again" in r.skipped for r in watcher.run_pass()) and len(calls) == 1
+    assert all("tried again" in r.skipped for r in watcher.run_pass()) and len(calls) == 2
+    assert watcher._put_off                                       # so it looks again by itself
     monkeypatch.setattr(resolve, "by_ids", good)
     assert all(r.processed_now for r in watcher.run_pass())
 

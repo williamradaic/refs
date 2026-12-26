@@ -72,11 +72,14 @@ def _parts(folder: str) -> tuple[str, ...]:
 class Layout:
     """The watched folders of one library, the quick-add folder and the shared ones."""
 
-    def __init__(self, roots: list[str], dump: str, shared: dict[str, str] | None = None) -> None:
+    def __init__(self, roots: list[str], dump: str, shared: dict[str, str] | None = None,
+                 library: str = "") -> None:
+        # The library folder's own name, when it is watched as a whole.
+        self.library = library if "." in roots else ""
         # Folders shared with coauthors, and their collections (collection.py).
         self.shared = {_parts(folder): name for folder, name in (shared or {}).items()}
         self.dump = _parts(dump)
-        self.roots = [parts for root in roots if (parts := _parts(root)) and parts != self.dump]
+        self.roots = [parts for root in roots if root != "." and (parts := _parts(root)) and parts != self.dump]
         self.roots.sort(key=len, reverse=True)           # the inner of two watched folders first
 
     def derive(self, rel_path: str) -> Context:
@@ -103,6 +106,11 @@ class Layout:
             if len(dirs) > used:                    # a folder in the watched folder
                 slug = dirs[used]
                 key, used = f"{area}/{slug}", used + 1
+        elif self.library:                          # the whole library folder is watched
+            key = area = self.library
+            if dirs:
+                slug = dirs[0]
+                key, used = f"{area}/{slug}", 1
         elif dirs:                                  # outside every watched folder
             area = key = dirs[0]
             used = 1
@@ -123,10 +131,11 @@ class Layout:
 
 
 @lru_cache(maxsize=64)
-def _cached_layout(roots: tuple[str, ...], dump: str, shared: tuple[tuple[str, str], ...]) -> Layout:
-    return Layout(list(roots), dump, dict(shared))
+def _cached_layout(roots: tuple[str, ...], dump: str, shared: tuple[tuple[str, str], ...], library: str) -> Layout:
+    return Layout(list(roots), dump, dict(shared), library)
 
 
 def layout_for(cfg: Config) -> Layout:
     """The layout of this library's folders (`roots`, `dump`, shared collections)."""
-    return _cached_layout(tuple(cfg.roots), cfg.dump, tuple(sorted(cfg.shared_collections.items())))
+    return _cached_layout(tuple(cfg.roots), cfg.dump, tuple(sorted(cfg.shared_collections.items())),
+                          cfg.dropbox_root.name)

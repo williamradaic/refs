@@ -144,6 +144,11 @@ PAGE_ONLY = ("theme", "mode", "helper", "cite_style")
 PROTECTIVE = ("exclude_paths", "ignore_dirs", "no_llm", "no_rename")
 
 
+# In `roots`: the library folder itself, with everything in it. For PDFs that sit
+# loose in one folder.
+WHOLE = "."
+
+
 @dataclass(frozen=True)
 class Config:
     """Resolved settings for one run of the program."""
@@ -191,11 +196,17 @@ class Config:
     def watched(self) -> list[str]:
         """Every folder refs indexes: the roots, plus each shared collection's
         folder that is not inside one of them already."""
+        if WHOLE in self.roots:
+            return list(self.roots)
         root_prefixes = tuple(r.rstrip("/") + "/" for r in self.roots)
         root_set = set(self.roots)
         extra = [f for f in self.shared_folders
                  if f not in root_set and not f.startswith(root_prefixes)]
         return list(dict.fromkeys([*self.roots, *extra]))
+
+    def watched_names(self) -> list[str]:
+        """The watched folders, as people read them."""
+        return [short_home(self.dropbox_root) if r == WHOLE else r for r in self.watched]
 
     @cached_property
     def _watched_match(self) -> tuple[frozenset[str], tuple[str, ...]]:
@@ -205,6 +216,8 @@ class Config:
     def is_watched(self, rel: str) -> bool:
         """Is this library-relative path (a file or a folder) inside a watched folder?"""
         rel = rel.strip("/")
+        if WHOLE in self.roots:
+            return rel not in {"", WHOLE} and not rel.startswith("..")
         exact, prefixes = self._watched_match
         return rel in exact or rel.startswith(prefixes)
 

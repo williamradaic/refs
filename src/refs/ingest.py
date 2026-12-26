@@ -42,6 +42,7 @@ class Ingested:
     skipped: str | None = None   # why it was left for later, if it was
     processed_now: bool = False  # True if the pipeline ran (as opposed to a cached read)
     looked_up: bool = False      # no API key: only its printed identifiers were tried, in vain
+    put_off: bool = False        # a registry could not be asked: worth another try soon
     issues: list[str] = field(default_factory=list)
 
 
@@ -155,11 +156,9 @@ def looked_up(conn: sqlite3.Connection) -> dict[str, str]:
 
 
 def _identify(cfg: Config, conn: sqlite3.Connection, item: Ingested,
-              hint_ids: dict[str, str] | None) -> bool:
-    """Identify one file without the model. False when no registry can be
-    reached, so there is no point in trying the next file."""
-    import httpx
-
+              hint_ids: dict[str, str] | None) -> None:
+    """Identify one file without the model. A registry that cannot be reached
+    costs only the files that need it."""
     from . import pipeline, resolve
 
     row = conn.execute("SELECT kind FROM files WHERE hash=?", (item.file_hash,)).fetchone()
@@ -168,10 +167,12 @@ def _identify(cfg: Config, conn: sqlite3.Connection, item: Ingested,
                                            kind=row["kind"] if row else None, hint_ids=hint_ids)
     except resolve.Unavailable as error:
         item.skipped = f"{error}; it will be tried again"
-        return error.why != "offline"
+        item.put_off = True
+        return
     except Exception as error:                      # noqa: BLE001 (a registry's trouble; tried again later)
         item.skipped = f"the registries could not be asked ({type(error).__name__}); it will be tried again"
-        return not isinstance(error, httpx.TransportError)
+        item.put_off = True
+        return
     if item.read is None:
         item.looked_up = True
         item.skipped = f"{why}; with an API key, {providers.of(cfg).provider.name} can read it"
@@ -182,7 +183,37 @@ def _identify(cfg: Config, conn: sqlite3.Connection, item: Ingested,
         item.issues = list(item.read["issues"])
         conn.execute("DELETE FROM lookups WHERE hash=?", (item.file_hash,))
     conn.commit()
-    return True
+
+
+def _remember_why(conn: sqlite3.Connection, items: list[Ingested]) -> None:
+    """Keep why each PDF was left for later, so that the page can say it."""
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for item in items:
+        if item.read is None and item.skipped and not item.looked_up:
+            conn.execute("INSERT OR REPLACE INTO put_off VALUES (?, ?, ?)", (item.file_hash, now, item.skipped))
+        else:
+            conn.execute("DELETE FROM put_off WHERE hash=?", (item.file_hash,))
+    conn.commit()
+
+
+def why_not(conn: sqlite3.Connection, file_hash: str) -> str | None:
+    """Why this PDF is not identified, as the last try ended; None if there was none."""
+    for table in ("put_off", "lookups"):
+        if row := conn.execute(f"SELECT why FROM {table} WHERE hash=?", (file_hash,)).fetchone():
+            return row[0]
+    return None
+
+
+def identify_as(cfg: Config, conn: sqlite3.Connection, rel: str, file_hash: str, record: dict) -> Ingested:
+    """You said what this PDF is (pipeline.by_hand): file it under that record.
+    The caller holds `exclusive(cfg)`."""
+    from . import pipeline
+    pipeline.by_hand(cfg, file_hash, rel, record)
+    for table in ("put_off", "lookups"):
+        conn.execute(f"DELETE FROM {table} WHERE hash=?", (file_hash,))
+    conn.commit()
+    [item] = ingest(cfg, conn, [(rel, file_hash)], check_complete=False)
+    return item
 
 
 def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], *,
@@ -209,7 +240,6 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
     """
     results = [Ingested(rel=rel, file_hash=h) for rel, h in files]
     api, no_key = None, False
-    reachable = True                            # without a key: do the registries answer?
     spent = 0.0                                 # dollars this run, for budget_left
     topics: list[str] | None = None
     llm_mod = pipeline_mod = None
@@ -234,10 +264,7 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
             except SystemExit:                  # no API key stored
                 no_key = True
         if api is None and not confidential:
-            if reachable:
-                reachable = _identify(cfg, conn, item, hint_ids)
-            else:
-                item.skipped = "the registries cannot be reached; it will be tried again"
+            _identify(cfg, conn, item, hint_ids)
             _tell(on_result, item)
             continue
         if budget_left is not None and not confidential and spent + budget.per_pdf(cfg) > budget_left:
@@ -259,6 +286,7 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
 
     if progress is not None:                    # all read: filing and indexing follow
         progress(len(results), len(results), "")
+    _remember_why(conn, results)
 
     # 2. File everything under its work (and attach PDFs that a "wanted" work awaited).
     file_to_work = works.sync(cfg)
@@ -402,6 +430,9 @@ def reread(cfg: Config, conn: sqlite3.Connection,
         if api is None and not confidential:
             # What the model read is worth more than what an identifier gives: keep it.
             before = records.load_read(cfg, file_hash)
+            if pipeline.by_you(before):
+                failed.append((rel, "you said what this PDF is; change it with Edit"))
+                continue
             if before is not None and not pipeline.by_identifier(before):
                 failed.append((rel, "no API key (run `refs setup-key`)"))
                 continue

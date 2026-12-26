@@ -295,6 +295,8 @@ def _inside(key: str, text: str, root: Path) -> str:
         except ValueError:
             raise SettingError(key, f"This folder is not inside the library folder, {_home(root)}. Choose one inside it.") from None
     text = text.strip("/")
+    if key == "roots" and text == config.WHOLE:
+        return text
     if text in {"", "."} or ".." in Path(text).parts:
         raise SettingError(key, f"{text!r} is not a folder inside the library folder")
     return text
@@ -433,7 +435,7 @@ def save(changes: dict, path: Path | None = None, *, only_unset: bool = False) -
     # (It is created below if new, so it need not exist yet.)
     roots = clean.get("roots", before.roots)
     dump = clean.get("dump", before.dump)
-    if roots and not any(dump == r or dump.startswith(r + "/") for r in roots):
+    if roots and not any(r == config.WHOLE or dump == r or dump.startswith(r + "/") for r in roots):
         clean["roots"] = roots = [*roots, dump]
     if "roots" in clean or "dropbox_root" in clean:
         for folder in roots:

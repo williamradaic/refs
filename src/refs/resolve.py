@@ -439,6 +439,25 @@ def by_doi(doi: str, *, refresh: bool = False) -> Record | None:
     return record
 
 
+def by_pmid(pmid: str, *, refresh: bool = False) -> Record | None:
+    """Look a PubMed number up: OpenAlex knows its DOI, and Crossref the rest."""
+    response = _get(f"https://api.openalex.org/works/pmid:{pmid}", refresh=refresh)
+    if response is None:
+        return None
+    record = _from_openalex(response.json())
+    return (by_doi(record.doi, refresh=refresh) if record.doi else None) or record
+
+
+def by_isbn(isbn: str) -> list[Record]:
+    """The books and chapters Crossref has under an ISBN, books first."""
+    response = _get("https://api.crossref.org/works", {"filter": f"isbn:{isbn}", "rows": 20})
+    if response is None:
+        return []
+    items = [i for i in response.json()["message"].get("items") or [] if i.get("title")]
+    found = [_from_crossref(i) for i in items]
+    return sorted(found, key=lambda r: r.type not in BOOK_TYPES)
+
+
 def updates_to(dois: list[str]) -> dict[str, list[dict]]:
     """The notices (retractions, corrections, ...) Crossref has on each of these
     DOIs, in one request: DOI -> its `updated-by` list, empty for most papers.
@@ -515,6 +534,7 @@ def by_ids(ids: dict[str, str], *, refresh: bool = False) -> tuple[Record | None
         ("arxiv", lambda arxiv: by_arxiv(arxiv, refresh=refresh)),
         # Older JSTOR-hosted articles are registered as 10.2307/<stable id>.
         ("jstor", lambda jstor: by_doi(f"10.2307/{jstor}", refresh=refresh)),
+        ("pmid", lambda pmid: by_pmid(pmid, refresh=refresh)),
     ):
         if value := ids.get(kind):
             try:
@@ -539,6 +559,9 @@ PUBLISHED_TYPES = {"journal-article", "book", "book-chapter", "monograph", "edit
                    "reference-book", "proceedings-article"}
 
 
+BOOK_TYPES = {"book", "monograph", "edited-book", "reference-book"}
+
+
 _PREPRINT_DOI_PREFIXES = venues.PREPRINT_DOI_PREFIXES
 _PREPRINT_VENUE_RE = venues.PREPRINT_VENUE_RE
 
@@ -554,6 +577,22 @@ def is_published(record: Record) -> bool:
     if record.venue and _PREPRINT_VENUE_RE.search(record.venue):
         return False
     return record.type in PUBLISHED_TYPES
+
+
+_ISBN_RE = re.compile(r"(?:isbn(?:-1[03])?:?\s*)?([\d][\d -]{8,15}[\dxX])", re.I)
+
+
+def isbn_in(text: str) -> str | None:
+    """The ISBN `text` is, digits only, or None. Its last digit checks the others."""
+    m = _ISBN_RE.fullmatch(text.strip())
+    digits = re.sub(r"[ -]", "", m[1]).upper() if m else ""
+    if len(digits) == 13 and digits.isdigit() and digits.startswith(("978", "979")):
+        ok = sum(int(d) * (3 if i % 2 else 1) for i, d in enumerate(digits)) % 10 == 0
+    elif len(digits) == 10 and digits[:9].isdigit():
+        ok = sum((10 if d == "X" else int(d)) * (10 - i) for i, d in enumerate(digits)) % 11 == 0
+    else:
+        return None
+    return digits if ok else None
 
 
 def _from_openalex(work: dict) -> Record:
@@ -683,6 +722,7 @@ def check(record: Record, title: str, surnames: list[str], year: int | None, *,
 
 def best_match(title: str, surnames: list[str], year: int | None, *,
                venue: str | None = None, is_working_paper: bool = False,
+               kind: str | None = None,
                refresh: bool = False) -> tuple[Match | None, list[str]]:
     """Search the registries and return the best candidate that passes the check,
     plus the names of any registry that had to be skipped (quota used up, out
@@ -696,6 +736,9 @@ def best_match(title: str, surnames: list[str], year: int | None, *,
         (give or take one). A match seven years later is a reprint in a book.
       * the PDF is a working paper      -> the published version if one exists
         (it must not predate the draft), otherwise the working-paper record.
+
+    `kind`: what the work is known to be. A "book" is never matched to an article
+    or a chapter: those with its title are reviews of it, and extracts.
 
     OpenAlex is asked as well whenever Crossref offers no ideal candidate.
     """
@@ -722,6 +765,8 @@ def best_match(title: str, surnames: list[str], year: int | None, *,
             _last_trouble[error.host] = error
             skipped.append(name)
             continue
+        if kind == "book":
+            found = [r for r in found if r.type in BOOK_TYPES]
         accepted += [m for m in (check(r, title, surnames, year) for r in found) if m.accepted]
         if any(ideal(m) for m in accepted):
             break
@@ -733,6 +778,40 @@ def best_match(title: str, surnames: list[str], year: int | None, *,
     if is_published(best.record) and not ideal(best):
         return None, skipped
     return best, skipped
+
+
+def candidates(words: str, limit: int = 8) -> tuple[list[Record], list[str]]:
+    """What `words` (a title, perhaps with authors or a year, or an ISBN) may mean,
+    likeliest first, for you to pick from: nothing here is decided. Also why a
+    registry could not be asked, if one could not. Raises Unavailable when none could."""
+    if isbn := isbn_in(words):
+        return by_isbn(isbn)[:limit], []
+    found: list[Record] = []
+    trouble: list[Unavailable] = []
+    for search in (lambda: search_crossref(words, [], None), lambda: search_openalex(words)):
+        try:
+            found += search()
+        except Unavailable as error:
+            trouble.append(error)
+    if len(trouble) == 2:
+        raise trouble[0]
+    typed = _plain(words)
+
+    def likeness(r: Record) -> float:
+        title = _plain(r.title)
+        around = " ".join([title, *map(_plain, r.surnames), str(r.year or "")])
+        # The title itself first; then titles that hold what was typed, beside other words.
+        return max(fuzz.ratio(typed, title), title_similarity(words, r.title), 0.95 * fuzz.token_set_ratio(typed, around))
+
+    kept: dict[str, tuple[float, Record]] = {}
+    for record in found:
+        score = likeness(record)
+        # One paper can be in both registries, and have one record for each version.
+        same = record.doi or f"{_plain(record.title)}|{record.year}|{record.venue}"
+        if score >= 60 and same not in kept:
+            kept[same] = (score, record)
+    ranked = sorted(kept.values(), key=lambda pair: -pair[0])
+    return [record for _, record in ranked[:limit]], [str(e) for e in trouble]
 
 
 def trouble_with(skipped: list[str]) -> Unavailable:

@@ -15,11 +15,13 @@ from dataclasses import dataclass
 from typing import Iterator
 
 from . import access
-from .config import Config
+from .config import WHOLE, Config
 
 # macOS marks online-only cloud files ("dataless") with this flag. Reading one
 # forces a download, so the scanner leaves them alone.
 SF_DATALESS = 0x40000000
+# Folders that the Mac shows as one file: nothing in them is yours to file.
+BUNDLES = (".app", ".photoslibrary", ".bundle")
 
 
 @dataclass(frozen=True)
@@ -77,6 +79,10 @@ def walk_pdfs(cfg: Config, blocked: list[dict] | None = None) -> Iterator[DiskFi
                             continue                   # vanished mid-scan
                         mode = st.st_mode
                         if stat.S_ISDIR(mode):
+                            # With the whole library folder watched: what syncing apps
+                            # and the Mac keep there is not yours.
+                            if root == WHOLE and (name.startswith(".") or name.endswith(BUNDLES)):
+                                continue
                             if name.lower() not in ignore_dirs and full not in skipped:
                                 subdirs.append(full)
                             continue

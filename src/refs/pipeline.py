@@ -142,6 +142,11 @@ def _blank(file_hash: str, rel: str, now: str, info: extract.PdfInfo, ids: dict[
 
 
 def _save(cfg: Config, result: dict) -> dict:
+    before = load_read(cfg, result["hash"])
+    if by_you(before) and not by_you(result) and result["reading"]:
+        # Your word on what this PDF is stays; a new reading adds its summary and tags.
+        result |= {k: before[k] for k in ("registry", "status", "identified_by")}
+        result["reading"]["kind"] = before["reading"]["kind"]
     records.write_json(reads_dir(cfg) / f"{result['hash']}.json", result)
     return result
 
@@ -187,7 +192,7 @@ def _look_up(cfg: Config, result: dict, reading, ids: dict[str, str], refresh: b
         if title and not id_is_published:
             found, skipped = resolve.best_match(
                 title, surnames, reading.year, venue=reading.venue,
-                is_working_paper=reading.is_working_paper, refresh=refresh)
+                is_working_paper=reading.is_working_paper, kind=reading.kind, refresh=refresh)
             # A registry that could not be asked (quota used up) is noted, so
             # this file is looked up again once it is available.
             if found is None and skipped:
@@ -249,16 +254,43 @@ _MAX_DOIS = 3
 # (past a JSTOR or publisher cover), and an author's name stand near it.
 _TITLE_WITHIN = 1500
 _AUTHOR_NEAR = 600
+# A record of a whole book is not this PDF's when the PDF is this short: it is
+# more likely a review of the book, which prints the book's DOI.
+_BOOK_PAGES = 40
+_BOOKS = {"book", "monograph", "edited-book", "reference-book"}
+_REVIEW_RE = re.compile(r"\b(book reviews?|reviewed by|review essay)\b", re.I)
 _APPENDIX_BEFORE = re.compile(r"(?:appendix|appendices|supplement|supplementa(?:l|ry)(?:materials?|information))[a-z0-9]?"
                               r"(?:to|for|of|accompanying)?(?:the(?:paper|article))?$")
 _APPENDIX_AFTER = re.compile(r"(?:online|web|internet|supplementa(?:l|ry)|technical)(?:appendix|materials?|information)")
-_REPLY_BEFORE = re.compile(r"(?:comment|reply|erratum|corrigendum|correction|rejoinder|discussion)(?:on|to|of|for)?$")
-_REPLY_AFTER = re.compile(r"(?:a)?(?:comment|reply|erratum|corrigendum|correction|rejoinder)")
+_REPLY_BEFORE = re.compile(r"(?:(?:comment|reply|erratum|corrigendum|correction|rejoinder|discussion|addendum)(?:on|to|of|for)?"
+                           r"|retraction(?:notice)?(?:to|of|for)?|reviewof|bookreviews?)$")
+_REPLY_AFTER = re.compile(r"(?:a)?(?:comment|reply|erratum|corrigendum|correction|rejoinder|addendum|retraction)")
 
 
 def by_identifier(read: dict | None) -> bool:
-    """Was this file identified without the model, by a printed identifier?"""
-    return (read or {}).get("identified_by") == "identifier"
+    """Was this file identified without the model, by a printed identifier or by you?
+    Then its reading is a registry's record, not what a model read."""
+    return (read or {}).get("identified_by") in {"identifier", "you"}
+
+
+def by_you(read: dict | None) -> bool:
+    """Did you say yourself what this file is?"""
+    return (read or {}).get("identified_by") == "you"
+
+
+def by_hand(cfg: Config, file_hash: str, rel: str, record: dict) -> dict:
+    """You said what this PDF is: save that as its read record. `record` is a
+    registry's (its `source` says which), or what you typed (`source` "you")."""
+    known = resolve.Record(**record)
+    info = extract.read_pdf(cfg.absolute(rel))
+    result = _blank(file_hash, rel, datetime.now(timezone.utc).isoformat(timespec="seconds"), info,
+                    {"doi": known.doi} if known.doi else {})
+    result["identified_by"] = "you"
+    result["reading"] = _reading_from(known, "paper").model_dump()
+    result["registry"] = {"via": "you", "record": known.to_dict(), "title_similarity": 100.0,
+                          "author_overlap": 1.0, "year_gap": 0}
+    result["status"] = "verified"
+    return _save(cfg, result)
 
 
 def _letters(text: str) -> str:
@@ -268,8 +300,8 @@ def _letters(text: str) -> str:
 
 def _own_record(record: resolve.Record, text: str) -> str | None:
     """Is this record about the document itself, or a paper it cites? "paper" or
-    "appendix" when the record's title opens the document and one of its authors
-    is named beside it; None otherwise."""
+    "appendix" when the record's title opens the document and its first author, or
+    two of its authors, are named beside it; None otherwise."""
     from rapidfuzz import fuzz
 
     page = _letters(text)
@@ -289,7 +321,8 @@ def _own_record(record: resolve.Record, text: str) -> str | None:
         names = [n for s in record.surnames if len(n := _letters(s)) >= 2]
         words = set(resolve._plain(text[:4 * _TITLE_WITHIN]).split())
         # A short name ("Li") must be a word of its own; a longer one may be run together.
-        named = any((n in around) if len(n) >= 5 else (n in words) for n in names)
+        near = [(n in around) if len(n) >= 5 else (n in words) for n in names]
+        named = bool(near) and (near[0] or sum(near) >= 2)
         if not (named or (not names and len(title) >= 30)):
             continue
         before, after = page[max(0, start - 60):start], page[end:end + 60]
@@ -300,6 +333,34 @@ def _own_record(record: resolve.Record, text: str) -> str | None:
             continue                               # a comment on the paper, not the paper
         return "paper"
     return None
+
+
+def _reviews(record: resolve.Record, info: extract.PdfInfo) -> bool:
+    """Does this PDF look like a review of the book the record is about? Its title
+    and author stand at the top of the review too."""
+    if resolve._REPLY_RE.search(record.title) or _REVIEW_RE.search(record.title):
+        return False
+    return (record.type in _BOOKS and info.pages < _BOOK_PAGES) \
+        or bool(_REVIEW_RE.search(info.text[:_TITLE_WITHIN]) and record.type in _BOOKS)
+
+
+# The identifiers a registry can be asked about, the most reliable first.
+_LOOKED_UP = ("doi", "nber", "arxiv", "jstor")
+
+
+def _identifiers(info: extract.PdfInfo, given: dict[str, str]) -> list[tuple[str, str]]:
+    """What to ask the registries about a PDF: every DOI it prints, then its
+    other numbers. `given`: what its name, or the page it came from, says."""
+    ids = {**given, **info.ids}
+    dois = [ids["doi"]] if "doi" in ids and not info.dois else []
+    dois += [given["doi"]] if given.get("doi") else []
+    dois += [way for ways in info.dois for way in ways]
+    tries = [("doi", d) for d in dict.fromkeys(dois)]
+    # arXiv's own DOIs are not in Crossref.
+    if "arxiv" not in ids and (own := next((d for d in dois if d.startswith("10.48550/arxiv.")), None)):
+        ids["arxiv"] = own.removeprefix("10.48550/arxiv.")
+    tries = [(k, d) for k, d in tries if not d.startswith("10.48550/arxiv.")]
+    return tries + [(k, ids[k]) for k in _LOOKED_UP[1:] if ids.get(k)]
 
 
 def _names_authors(record: resolve.Record, text: str) -> bool:
@@ -344,33 +405,50 @@ def identify(cfg: Config, file_hash: str, rel: str, *, kind: str | None = None,
     if info.error:
         return None, f"could not open the PDF ({info.error})"
     given = {**(hint_ids or {}), **naming.parse_filename(rel.rsplit("/", 1)[-1]).ids}
-    ids = {**given, **info.ids}
-    if (doi := ids.get("doi", "")).startswith("10.48550/arxiv."):    # arXiv's own DOIs are not in Crossref
-        ids.setdefault("arxiv", doi.removeprefix("10.48550/arxiv."))
-    usable = [k for k in ("doi", "nber", "arxiv", "jstor") if ids.get(k)]
-    if not usable:
+    tries = _identifiers(info, given)
+    if not tries:
         return None, "no DOI, arXiv or NBER number is printed on its first pages"
     if _NOT_PAPER_RE.search(info.text[:_TITLE_WITHIN]) \
             or len({extract.clean_doi(d) for d in extract.DOI_RE.findall(info.text)}) > _MAX_DOIS:
         return None, "it looks like a list or notes about papers, not a paper"
 
     refused = None                                 # the first record that is not this document's
-    for key in usable:
-        record, _ = resolve.by_ids({key: ids[key]})
+    trouble: resolve.Unavailable | None = None     # a registry that could not be asked
+    own: list[tuple[str, str, resolve.Record, str, bool]] = []    # the records that are
+    for key, value in tries:
+        if own and key != "doi":                   # the same paper's other numbers
+            break
+        try:
+            record, _ = resolve.by_ids({key: value})
+        except resolve.Unavailable as error:
+            trouble = trouble or error             # another registry may know the next one
+            continue
         if record is None or not record.title:
             continue
         what = _own_record(record, info.text) if info.has_text else "paper"
-        retitled = (what is None and key == "arxiv" and ids[key] == info.arxiv_stamp
+        if what == "paper" and _reviews(record, info):
+            what = None
+        retitled = (what is None and key == "arxiv" and value == info.arxiv_stamp
                     and _names_authors(record, info.text))
         if retitled:
             what = "paper"
         if what is None:
             label = {"doi": "DOI ", "arxiv": "arXiv ", "nber": "NBER w", "jstor": "JSTOR "}[key]
-            refused = refused or (f"{label}{ids[key]} is registered as \"{record.title}\", "
-                                  "and that title and an author are not at the top of this PDF")
+            refused = refused or (f"{label}{value} is registered as \"{record.title}\", "
+                                  "and that title and its authors are not at the top of this PDF")
             continue
+        if not any(record.doi and record.doi == other.doi for _, _, other, _, _ in own):
+            own.append((key, value, record, what, retitled))
+    if trouble is not None and (not own or own[0][0] == "doi"):    # (a DOI not asked about could fit too)
+        raise trouble
+    if len(own) > 1:
+        return None, (f"{len(own)} DOIs on its first pages fit it ("
+                      + ", ".join(value for _, value, *_ in own) + "), so you decide which one it is")
+
+    for key, value, record, what, retitled in own:
+        ids = {k: v for k, v in {**given, **info.ids}.items() if k not in _LOOKED_UP} | {key: value}
         result = _blank(file_hash, rel, datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                        info, {k: v for k, v in ids.items() if k == key or k not in usable})
+                        info, ids)
         result["identified_by"] = "identifier"
         if not info.has_text:                      # a scan: only its name or its page says what it is
             result["issues"].append("a scan with no text: nothing to check that the title matches")
@@ -383,7 +461,7 @@ def identify(cfg: Config, file_hash: str, rel: str, *, kind: str | None = None,
             match = (read["registry"] or {}).get("record")
             if match is None or _own_record(resolve.Record(**match), info.text) != "paper":
                 read["status"] = "needs-review"
-                read["issues"].append(f"arXiv {ids[key]} is this PDF's own number, but arXiv's title for it, "
+                read["issues"].append(f"arXiv {value} is this PDF's own number, but arXiv's title for it, "
                                       f"\"{record.title}\", is not the one printed here")
                 _save(cfg, read)
         return read, None

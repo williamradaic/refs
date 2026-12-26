@@ -190,3 +190,6 @@ html[data-helper="off"] .helper { display: none; }
   #onboard > form { min-height: 100%; border: 0; border-radius: 0; }
   .pair { grid-template-columns: minmax(0, 1fr); }
 }
+.matches { display: grid; gap: 6px; max-height: 340px; overflow-y: auto; scrollbar-width: thin; }
+.matches strong { font-weight: 500; }
+.identify .inline { margin-bottom: 8px; }
