@@ -99,7 +99,7 @@ def parse_filename(filename: str) -> NameGuess:
                     authors=tokens[:i],
                     year=int(token),
                     title=" ".join(title_tokens) or None,
-                    style="convention",
+                    style="convention" if i >= 1 else "none",
                 )
 
     # 3. JSTOR downloads: Author-CamelCaseTitle-Year.
@@ -177,7 +177,12 @@ def _canonical_name_cached(
         words.pop()
 
     parts = authors + ([str(year)] if year else []) + words + (["ocr"] if ocr else [])
-    return "-".join(p for p in parts if p) + ".pdf"
+    stem = "-".join(p for p in parts if p)
+    if not stem:
+        stem = "untitled"
+    if len(stem.encode("utf-8")) > 200:
+        stem = stem.encode("utf-8")[:200].decode("utf-8", errors="ignore").rstrip("-") or "untitled"
+    return stem + ".pdf"
 
 
 def canonical_name(

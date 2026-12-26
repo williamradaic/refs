@@ -43,14 +43,25 @@ def distance(a: str, b: str, most: int) -> int:
 def nearest(word: str, known: Iterable[tuple[str, int]]) -> str | None:
     """The word of `known` (each with how often it is used) that `word` is most
     likely a slip for: one letter away, or two when it is long."""
-    most = 1 if len(word) < 8 else 2
-    letters, best = set(word), None
+    word_len = len(word)
+    most = 1 if word_len < 8 else 2
+    first_ch = word[:1]
+    letters = tuple(dict.fromkeys(word))
+    best = None
     for other, uses in known:
-        if abs(len(other) - len(word)) > most or len(letters.symmetric_difference(other)) > 2 * most:
+        if abs(len(other) - word_len) > most:
+            continue
+        missing = 0
+        for ch in letters:
+            if ch not in other:
+                missing += 1
+                if missing > most:
+                    break
+        if missing > most:
             continue
         away = distance(word, other, most)
         if away <= most:
-            rank = (away, other[:1] != word[:1], -uses, other)
+            rank = (away, other[:1] != first_ch, -uses, other)
             if best is None or rank < best:
                 best = rank
     return best[-1] if best else None
@@ -91,11 +102,14 @@ def _slips(conn: sqlite3.Connection, terms: list[str], filters: dict) -> list[tu
         tags = [(name.replace("-", " "), uses) for name, uses in _listed(conn, "tags")]
         if not any(tag in name for name, _ in tags) and (meant := nearest(tag, tags)):
             found.append((f"tag:{filters['tag']}", f"tag:{meant.replace(' ', '-')}"))
-    for name in filter(None, filters.get("collection", "").split(",")):
+    col_names = [n for n in filter(None, filters.get("collection", "").split(",")) if len(n) >= 4]
+    if col_names:
         names = _listed(conn, "collections")
         names += [(n.rsplit("/", i)[0], 1) for n, _ in names for i in range(1, n.count("/") + 1)]
-        if len(name) >= 4 and all(name != n for n, _ in names) and (meant := nearest(name, names)):
-            found.append((f"#{name}", f"#{meant}"))
+        known_cols = {n for n, _ in names}
+        for name in col_names:
+            if name not in known_cols and (meant := nearest(name, names)):
+                found.append((f"#{name}", f"#{meant}"))
     return found
 
 

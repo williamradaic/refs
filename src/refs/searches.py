@@ -101,8 +101,17 @@ _PROJECT = re.compile(rf"(?<!\S)([{''.join(re.escape(m) for m in query.MINUS)}]?
 def project_renamed(cfg: Config, old: str, new: str) -> None:
     """A project has a new name: the searches that name it, or a part of it, follow."""
     def renamed(found: re.Match) -> str:
-        name = found[2].lower()
-        return found[1] + new + name[len(old):] if collection.matches(name, old) else found[0]
+        parts = found[2].split(",")
+        out = []
+        changed_part = False
+        for raw in parts:
+            name = raw.lower()
+            if collection.matches(name, old):
+                out.append(new + name[len(old):])
+                changed_part = True
+            else:
+                out.append(raw)
+        return found[1] + ",".join(out) if changed_part else found[0]
 
     if not path(cfg).exists():
         return

@@ -58,17 +58,20 @@ export async function search(keepId = null, ask = "off") {
   const controller = new AbortController();
   searchAbort = controller;
   // Asking the AI takes a few seconds: say so if the answer is slow to come.
-  const waiting = ask !== "off" && setTimeout(() => say(`Asking ${aiName()} …`, 0), 400);
+  let showedBusy = false;
+  const waiting = ask !== "off" && setTimeout(() => { showedBusy = true; say(`Asking ${aiName()} …`, 0); }, 400);
   let data;
   try {
     data = await get(url, controller.signal);
   } catch (error) {
     clearTimeout(waiting);
-    if (error?.name === "AbortError") return;
-    throw error;
+    if (error?.name === "AbortError") { if (showedBusy) say(""); return; }
+    if (token === listToken) sayBad(`${APP} is not answering.`);
+    else if (showedBusy) say("");
+    return;
   }
   clearTimeout(waiting);
-  if (token !== listToken) return;
+  if (token !== listToken) { if (showedBusy) say(""); return; }
   if (state.collection) {
     state.collectionAll = data.items;
     state.raw = filterCollectionItems(data.items, state.collectionFilter);
@@ -99,13 +102,15 @@ export async function search(keepId = null, ask = "off") {
 // In a project: the part it is in (219a/public-economics, ordered and labelled
 // by the project's details), else "other", last.
 const pad = (n) => (n != null ? String(n).padStart(2, "0") + " " : "");
+const TRAILING_NUM = /\b0*(\d+)$/;
 function groupOf(item) {
   const part = (item.collections ?? []).find((n) => n.startsWith(state.collection + "/"));
   if (!part) return { order: 999, label: "", heading: "other" };
   const info = state.collectionInfo?.[part] ?? {};
   const label = info.label ?? part.slice(state.collection.length + 1).replace(/-/g, " ");
   // "Week 3" says its number already.
-  const numbered = new RegExp(`\\b0*${info.order}$`).test(label);
+  const match = info.order != null ? TRAILING_NUM.exec(label) : null;
+  const numbered = Boolean(match && Number(match[1]) === Number(info.order));
   return { order: info.order ?? 500, label, heading: (numbered ? "" : pad(info.order)) + label };
 }
 
@@ -275,7 +280,9 @@ export function renderList() {
   // Headings: the queue's "up next", or the parts of a reading list.
   const inQueue = (state.view === "queue" || state.collectionFilter === "queued") && !state.query && !layout.sort;
   const hasUpNext = inQueue && items.some((i) => i.queue_priority === "next");
-  const grouped = !inQueue && !state.query && !layout.sort && hasParts();
+  const parts = hasParts();
+  const grouped = !inQueue && !state.query && !layout.sort && parts;
+  const cellCtx = { parts };
   const cols = visibleColumns().map((id) => COLUMNS[id]), titleAt = visibleColumns().indexOf("title") + 1;
   let lastTopic;
   const rows = (upTo) => {
@@ -292,7 +299,7 @@ export function renderList() {
       }
       let row = `<div class="row${i === state.selected ? " sel" : ""}${state.marked.has(item.id) ? " mk" : ""}" data-i="${i}">`;
       for (const column of cols) {
-        row += column.cell ? column.cell(item)
+        row += column.cell ? column.cell(item, cellCtx)
           : `<span class="${column.cls} ${column.align ?? "left"}">${esc(column.text(item))}</span>`;
       }
       if (item.passage) row += saidHtml(item.passage, titleAt);
@@ -313,7 +320,7 @@ $("list").addEventListener("scroll", () => {
 }, { passive: true });
 
 export function select(i, scroll = true) {
-  if (!state.items.length) return;
+  if (!state.items.length || !Number.isInteger(i)) return;
   const next = Math.max(0, Math.min(state.items.length - 1, i));
   state.selected = next;
   if (next >= drawn) drawRest?.(next + PART / 2);
@@ -333,8 +340,9 @@ export function select(i, scroll = true) {
 // ⌘-click: add or remove a row; ⇧-click: add the range from the selected row.
 $("list").addEventListener("click", (event) => {
   const row = event.target.closest(".row");
-  if (!row || !state.items.length) return;
+  if (!row || row.dataset.i === undefined || !state.items.length) return;
   const i = Number(row.dataset.i);
+  if (!Number.isInteger(i) || i < 0 || i >= state.items.length) return;
   if (event.metaKey || event.ctrlKey) {
     if (!state.marked.size) markRow(state.selected, true);   // the row you were on counts too
     markRow(i);
@@ -352,4 +360,7 @@ $("list").addEventListener("click", (event) => {
 $("list").addEventListener("mousedown", (event) => {
   if (event.shiftKey && event.target.closest(".row")) event.preventDefault();
 });
-$("list").addEventListener("dblclick", (event) => { if (event.target.closest(".row")) act("open"); });
+$("list").addEventListener("dblclick", (event) => {
+  const row = event.target.closest(".row");
+  if (row && row.dataset.i !== undefined) act("open");
+});

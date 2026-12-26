@@ -174,64 +174,67 @@ def load(cfg: Config, *, all_works: dict[str, dict] | None = None) -> dict:
 
 
 def _drop_cached(cfg: Config, work_id: str) -> None:
-    data = records.read_json(_updates_path(cfg))
-    if not data:
-        return
-    items = [i for i in (data.get("items") or []) if i.get("work_id") != work_id]
-    if len(items) != len(data.get("items") or []):
-        data["items"] = items
-        records.write_json(_updates_path(cfg), data)
+    with records.turn(_updates_path(cfg).parent):
+        data = records.read_json(_updates_path(cfg))
+        if not data:
+            return
+        items = [i for i in (data.get("items") or []) if i.get("work_id") != work_id]
+        if len(items) != len(data.get("items") or []):
+            data["items"] = items
+            records.write_json(_updates_path(cfg), data)
 
 
 def apply(cfg: Config, work_id: str, proposed: dict | None = None) -> dict:
     """Apply a published-version upgrade to `work_id`, preserving citekey, notes and collections."""
-    work = works.load_one(cfg, work_id)
-    if work is None:
-        raise ValueError(f"no work {work_id}")
-    cached_data = records.read_json(_updates_path(cfg))
-    if proposed is None:
-        match = next((i for i in (cached_data or {}).get("items") or []
-                      if i.get("work_id") == work_id), None)
-        if match is None:
-            raise ValueError(f"no pending published update for {work_id}")
-        proposed = match["proposed"]
+    with records.turn(_updates_path(cfg).parent), records.turn(works.works_dir(cfg)):
+        work = works.load_one(cfg, work_id)
+        if work is None:
+            raise ValueError(f"no work {work_id}")
+        cached_data = records.read_json(_updates_path(cfg))
+        if proposed is None:
+            match = next((i for i in (cached_data or {}).get("items") or []
+                          if i.get("work_id") == work_id), None)
+            if match is None:
+                raise ValueError(f"no pending published update for {work_id}")
+            proposed = match["proposed"]
 
-    # Remember the original working-paper details if we have not already saved them.
-    if "working_paper" not in work and work.get("meta"):
-        work["working_paper"] = {
-            "title": work["meta"].get("title"),
-            "year": work["meta"].get("year"),
-            "venue": work["meta"].get("venue"),
-            "doi": work["meta"].get("doi"),
-        }
+        # Remember the original working-paper details if we have not already saved them.
+        if "working_paper" not in work and work.get("meta"):
+            work["working_paper"] = {
+                "title": work["meta"].get("title"),
+                "year": work["meta"].get("year"),
+                "venue": work["meta"].get("venue"),
+                "doi": work["meta"].get("doi"),
+            }
 
-    fields = {k: v for k, v in proposed.items() if k in works.EDITABLE and v not in ("", None)}
-    if fields.get("venue"):
-        fields["venue"] = venues.clean(fields["venue"])
-    fields["kind"] = work.get("meta", {}).get("kind") or "paper"
-    fields.setdefault("type", "journal-article")
-    work["user"]["overrides"] = fields
-    work["user"]["override_source"] = f"{proposed.get('source') or 'registry'}, published update"
-    work["user"]["confirmed"] = True
-    works.apply_user_edits(work)
-    works.sync_keys(work)
-    records.write_json(works.works_dir(cfg) / f"{work_id}.json", work)
-    if cached_data:
-        items = [i for i in (cached_data.get("items") or []) if i.get("work_id") != work_id]
-        if len(items) != len(cached_data.get("items") or []):
-            cached_data["items"] = items
-            records.write_json(_updates_path(cfg), cached_data)
-    return work
+        fields = {k: v for k, v in proposed.items() if k in works.EDITABLE and v not in ("", None)}
+        if fields.get("venue"):
+            fields["venue"] = venues.clean(fields["venue"])
+        fields["kind"] = work.get("meta", {}).get("kind") or "paper"
+        fields.setdefault("type", "journal-article")
+        work["user"]["overrides"] = fields
+        work["user"]["override_source"] = f"{proposed.get('source') or 'registry'}, published update"
+        work["user"]["confirmed"] = True
+        works.apply_user_edits(work)
+        works.sync_keys(work)
+        records.write_json(works.works_dir(cfg) / f"{work_id}.json", work)
+        if cached_data:
+            items = [i for i in (cached_data.get("items") or []) if i.get("work_id") != work_id]
+            if len(items) != len(cached_data.get("items") or []):
+                cached_data["items"] = items
+                records.write_json(_updates_path(cfg), cached_data)
+        return work
 
 
 def ignore(cfg: Config, work_id: str, key: str) -> None:
     """Dismiss a published-version suggestion for `work_id` so it does not come back."""
-    work = works.load_one(cfg, work_id)
-    if work is None:
-        raise ValueError(f"no work {work_id}")
-    ignored = list(work["user"].get("ignored_updates") or [])
-    if key and key not in ignored:
-        ignored.append(key)
-        work["user"]["ignored_updates"] = ignored
-        records.write_json(works.works_dir(cfg) / f"{work_id}.json", work)
-    _drop_cached(cfg, work_id)
+    with records.turn(_updates_path(cfg).parent), records.turn(works.works_dir(cfg)):
+        work = works.load_one(cfg, work_id)
+        if work is None:
+            raise ValueError(f"no work {work_id}")
+        ignored = list(work["user"].get("ignored_updates") or [])
+        if key and key not in ignored:
+            ignored.append(key)
+            work["user"]["ignored_updates"] = ignored
+            records.write_json(works.works_dir(cfg) / f"{work_id}.json", work)
+        _drop_cached(cfg, work_id)

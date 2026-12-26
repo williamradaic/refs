@@ -2,6 +2,7 @@
 
 import { rereadPdfs } from "./actions.js";
 import { $, post, say, sayBad } from "./api.js";
+import { NOT_ANSWERING } from "./ask.js";
 import { addedToBib } from "./cite.js";
 import { drawKeys } from "./keys.js";
 import { drawBar, search } from "./list.js";
@@ -71,20 +72,34 @@ export async function batchAct(name) {
 export const markSelected = (status) => changeEach((n) => [`Marked ${n} ${status}.`, `marking ${n} ${status}`],
   "read", { status, context: state.collection });
 
+// Run `worker` over `items` with at most `limit` in flight at once.
+export async function runPool(items, limit, worker) {
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (cursor < items.length) {
+      const i = cursor++;
+      await worker(items[i], i);
+    }
+  });
+  await Promise.all(runners);
+}
+
 // The same change to every selected paper; undone in one go. `words(n)`: what was done to
 // "3 papers", as a sentence and for "Undo …".
 async function changeEach(words, path, body) {
   const works = [...state.marked.values()].filter((i) => i.work_id), tokens = [];
   let n = 0, wrong = "";
-  for (const item of works) {
-    const done = await post(`/api/work/${item.work_id}/${path}`, body);
-    if (done.detail) { wrong = done.detail; continue; }
+  await runPool(works, 4, async (item) => {
+    let done;
+    try { done = await post(`/api/work/${item.work_id}/${path}`, body); }
+    catch { wrong ||= NOT_ANSWERING; return; }
+    if (done.detail) { wrong ||= done.detail; return; }
     n += 1;
-    tokens.push(done.undo);
+    if (done.undo) tokens.push(done.undo);
     Object.assign(item, done);
-  }
+  });
   const [said, what] = words(count(n, "paper"));
-  const actions = undoableChange(what, tokens);
+  const actions = tokens.length ? undoableChange(what, tokens) : [];
   if (wrong) sayBad(`${said} ${count(works.length - n, "paper")} could not be changed: ${wrong}`, actions);
   else say(said, 9000, { actions });
   loadSidebar(); search(state.items[state.selected]?.id ?? null);

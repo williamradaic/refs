@@ -2,6 +2,7 @@
 
 import { rereadPdfs } from "./actions.js";
 import { $, esc, get, post, say, sayBad, shortDay } from "./api.js";
+import { NOT_ANSWERING } from "./ask.js";
 import { APP } from "./brand.js";
 import { screen } from "./empty.js";
 import { showTab } from "./detail.js";
@@ -73,7 +74,8 @@ export async function showTriage(token, only) {
     ...(renames?.proposals ?? []).map((r) => ({ ...r, id: r.path, locations: [{ path: r.path }], tkind: "rename",
       sub: fileOf(r.path), prop: r.new_name })),
   ];
-  for (const key of [...triageTicks]) if (!rows.some((r) => triKey(r) === key)) triageTicks.delete(key);
+  const present = new Set(rows.map(triKey));
+  for (const key of [...triageTicks]) if (!present.has(key)) triageTicks.delete(key);
   state.items = rows;
   // After a decision the same queue comes back: stay at that place in it. A
   // queue just opened starts at the top.
@@ -130,7 +132,12 @@ function triageOptions(r) {
     const doable = ["safe", "optional"].includes(r.advice?.verdict), others = r.locations.length - 1;
     return [
       doable && [`Trash the other ${others === 1 ? "copy" : others}, tidy the name`, () => triageCopies([r])],
-      ["Keep every copy, on purpose", async () => { await post("/api/copies/keep", { hash: r.hash }); say("Kept on purpose."); }],
+      ["Keep every copy, on purpose", async () => {
+        try { await post("/api/copies/keep", { hash: r.hash }); }
+        catch { sayBad(NOT_ANSWERING); return; }
+        say("Kept on purpose.");
+        loadSidebar(); search();
+      }],
     ].filter(Boolean);
   }
   if (r.tkind === "rename") return [["Rename it", () => triageRename([r])]];
@@ -198,31 +205,36 @@ export async function triageChoose(n) {
   const option = r && triageOptions(r)[n - 1];
   if (!option) return;
   await option[1]();
-  loadSidebar(); search();
 }
-export async function triageRename(rows) {
+export async function triageRename(rows, { refresh = true } = {}) {
   if (!rows.length) return;
   say(`Renaming ${rows.length} …`, 0);
-  const result = await post("/api/renames/apply", { paths: rows.map((r) => r.path) });
+  let result;
+  try { result = await post("/api/renames/apply", { paths: rows.map((r) => r.path) }); }
+  catch { sayBad(NOT_ANSWERING); return; }
+  if (result.detail) { sayBad(result.detail); return; }
   const n = result.done ?? 0;
   rows.forEach((r) => triageTicks.delete(triKey(r)));
   say(`Renamed ${count(n, "file")}.`, 9000,
     { actions: n ? undoable(`renaming ${count(n, "file")}`, () => undoFiles(n), { renames: n }) : [] });
-  loadSidebar(); search();
+  if (refresh) { loadSidebar(); search(); }
 }
-async function triageCopies(rows) {
-  const answer = await post("/api/copies/apply", { work_ids: rows.map((r) => r.work_id), optional: true });
+async function triageCopies(rows, { refresh = true } = {}) {
+  let answer;
+  try { answer = await post("/api/copies/apply", { work_ids: rows.map((r) => r.work_id), optional: true }); }
+  catch { sayBad(NOT_ANSWERING); return; }
   if (answer.detail) { sayBad(answer.detail); return; }
   rows.forEach((r) => triageTicks.delete(triKey(r)));
   say(`Moved ${answer.trashed.length} ${answer.trashed.length === 1 ? "copy" : "copies"} to the Trash` +
     (answer.refused.length ? `; ${answer.refused.length} refused (${answer.refused[0].why})` : "") + ".", 9000);
+  if (refresh) { loadSidebar(); search(); }
 }
 export async function triageAcceptTicked() {
   const rows = state.items.filter((r) => triageTicks.has(triKey(r)));
   if (!rows.length) { say("Tick proposals with x first."); return; }
   const copies = rows.filter((r) => r.tkind === "copies");
-  if (copies.length) await triageCopies(copies);
-  await triageRename(rows.filter((r) => r.tkind === "rename"));
+  if (copies.length) await triageCopies(copies, { refresh: false });
+  await triageRename(rows.filter((r) => r.tkind === "rename"), { refresh: false });
   loadSidebar(); search();
 }
 // The keys of the triage views; true when the key was theirs.

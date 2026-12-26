@@ -104,13 +104,17 @@ def get_openalex_key() -> str | None:
     if env_key := os.environ.get("OPENALEX_API_KEY"):
         return env_key
     global _cached_openalex
-    if _cached_openalex is _UNSET:
-        keyring = _load_keyring()
-        try:
-            _cached_openalex = _from_keychain(OPENALEX_ACCOUNT)
-        except keyring.errors.KeyringError:      # locked, or refused: optional, so do without
-            _cached_openalex = None
-    return _cached_openalex  # type: ignore[return-value]
+    with _key_lock:
+        if _cached_openalex is not _UNSET:
+            return _cached_openalex  # type: ignore[return-value]
+    keyring = _load_keyring()
+    try:
+        val = _from_keychain(OPENALEX_ACCOUNT)
+    except keyring.errors.KeyringError:      # locked, or refused: optional, so do without
+        val = None
+    with _key_lock:
+        _cached_openalex = val
+    return val
 
 
 def set_openalex_key(key: str | None) -> None:
@@ -125,7 +129,8 @@ def set_openalex_key(key: str | None) -> None:
             keyring.delete_password(SERVICE, OPENALEX_ACCOUNT)
         except keyring.errors.PasswordDeleteError:
             pass                                 # there was none
-    _cached_openalex = key or None
+    with _key_lock:
+        _cached_openalex = key or None
     resolve.unblock(resolve.OPENALEX)
 
 

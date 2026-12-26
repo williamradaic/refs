@@ -23,15 +23,14 @@ def _offered(cfg: Config, conn: sqlite3.Connection, folders: dict[str, str]) -> 
     collection, and in_library."""
     if not folders:
         return []
-    in_library = library.folder(cfg) + "/"
     hashes, held, rows = set(), set(), []
     for row in conn.execute("SELECT p.path, f.hash, f.work_id, f.kind, f.appendix "
                             "FROM paths p JOIN files f ON f.hash = p.hash"):
-        if row["path"].startswith(in_library):
+        if library.holds(cfg, row["path"]):
             hashes.add(row["hash"])
             if row["work_id"] and row["appendix"] is None:
                 held.add(row["work_id"])
-        elif (row["work_id"] or row["kind"] in records.LIBRARY_KINDS) \
+        elif row["appendix"] is None and (row["work_id"] or row["kind"] in records.LIBRARY_KINDS) \
                 and (name := shared.collection_at(cfg, row["path"], folders)):
             rows.append((name, row))
     return [{"path": row["path"], "work_id": row["work_id"], "kind": row["kind"] or "paper", "collection": name,

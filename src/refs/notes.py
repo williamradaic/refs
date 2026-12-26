@@ -28,7 +28,7 @@ import threading
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import collection, reading
+from . import collection, reading, records
 from .config import Config, short_home
 
 # Front matter: a first line of exactly `---`, then everything up to the next `---` line.
@@ -288,19 +288,20 @@ def write(cfg: Config, work: dict, body: str, version: str) -> dict:
     if not enabled(cfg):
         raise FileNotFoundError(problem(cfg))
     path = path_for(cfg, work)
-    try:
-        raw = path.read_bytes()
-    except FileNotFoundError:
-        raw = None
-    if _version(raw) != version:
-        raise Conflict(str(path))
-    if raw is None and not body.strip():
-        return _note_response(cfg, work, None, available=True)
+    with records.turn(path.parent):
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            raw = None
+        if _version(raw) != version:
+            raise Conflict(str(path))
+        if raw is None and not body.strip():
+            return _note_response(cfg, work, None, available=True)
 
-    front = _split(_text(raw))[0] if raw is not None else _front_matter(work)
-    text = front + "\n" + body.strip("\n") + "\n" if body.strip() else front
-    written = _atomic_write_text(path, _as_written(text, raw))
-    return _note_response(cfg, work, written, available=True)
+        front = _split(_text(raw))[0] if raw is not None else _front_matter(work)
+        text = front + "\n" + body.strip("\n") + "\n" if body.strip() else front
+        written = _atomic_write_text(path, _as_written(text, raw))
+        return _note_response(cfg, work, written, available=True)
 
 
 # --- Safe managed front-matter sync --------------------------------------------------------
@@ -308,6 +309,54 @@ def write(cfg: Config, work: dict, body: str, version: str) -> dict:
 _MANAGED_KEYS = ("title", "authors", "year", "venue", "doi", "citekey", "refs",
                  "collections", "read_status", "aliases")
 _YAML_KEY_RE = re.compile(r"^([A-Za-z0-9_-]+)\s*:(.*)$")
+
+
+def _parse_flow_items(inner: str) -> list[str]:
+    """Parse items from a YAML flow sequence (`a, "b, c", 'd'`)."""
+    items: list[str] = []
+    buf: list[str] = []
+    quote_char: str | None = None
+    escape = False
+    for ch in inner:
+        if escape:
+            buf.append(ch)
+            escape = False
+            continue
+        if quote_char is not None:
+            if ch == "\\" and quote_char == '"':
+                escape = True
+            elif ch == quote_char:
+                quote_char = None
+            else:
+                buf.append(ch)
+        elif ch in ('"', "'") and not "".join(buf).strip():
+            buf.clear()
+            quote_char = ch
+        elif ch == ",":
+            val = "".join(buf).strip()
+            if val:
+                items.append(val)
+            buf.clear()
+        else:
+            buf.append(ch)
+    val = "".join(buf).strip()
+    if val:
+        items.append(val)
+    return items
+
+
+def _unquote_yaml_scalar(text: str) -> str:
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ('"', "'"):
+        if text[0] == '"':
+            try:
+                val = json.loads(text)
+                if isinstance(val, str):
+                    return val
+            except ValueError:
+                pass
+        return text[1:-1]
+    return text
 
 
 def _managed_blocks(work: dict, collections: list[str] | None = None) -> dict[str, list[str]]:
@@ -380,7 +429,16 @@ def _merge_front_matter(existing_front: str, work: dict, collections: list[str] 
             if key == "aliases" and key in managed:
                 # Preserve any extra user aliases while keeping the refs alias.
                 new_alias = managed["aliases"][1]
-                kept = [l for l in lines if l.strip()]
+                rest = lines[0].split(":", 1)[1].strip()
+                if rest:
+                    if rest.startswith("[") and rest.endswith("]"):
+                        parsed = _parse_flow_items(rest[1:-1])
+                    else:
+                        parsed = [_unquote_yaml_scalar(rest)]
+                    kept = ["aliases:", *(f"  - {json.dumps(item, ensure_ascii=False)}" for item in parsed if item),
+                            *(l for l in lines[1:] if l.strip())]
+                else:
+                    kept = [l for l in lines if l.strip()]
                 if new_alias not in kept:
                     kept.append(new_alias)
                 out_lines += kept
@@ -402,20 +460,21 @@ def sync_front_matter(cfg: Config, work: dict, *, collections: list[str] | None 
     if not enabled(cfg):
         raise FileNotFoundError(problem(cfg))
     path = path_for(cfg, work)
-    try:
-        raw = path.read_bytes()
-    except FileNotFoundError:
-        raw = None
-    if raw is None:
-        text = _merge_front_matter("", work, collections)
-        written = _atomic_write_text(path, text)
+    with records.turn(path.parent):
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            raw = None
+        if raw is None:
+            text = _merge_front_matter("", work, collections)
+            written = _atomic_write_text(path, text)
+            return _note_response(cfg, work, written, available=True)
+        front, body = _split(_text(raw))
+        new_front = _merge_front_matter(front, work, collections)
+        if new_front == front:
+            return _note_response(cfg, work, raw, available=True)
+        written = _atomic_write_text(path, _as_written(new_front + body, raw))
         return _note_response(cfg, work, written, available=True)
-    front, body = _split(_text(raw))
-    new_front = _merge_front_matter(front, work, collections)
-    if new_front == front:
-        return _note_response(cfg, work, raw, available=True)
-    written = _atomic_write_text(path, _as_written(new_front + body, raw))
-    return _note_response(cfg, work, written, available=True)
 
 
 # --- Pulling PDF highlights into a note (idempotent delimited block) ----------------------
@@ -430,30 +489,31 @@ def pull_highlights(cfg: Config, work: dict, items: list[dict], version: str,
     if not items:
         return read(cfg, work)
     path = path_for(cfg, work)
-    try:
-        raw = path.read_bytes()
-    except FileNotFoundError:
-        raw = None
-    if _version(raw) != version:
-        raise Conflict(str(path))
+    with records.turn(path.parent):
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            raw = None
+        if _version(raw) != version:
+            raise Conflict(str(path))
 
-    block = f"{HIGHLIGHTS_START}\n{highlights.format_markdown(items)}\n{HIGHLIGHTS_END}"
-    if raw is None:
-        front = _merge_front_matter("", work, collections)
-        body = block
-    else:
-        front, existing_body = _split(_text(raw))
-        existing_body = existing_body.lstrip("\n")
-        if _HIGHLIGHTS_BLOCK.search(existing_body):
-            body = _HIGHLIGHTS_BLOCK.sub(lambda _: block, existing_body, count=1)
-        elif existing_body.strip():
-            body = existing_body.rstrip("\n") + "\n\n" + block
-        else:
+        block = f"{HIGHLIGHTS_START}\n{highlights.format_markdown(items)}\n{HIGHLIGHTS_END}"
+        if raw is None:
+            front = _merge_front_matter("", work, collections)
             body = block
+        else:
+            front, existing_body = _split(_text(raw))
+            existing_body = existing_body.lstrip("\n")
+            if _HIGHLIGHTS_BLOCK.search(existing_body):
+                body = _HIGHLIGHTS_BLOCK.sub(lambda _: block, existing_body, count=1)
+            elif existing_body.strip():
+                body = existing_body.rstrip("\n") + "\n\n" + block
+            else:
+                body = block
 
-    text = front + "\n" + body.strip("\n") + "\n"
-    written = _atomic_write_text(path, _as_written(text, raw))
-    return _note_response(cfg, work, written, available=True)
+        text = front + "\n" + body.strip("\n") + "\n"
+        written = _atomic_write_text(path, _as_written(text, raw))
+        return _note_response(cfg, work, written, available=True)
 
 
 # --- Backlinks (other notes that link to a paper's note) ------------------------------------

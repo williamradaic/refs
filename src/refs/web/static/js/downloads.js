@@ -3,6 +3,7 @@
 import { blockedHtml } from "./access.js";
 import { follow } from "./adding.js";
 import { $, esc, get, say, sayBad } from "./api.js";
+import { NOT_ANSWERING } from "./ask.js";
 import { APP } from "./brand.js";
 import { dayShort } from "./columns.js";
 import { screen } from "./empty.js";
@@ -124,11 +125,14 @@ export async function takeDownloads() {
   if (!names.length) { say("Tick the PDFs to take in first."); return; }
   const copying = state.dlMode === "copy";
   say(`${copying ? "Copying" : "Moving"} ${names.length} PDFs …`, 0);
-  const response = await fetch("/api/downloads/take", { method: "POST",
-    headers: { "Content-Type": "application/json", "X-Refs": "1" },
-    body: JSON.stringify({ names, mode: state.dlMode, queue: state.dlQueue,
-                           collections: chosenProjects(state.dlInto) }) });
-  const result = await response.json();
+  let response, result;
+  try {
+    response = await fetch("/api/downloads/take", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-Refs": "1" },
+      body: JSON.stringify({ names, mode: state.dlMode, queue: state.dlQueue,
+                             collections: chosenProjects(state.dlInto) }) });
+    result = await response.json().catch(() => ({}));
+  } catch { sayBad(NOT_ANSWERING); return; }
   if (!response.ok) { sayBad(result.detail ?? "Could not take them in."); return; }
   state.picked.clear();
   const { taken, known, refused } = result;
@@ -150,9 +154,12 @@ export async function trashDownloads(which) {
   const names = which === "*" ? state.dl.items.filter((i) => i.in_refs).map((i) => i.name) : [which];
   if (!names.length) return;
   if (!await trashFromDownloads(names)) return;
-  const response = await fetch("/api/downloads/trash", { method: "POST",
-    headers: { "Content-Type": "application/json", "X-Refs": "1" }, body: JSON.stringify({ names }) });
-  const result = await response.json();
+  let response, result;
+  try {
+    response = await fetch("/api/downloads/trash", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-Refs": "1" }, body: JSON.stringify({ names }) });
+    result = await response.json().catch(() => ({}));
+  } catch { sayBad(NOT_ANSWERING); return; }
   if (!response.ok) { sayBad(result.detail ?? "Could not move them to the Trash."); return; }
   const left = result.refused.length ? `; ${result.refused.length} kept (${result.refused[0].name}: ${result.refused[0].why})` : "";
   say(`Moved ${result.trashed.length} to the Trash${left}.`, 9000);

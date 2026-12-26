@@ -13,9 +13,12 @@ import { state } from "./state.js";
 
 // --- sidebar -------------------------------------------------------------------
 
-let sidebarAgain = null;
+let sidebarAgain = null, sidebarSeq = 0;
 export async function loadSidebar() {
-  state.sidebar = await get("/api/sidebar");
+  const seq = ++sidebarSeq;
+  const data = await get("/api/sidebar");
+  if (seq !== sidebarSeq) return;
+  state.sidebar = data;
   // macOS is asking whether refs may read Downloads: look again until it is answered.
   clearTimeout(sidebarAgain);
   if (state.sidebar.presets.downloads === "waiting") sidebarAgain = setTimeout(loadSidebar, 5000);
@@ -298,13 +301,14 @@ function dropTarget(event) {
   const into = el.dataset.part ? name.slice(0, name.lastIndexOf("/")) : name;
   const there = dragged.slice(0, Math.max(0, dragged.lastIndexOf("/")));
   if (into === there || into === dragged || into.startsWith(`${dragged}/`)) return null;
-  return { el: $("side").querySelector(`.nav[data-collection="${CSS.escape(into)}"]:not([data-drag="pinned"])`), how: "into", name: into };
+  const targetEl = $("side").querySelector(`.nav[data-collection="${CSS.escape(into)}"]:not([data-drag="pinned"])`);
+  return targetEl ? { el: targetEl, how: "into", name: into } : null;
 }
 $("side").addEventListener("dragover", (event) => {
   if (!sideDrag) return;
   clearDrop();
   const target = dropTarget(event);
-  if (!target) return;
+  if (!target?.el) return;
   event.preventDefault();
   target.el.classList.add(`drop-${target.how}`);
 });

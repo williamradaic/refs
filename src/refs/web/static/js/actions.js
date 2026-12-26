@@ -1,7 +1,7 @@
 // What a key or a button does to the selected paper.
 
 import { follow } from "./adding.js";
-import { $, fileHref, post, say, sayBad } from "./api.js";
+import { $, copyText, fileHref, post, say, sayBad } from "./api.js";
 import { copyCitations, preferredCitekey, retractedNote } from "./cite.js";
 import { detailDone } from "./detail.js";
 import { READ_ORDER } from "./detail_extras.js";
@@ -50,12 +50,10 @@ export async function act(name) {
   if (name === "reveal" && path) post("/api/open", { path, reveal: true });
   if (name === "citekey" && item.citekey) {
     const pref = preferredCitekey(item);
-    await navigator.clipboard.writeText(pref.key);
-    say(pref.alias ? `Copied ${pref.key}, its key in ${pref.file}.` : `Copied ${pref.key}.`);
+    await copyText(pref.key, pref.alias ? `Copied ${pref.key}, its key in ${pref.file}.` : `Copied ${pref.key}.`);
   }
   if (name === "bibtex" && $("detail").dataset.bibtex) {
-    await navigator.clipboard.writeText($("detail").dataset.bibtex);
-    say(`Copied BibTeX for ${item.citekey}.${retractedNote([item.work_id])}`);
+    await copyText($("detail").dataset.bibtex, `Copied BibTeX for ${item.citekey}.${retractedNote([item.work_id])}`);
   }
   if (name === "cite" && item.work_id) await copyCitations({ work_ids: [item.work_id] });
   if ((name === "read" || name === "queue") && item.work_id) {
@@ -102,6 +100,8 @@ export async function setRead(item, status) {
   Object.assign(item, done);
   saidRead(item, done, leftQueue);
   loadSidebar();
-  if (["unread", "reading", "skimmed", "read"].includes(state.view)) { search(item.id); return; }
+  if ((state.view === "queue" && leftQueue) || ["unread", "reading", "skimmed", "read"].includes(state.view)) {
+    search(item.id); return;
+  }
   redrawRows();
 }

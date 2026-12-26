@@ -11,6 +11,7 @@ import { notice, say, sayBad } from "./messages.js";
 import { openSettings } from "./settings.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
+import { REVIEW_VIEWS } from "./views.js";
 import { count, fileName } from "./words.js";
 
 export let watchStatus = null;    // the last /api/changes answer (null: refs is not answering)
@@ -204,18 +205,22 @@ document.addEventListener("click", (event) => {
 // The server follows your folders (a PDF saved there in Finder is read and renamed on its
 // own). Every few seconds, ask whether anything changed and reload the list if so, keeping
 // the selected row; not while you type, so the list never shifts under you.
-let seen = null;
+let seen = null, changesToken = 0;
+const inReview = () => Boolean(REVIEW_VIEWS[state.view] && !state.context && !state.tag && !state.collection);
 export async function checkChanges() {
   if (document.hidden) return;
+  const token = ++changesToken;
   let status;
   try { status = await get("/api/changes"); }
   catch {
+    if (token !== changesToken) return;
     watchStatus = null;
     missed += 1;
-    if (missed === 2) { notice(); renderList(); }
+    if (missed === 2) { notice(); if (!inReview()) renderList(); }
     drawChip(); drawPanel();
     return;
   }
+  if (token !== changesToken) return;
   const back = missed >= 2, wasBlocked = JSON.stringify(watchStatus?.blocked ?? []);
   missed = 0;
   answered = Date.now() / 1000;
@@ -225,13 +230,13 @@ export async function checkChanges() {
   const moved = seen !== null && status.generation !== seen;
   if (seen === null) seen = status.generation;
   if (back || moved) {
-    if (document.activeElement?.matches?.("input, textarea, select")) { if (back) renderList(); return; }
+    if (document.activeElement?.matches?.("input, textarea, select")) { if (back && !inReview()) renderList(); return; }
     seen = status.generation;
     if (moved && status.message) say(status.message, 8000);
     loadSidebar();
     search(state.items[state.selected]?.id ?? null);
   } else if (wasBlocked !== JSON.stringify(status.blocked ?? [])) {
-    renderList();
+    if (!inReview()) renderList();
     drawNotice(status);                    // the list may say it now
   }
 }
@@ -240,9 +245,11 @@ $("list").addEventListener("click", async (event) => {
   const what = event.target.closest("[data-unid]")?.dataset.unid;
   if (what === "key") openSettings("ai");
   else if (what === "all") {
-    await post("/api/identify/all");
-    say("Identifying PDFs in the background. The list fills in when it is done.", 9000);
-    checkChanges();
+    try {
+      await post("/api/identify/all");
+      say("Identifying PDFs in the background. The list fills in when it is done.", 9000);
+      checkChanges();
+    } catch { sayBad(NOT_ANSWERING); }
   }
 });
 

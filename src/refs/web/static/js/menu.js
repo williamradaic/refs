@@ -12,7 +12,7 @@
 //     sub     the items of a submenu, or a function that returns them
 // or SEP. Anything false or null is skipped, so a builder can write `cond && {...}`.
 
-import { say, esc } from "./api.js";
+import { sayBad, esc } from "./api.js";
 
 export const SEP = Object.freeze({ sep: true });
 
@@ -191,8 +191,8 @@ function choose(depth, n) {
   if (item.sub) { mark(level, n); openSub(depth, true); return; }
   if (!item.stay) closeMenu();
   try {
-    Promise.resolve(item.run()).catch((error) => say(String(error?.message ?? error), 8000));
-  } catch (error) { say(String(error?.message ?? error), 8000); }
+    Promise.resolve(item.run()).catch((error) => sayBad(String(error?.message ?? error)));
+  } catch (error) { sayBad(String(error?.message ?? error)); }
   if (item.stay && level.build && levels[depth] === level) {
     level.items = tidy(level.build());
     fill(level);

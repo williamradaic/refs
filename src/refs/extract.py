@@ -68,7 +68,10 @@ def clean_doi(raw: str) -> str:
 def find_ids(text: str) -> dict[str, str]:
     """Identifiers printed in `text` (the opening pages of a PDF)."""
     ids: dict[str, str] = {}
-    if m := DOI_RE.search(text):
+    if "\n" in text:
+        if dois := find_dois(text):
+            ids["doi"] = dois[0][0]
+    elif m := DOI_RE.search(text):
         ids["doi"] = clean_doi(m.group(1))
     if m := ARXIV_RE.search(text):
         ids["arxiv"] = m.group(1)
@@ -153,8 +156,10 @@ def read_pdf(path: Path, *, render_scan: bool = False, scan_dpi: int = 110) -> P
         info.error = f"{type(error).__name__}: {error}"
         return info
 
-    info.ids = find_ids(id_text)
     info.dois = find_dois("\n".join(chunks[:ID_PAGES])[:MAX_CHARS * 4])
+    info.ids = find_ids(id_text)
+    if info.dois:
+        info.ids["doi"] = info.dois[0][0]
     if chunks and (m := ARXIV_STAMP_RE.search(chunks[0])):
         info.arxiv_stamp = info.ids["arxiv"] = m.group(1)    # rather than one cited above it
     info.fingerprint = fingerprint(info.text)

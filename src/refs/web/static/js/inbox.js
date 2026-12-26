@@ -4,6 +4,7 @@
 
 import { follow } from "./adding.js";
 import { $, esc, get, post, say, sayBad } from "./api.js";
+import { NOT_ANSWERING } from "./ask.js";
 import { screen } from "./empty.js";
 import { chosenProjects, pickRow, pickTopic, takeButton, tickAll } from "./downloads.js";
 import { authorsShort, barHtml, listToken, search } from "./list.js";
@@ -37,16 +38,20 @@ export async function showInbox(token) {
       ? { title: "Nothing new from coauthors", text: "Papers they add to a shared folder show up here." }
       : { title: "No shared folders yet", text: "In a project’s details, choose its folder and say that it is shared with coauthors. Papers they add to it show up here." });
   }
-  let folder = null;
+  const byFolder = new Map();
   for (const item of shown) {
-    if (item.folder !== folder) {
-      folder = item.folder;
-      html += pickTopic(folder, shown.filter((i) => i.folder === folder).length,
-        `<button class="link" data-pick-folder="${esc(folder)}">Tick all</button>`, "folder");
+    let group = byFolder.get(item.folder);
+    if (!group) byFolder.set(item.folder, group = []);
+    group.push(item);
+  }
+  for (const [folder, group] of byFolder) {
+    html += pickTopic(folder, group.length,
+      `<button class="link" data-pick-folder="${esc(folder)}">Tick all</button>`, "folder");
+    for (const item of group) {
+      const about = item.title ? `${authorsShort(item.authors)}${item.year ? ` (${item.year})` : ""} ${item.title}` : item.name;
+      html += pickRow({ key: item.path, can: takeable.has(item.path), kind: item.kind, name: about, title: item.name,
+        why: item.in_library ? "already in the library" : "", end: `<span class="to">${projectChip(item.collection)}</span>` });
     }
-    const about = item.title ? `${authorsShort(item.authors)}${item.year ? ` (${item.year})` : ""} ${item.title}` : item.name;
-    html += pickRow({ key: item.path, can: takeable.has(item.path), kind: item.kind, name: about, title: item.name,
-      why: item.in_library ? "already in the library" : "", end: `<span class="to">${projectChip(item.collection)}</span>` });
   }
   $("list").innerHTML = html;
   drawInboxDetail();
@@ -69,7 +74,9 @@ export async function takeInbox() {
   const paths = [...state.picked].filter((path) => state.inbox?.items.some((i) => i.path === path));
   if (!paths.length) { say("Tick the papers to take in first."); return; }
   say(`Taking ${paths.length} into the library …`, 0);
-  const answer = await post("/api/inbox/take", { paths, extra: chosenProjects(state.inboxInto) });
+  let answer;
+  try { answer = await post("/api/inbox/take", { paths, extra: chosenProjects(state.inboxInto) }); }
+  catch { sayBad(NOT_ANSWERING); return; }
   if (answer.detail) { sayBad(answer.detail); return; }
   state.picked.clear();
   const n = answer.taken.length, parts = [];

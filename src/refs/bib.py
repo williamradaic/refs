@@ -16,13 +16,42 @@ _SPECIAL = str.maketrans({"&": r"\&", "%": r"\%", "#": r"\#", "_": r"\_"})
 
 
 def _tex(text: str) -> str:
-    """Escape the few characters that would break a .bib field."""
-    return str(text).translate(_SPECIAL)
+    """Escape the characters that would break a .bib field (including unbalanced {/}/$)."""
+    s = str(text).translate(_SPECIAL)
+    if "{" not in s and "}" not in s and "$" not in s:
+        return s
+    # Find unbalanced braces and unescaped dollar signs.
+    chars = list(s)
+    open_braces: list[int] = []
+    unbalanced: set[int] = set()
+    dollars: list[int] = []
+    i, n = 0, len(chars)
+    while i < n:
+        ch = chars[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "{":
+            open_braces.append(i)
+        elif ch == "}":
+            if open_braces:
+                open_braces.pop()
+            else:
+                unbalanced.add(i)
+        elif ch == "$":
+            dollars.append(i)
+        i += 1
+    unbalanced.update(open_braces)
+    if len(dollars) % 2 == 1:
+        unbalanced.update(dollars)
+    if not unbalanced:
+        return s
+    return "".join(f"\\{ch}" if idx in unbalanced else ch for idx, ch in enumerate(chars))
 
 
 # Acronyms or mixed-case tokens (US, GDP, AI, OLS, COVID-19, PhD, R&D, iPhone)
 # that sentence-casing BibTeX/biblatex styles would otherwise lowercase.
-_ACRONYM_WORD = re.compile(r"\{[^{}]*\}|[A-Za-z0-9&'-]+")
+_ACRONYM_WORD = re.compile(r"\$[^$\n]+\$|\{[^{}]*\}|[A-Za-z0-9&'-]+")
 
 
 def _needs_bracing(word: str) -> bool:
@@ -48,6 +77,8 @@ def _protect_title(title: str) -> str:
     def repl(match: re.Match) -> str:
         tok = match.group(0)
         if tok.startswith("{") and tok.endswith("}"):
+            return tok
+        if tok.startswith("$") and tok.endswith("$"):
             return tok
         escaped = _tex(tok)
         return f"{{{escaped}}}" if _needs_bracing(tok) else escaped
@@ -158,7 +189,7 @@ def entry(work: dict, extra: list[tuple[str, str]] | None = None) -> str:
                 and not (name == "publisher" and kind == "article"):
             fields.append((name, _tex(meta[key])))
     if meta.get("pages") and kind in {"article", "incollection", "inproceedings"}:
-        fields.append(("pages", _PAGES_DASH_RE.sub("--", meta["pages"])))
+        fields.append(("pages", _PAGES_DASH_RE.sub("--", str(meta["pages"]))))
     if doi:
         fields.append(("doi", doi))            # verbatim: biblatex prints DOIs as-is
     fields += extra or []

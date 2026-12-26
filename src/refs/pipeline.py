@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 
 from . import appendices, extract, llm, naming, providers, records, resolve
 from .config import Config
-from .records import LIBRARY_KINDS, final_metadata, known_topics, load_read, reads_dir  # noqa: F401
+from .records import LIBRARY_KINDS, final_metadata, load_read, reads_dir  # noqa: F401
 
 # An identifier-based record must look at least this similar to the printed
 # title; otherwise the identifier probably belongs to some other paper.
@@ -48,6 +48,29 @@ def _match_dict(match: resolve.Match, via: str) -> dict:
         "author_overlap": round(match.author_overlap, 2),
         "year_gap": match.year_gap,
     }
+
+
+def _resolve_with_candidates(ids: dict[str, str], doi_candidates: list[list[str]], *,
+                             refresh: bool = False) -> tuple[resolve.Record | None, str | None]:
+    """Try `ids` first, then any alternative DOI readings (e.g. line-broken DOIs)."""
+    record, via = resolve.by_ids(ids, refresh=refresh)
+    if record is not None or not doi_candidates:
+        return record, via
+    tried = {ids["doi"]} if ids.get("doi") else set()
+    trouble: resolve.Unavailable | None = None
+    for ways in doi_candidates:
+        for cand in ways:
+            if cand in tried:
+                continue
+            tried.add(cand)
+            try:
+                if rec := resolve.by_doi(cand, refresh=refresh):
+                    return rec, "doi"
+            except resolve.Unavailable as err:
+                trouble = trouble or err
+    if trouble is not None:
+        raise trouble
+    return None, None
 
 
 def process_file(cfg: Config, api, file_hash: str, rel: str,
@@ -92,7 +115,7 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
     if _is_confidential(cfg, rel):
         result["status"] = "confidential"
         try:
-            record, via = resolve.by_ids(ids, refresh=refresh)
+            record, via = _resolve_with_candidates(ids, info.dois, refresh=refresh)
         except resolve.Unavailable as error:
             result["issues"].append(f"registry lookup failed: {error}")
             return save()
@@ -127,7 +150,11 @@ def process_file(cfg: Config, api, file_hash: str, rel: str,
             result["usage"] = getattr(error, "usage", {})
             return save()
         result["usage"], result["model"] = usage, providers.of(cfg).model
-    return _look_up(cfg, result, reading, ids, refresh)
+    return _look_up(cfg, result, reading, ids, refresh, doi_candidates=info.dois)
+
+
+# Re-exported after process_file so the parameter name does not shadow the import (F811).
+known_topics = records.known_topics
 
 
 def _blank(file_hash: str, rel: str, now: str, info: extract.PdfInfo, ids: dict[str, str]) -> dict:
@@ -151,7 +178,8 @@ def _save(cfg: Config, result: dict) -> dict:
     return result
 
 
-def _look_up(cfg: Config, result: dict, reading, ids: dict[str, str], refresh: bool) -> dict:
+def _look_up(cfg: Config, result: dict, reading, ids: dict[str, str], refresh: bool, *,
+             doi_candidates: list[list[str]] | None = None) -> dict:
     """The registry half of the pipeline: find the record for a reading, decide
     how far to trust it, and save."""
     def save() -> dict:
@@ -176,7 +204,7 @@ def _look_up(cfg: Config, result: dict, reading, ids: dict[str, str], refresh: b
     # --- Step 2: look the identifier up, and distrust it if the title differs --
     by_id: resolve.Match | None = None
     try:
-        record, via = resolve.by_ids(ids, refresh=refresh)
+        record, via = _resolve_with_candidates(ids, doi_candidates or [], refresh=refresh)
         if record is not None:
             by_id = resolve.check(record, title, surnames, reading.year)
             if title and by_id.title_similarity < ID_TITLE_FLOOR:
@@ -200,8 +228,8 @@ def _look_up(cfg: Config, result: dict, reading, ids: dict[str, str], refresh: b
     except Exception as error:                 # registry unreachable: keep the reading
         known = isinstance(error, resolve.Unavailable)
         result["issues"].append("registry lookup failed: " + (str(error) if known else f"{type(error).__name__}: {error}"))
-        if known:
-            result["pending"] = [error.host]   # asked again later (ingest.look_up_again)
+        if known and (host := getattr(error, "host", None)):
+            result["pending"] = [host]         # asked again later (ingest.look_up_again)
         result["status"] = "extracted" if title and reading.confidence != "low" else "needs-review"
         return save()
 

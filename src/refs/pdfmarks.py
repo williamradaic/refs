@@ -97,6 +97,8 @@ class Writer:
         index = int(_STARTXREF.findall(content)[-1])     # pypdf writes it last
         reader = PdfReader(io.BytesIO(content))
         added = sorted((ref.idnum, ref.generation) for ref in self._pdf.list_objects_in_increment())
+        if not added:
+            return content
         out = [b"xref\n"]
         for _, run in itertools.groupby(enumerate(added), key=lambda item: item[1][0] - item[0]):
             entries = [entry for _, entry in run]
@@ -155,6 +157,9 @@ def page_marks(reader, page: int) -> list:
 
 # --- Drawing a new mark -----------------------------------------------------------------------
 
+_HEX_COLOUR_RE = re.compile(r"#[0-9a-fA-F]{6}")
+
+
 def draw(kind: str, boxes: list[pdf.Rect] = (), *, paths: list[list[float]] = (), colour: str | None = None,
          width: float = 1, size: float = 11, content: str = "", author: str = "", date: str | None = None,
          id: str = ""):                                 # noqa: A002
@@ -171,7 +176,10 @@ def draw(kind: str, boxes: list[pdf.Rect] = (), *, paths: list[list[float]] = ()
     def dictionary(**entries) -> DictionaryObject:
         return DictionaryObject({NameObject(f"/{k}"): v for k, v in entries.items()})
 
-    red, green, blue = (int((colour or _USUAL.get(kind, "#000000"))[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    chosen_colour = colour if colour is not None else _USUAL.get(kind, "#000000")
+    if not isinstance(chosen_colour, str) or not _HEX_COLOUR_RE.fullmatch(chosen_colour):
+        raise ValueError(f"invalid colour {colour!r}")
+    red, green, blue = (int(chosen_colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
     paint = f"{red:.3f} {green:.3f} {blue:.3f}"
     boxes = [(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)) for x0, y0, x1, y1 in boxes]
     mark = dictionary(Type=NameObject("/Annot"), Subtype=NameObject(f"/{kind}"), F=NumberObject(4),   # 4: printed
@@ -184,6 +192,8 @@ def draw(kind: str, boxes: list[pdf.Rect] = (), *, paths: list[list[float]] = ()
     look: str | None
 
     if kind in {"Highlight", "Underline"}:
+        if not boxes:
+            raise ValueError(f"{kind} mark needs at least one box")
         mark[NameObject("/QuadPoints")] = numbers(
             v for x0, y0, x1, y1 in boxes for v in (x0, y1, x1, y1, x0, y0, x1, y0))
         rect = _around(boxes)
@@ -198,6 +208,8 @@ def draw(kind: str, boxes: list[pdf.Rect] = (), *, paths: list[list[float]] = ()
     elif kind == "Ink":
         strokes = [[(p[i], p[i + 1]) for i in range(0, len(p) - 1, 2)] for p in paths]
         strokes = [s for s in strokes if s]
+        if not strokes:
+            raise ValueError("Ink mark needs at least one stroke")
         mark[NameObject("/InkList")] = ArrayObject(numbers(v for point in s for v in point) for s in strokes)
         mark[NameObject("/BS")] = dictionary(W=FloatObject(width))
         x0, y0, x1, y1 = _around([(x, y, x, y) for s in strokes for x, y in s])
@@ -206,11 +218,15 @@ def draw(kind: str, boxes: list[pdf.Rect] = (), *, paths: list[list[float]] = ()
             f"{s[0][0]:.2f} {s[0][1]:.2f} m " + " ".join(f"{x:.2f} {y:.2f} l" for x, y in s[1:] or s) + " S"
             for s in strokes)
     elif kind == "Square":
+        if not boxes:
+            raise ValueError("Square mark needs a box")
         x0, y0, x1, y1 = rect = boxes[0]
         mark[NameObject("/BS")] = dictionary(W=FloatObject(width))
         look = (f"{paint} RG {width:.2f} w {x0 + width / 2:.2f} {y0 + width / 2:.2f} "
                 f"{x1 - x0 - width:.2f} {y1 - y0 - width:.2f} re S")
     elif kind == "Text":                                 # a small sheet of paper with lines on it
+        if not boxes:
+            raise ValueError("Text mark needs a box")
         x, y = boxes[0][0], boxes[0][3] - 20
         rect = (x, y, x + 20, y + 20)
         mark[NameObject("/Name")] = NameObject("/Note")
@@ -218,6 +234,10 @@ def draw(kind: str, boxes: list[pdf.Rect] = (), *, paths: list[list[float]] = ()
         look = f"{paint} rg 0 G 1 w {x + 2:.2f} {y + 2:.2f} 16 16 re B " + " ".join(
             f"{x + 5:.2f} {y + up:.2f} m {x + 15:.2f} {y + up:.2f} l S" for up in (6, 10, 14))
     elif kind == "FreeText":
+        if not boxes:
+            raise ValueError("FreeText mark needs a box")
+        if size <= 0:
+            raise ValueError("FreeText font size must be positive")
         x0, y0, x1, y1 = rect = boxes[0]
         font = dictionary(Type=NameObject("/Font"), Subtype=NameObject("/Type1"), BaseFont=NameObject("/Helvetica"),
                           Encoding=NameObject("/WinAnsiEncoding"))
@@ -255,5 +275,7 @@ def _around(boxes: list[pdf.Rect]) -> pdf.Rect:
 
 def _wrap(text: str, width: float, size: float) -> list[str]:
     """Lines that fit `width`, taking Helvetica's average letter as half its size."""
+    if size <= 0:
+        size = 11
     fits = max(1, int(width / (size * 0.5)))
     return [part for line in text.splitlines() for part in textwrap.wrap(line, fits) or [""]]

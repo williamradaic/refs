@@ -74,7 +74,8 @@ def render(cfg: Config, conn: sqlite3.Connection) -> str:
             continue
         located.setdefault(row["work_id"], []).append(row["path"])
     for row in conn.execute("SELECT DISTINCT work_id, collections FROM files "
-                            "WHERE work_id IS NOT NULL AND collections IS NOT NULL"):
+                            "WHERE work_id IS NOT NULL AND collections IS NOT NULL "
+                            "AND (hash IN (SELECT hash FROM paths) OR hash LIKE 'work:%')"):
         names = member_of.setdefault(row["work_id"], {})
         for n in collection.cleaned(json.loads(row["collections"])):
             names[n] = None
@@ -123,7 +124,7 @@ def write(cfg: Config, conn: sqlite3.Connection | None = None) -> bool:
     try:
         if target.read_text(encoding="utf-8") == text:
             return False
-    except FileNotFoundError:
+    except (OSError, UnicodeDecodeError):
         pass
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
@@ -205,36 +206,40 @@ class Exporter:
 
     def run_once(self, force: bool = False) -> bool:
         """Write library.bib if the works or collections changed (or `force`)."""
+        cfg = self.cfg
         # Before setup nothing is written: the library folder is only a guess
         # until you choose one, and this would create .refs in it.
-        if config.not_set_up(self.cfg):
+        if config.not_set_up(cfg):
             return False
         # Nor while the library folder is gone: this would make an empty one.
-        if safety.library_missing(self.cfg):
+        if safety.library_missing(cfg):
             return False
         from . import livebib
 
-        seen = fingerprint(self.cfg)
+        seen = fingerprint(cfg)
         same = not force and seen == self._seen
-        if not same or livebib.fingerprint(self.cfg) != self._projects_seen:
-            # The projects' own .bib files, each with its own errors.
-            before = livebib.problems(self.cfg)
-            conn = index.connect(self.cfg)
-            try:
-                livebib.update_all(self.cfg, conn, self._log)
-            finally:
-                conn.close()
-            if livebib.problems(self.cfg) != before:
-                self._on_change()
-            self._projects_seen = livebib.fingerprint(self.cfg)
-        if same:
+        need_projects = not same or livebib.fingerprint(cfg) != self._projects_seen
+        if not need_projects and same:
             return False
-        written = write(self.cfg)
+        conn = index.connect(cfg)
+        try:
+            if need_projects:
+                # The projects' own .bib files, each with its own errors.
+                before = livebib.problems(cfg)
+                livebib.update_all(cfg, conn, self._log)
+                if livebib.problems(cfg) != before:
+                    self._on_change()
+                self._projects_seen = livebib.fingerprint(cfg)
+            if same:
+                return False
+            written = write(cfg, conn)
+        finally:
+            conn.close()
         self._seen = seen
         self.error = None
         if written:
             self.last_written = time.time()
-            self._log(f"wrote {self.cfg.state_dir}/{NAME}")
+            self._log(f"wrote {cfg.state_dir}/{NAME}")
         return written
 
     def _loop(self) -> None:

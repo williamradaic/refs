@@ -69,14 +69,15 @@ def on_page(doc: pdf.Document, marks: list[pdf.Mark]) -> list[dict]:
     return found
 
 
-def extract(path: Path, authors: set[str]) -> list[dict]:
-    """Extract your highlights and margin comments from one PDF, in reading order."""
+def extract(path: Path, authors: set[str]) -> list[dict] | None:
+    """Extract your highlights and margin comments from one PDF, in reading order.
+    Returns None when the file is online-only (dataless) or transiently unreadable."""
     try:
         if getattr(os.lstat(path), "st_flags", 0) & storage.SF_DATALESS:
-            return []
+            return None
+        return reading.survey(path, authors, extract_highlights=True)["highlights"]
     except OSError:
-        return []
-    return reading.survey(path, authors, extract_highlights=True)["highlights"]
+        return None
 
 
 def store(conn: sqlite3.Connection, file_hash: str, items: list[dict]) -> None:
@@ -106,6 +107,8 @@ def sync_for_hash(cfg: Config, conn: sqlite3.Connection, file_hash: str, rel_pat
     if done is None:
         authors = {name.strip().lower() for name in cfg.annotation_authors}
         items = extract(cfg.absolute(rel_path), authors)
+        if items is None:
+            return []
         store(conn, file_hash, items)
         conn.commit()
         return items
@@ -123,7 +126,7 @@ def for_work(cfg: Config, conn: sqlite3.Connection, work_id: str) -> list[dict]:
     from . import appendices, works
     items = _for_paper(cfg, conn, work_id)
     if kept := ((works.load_one(cfg, work_id) or {}).get("user") or {}).get("highlights"):
-        items = sorted([*items, *kept], key=lambda h: h["page"])
+        items = sorted([*items, *kept], key=lambda h: h.get("page") or 0)
     done: set[str] = set()
     for extra in appendices.of_work(conn, work_id):
         if extra["marks"] and extra["hash"] not in done:

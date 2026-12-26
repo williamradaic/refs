@@ -42,19 +42,42 @@ def norm(title: str) -> str:
     return " ".join(words[1:] if words[:1] == ["the"] else words)
 
 
+_DOTS_COLON = re.compile(r"[.:]")
+
+
 def undotted(short: str) -> str:
-    return " ".join(re.sub(r"[.:]", " ", short).split())
+    return " ".join(_DOTS_COLON.sub(" ", short).split())
+
+
+_MORE_NORM: dict[str, str] = {norm(title): short for title, short in _MORE.items()}
 
 
 @lru_cache(maxsize=1)
-def _table() -> dict[str, tuple[str, str]]:
+def _table() -> dict[str, str | tuple[str, str]]:
     data = gzip.decompress(Path(__file__).with_name("journals.tsv.gz").read_bytes()).decode()
-    rows = (line.split("\t") for line in data.splitlines())
-    table = {row[0]: (row[1], row[2] if len(row) > 2 else undotted(row[1])) for row in rows}
-    return table | {norm(title): (short, undotted(short)) for title, short in _MORE.items()}
+    table: dict[str, str | tuple[str, str]] = {}
+    for line in data.splitlines():
+        key, sep, rest = line.partition("\t")
+        if not sep:
+            continue
+        if "\t" in rest:
+            dotted, plain = rest.split("\t", 1)
+            table[key] = (dotted, plain)
+        else:
+            table[key] = rest
+    table.update(_MORE_NORM)
+    return table
 
 
 def abbreviated(title: str, dots: bool) -> str:
     """The journal's short title, or the title itself when none is known."""
-    found = _table().get(norm(title))
-    return title if not found else found[0 if dots else 1]
+    key = norm(title)
+    if key in _MORE_NORM:
+        short = _MORE_NORM[key]
+        return short if dots else undotted(short)
+    found = _table().get(key)
+    if found is None:
+        return title
+    if isinstance(found, tuple):
+        return found[0 if dots else 1]
+    return found if dots else undotted(found)

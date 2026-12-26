@@ -119,6 +119,12 @@ def registry_path(cfg: Config) -> Path:
     return cfg.absolute(cfg.state_dir) / "collections.json"
 
 
+class _Registry(dict):
+    """Collections mapping carrying the collections.json text it was loaded from."""
+
+    _source: tuple[str, str] | None = None
+
+
 def load(cfg: Config) -> dict[str, dict]:
     """Every registered collection, by name."""
     path = registry_path(cfg)
@@ -127,8 +133,11 @@ def load(cfg: Config) -> dict[str, dict]:
         from . import safety
         safety.mend(cfg, path)                     # a copy from an earlier day, if there is one
         data = records.read_json(path)
+    source = getattr(data, "source", None)
     data = data or {}
-    return _without_courses(dict(data.get("collections") or {}))
+    out = _Registry(_without_courses(dict(data.get("collections") or {})))
+    out._source = source
+    return out
 
 
 def _without_courses(registry: dict[str, dict]) -> dict[str, dict]:
@@ -162,8 +171,35 @@ def _term_rank(term: str | None) -> int:
 
 
 def save(cfg: Config, registry: dict[str, dict]) -> None:
-    ordered = {name: registry[name] for name in sorted(registry)}
-    records.write_json(registry_path(cfg), {"collections": ordered})
+    path = registry_path(cfg)
+    with _turn, records.turn(path.parent):
+        ordered = {name: registry[name] for name in sorted(registry)}
+        payload = records.Loaded({"collections": ordered})
+        source = getattr(registry, "_source", None)
+        if source is not None:
+            payload.source = source
+        is_new = isinstance(registry, _Registry) and source is None
+        records.write_json(path, payload, new=is_new)
+        if isinstance(registry, _Registry):
+            registry._source = payload.source
+
+
+@_in_turn
+def touch_many(cfg: Config, names: list[str], touched: set[str] | None = None) -> dict[str, dict]:
+    """Ensure every name in `names` is registered and update `touched` for those in `touched`."""
+    registry = load(cfg)
+    dirty = False
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for name in names:
+        if name not in registry:
+            register(cfg, name, registry=registry)
+            dirty = True
+        if touched and name in touched:
+            registry[name]["touched"] = now
+            dirty = True
+    if dirty:
+        save(cfg, registry)
+    return registry
 
 
 @_in_turn
@@ -188,6 +224,18 @@ def register(cfg: Config, name: str, *, folder: str | None = None, shared: bool 
         if ".." in folder.split("/"):
             raise Invalid("give the folder in full, e.g. ~/Dropbox/bets")
         folder = config.stored(folder, cfg.base)
+    if bib_file is not None:
+        bib_file = bib_file.strip()
+        if bib_file:
+            if ".." in bib_file.replace("\\", "/").split("/"):
+                raise Invalid("give the .bib file in full without '..'")
+            if bib_file.endswith(("/", "\\")):
+                raise Invalid(f"{bib_file!r} is a folder, not a .bib file")
+            resolved_bib = Path(bib_file).expanduser() if bib_file.startswith(("~", "/")) else cfg.absolute(bib_file)
+            if resolved_bib.suffix.lower() != ".bib":
+                raise Invalid(f"{bib_file!r} is not a .bib file")
+            if resolved_bib.is_dir():
+                raise Invalid(f"{bib_file!r} is a folder, not a .bib file")
     try:
         looks.check(icon, color)
     except looks.Invalid as error:
@@ -352,14 +400,25 @@ def rename(cfg: Config, old: str, new: str, conn: sqlite3.Connection | None = No
                 records.write_json(works.works_dir(cfg) / f"{work_id}.json", mutable)
                 count += 1
     registry = load(cfg)
-    moved = {renamed(n): entry for n, entry in registry.items() if matches(n, old)}
+    moved = {renamed(n): dict(entry) for n, entry in registry.items() if matches(n, old)}
     if new in moved and parent(new) != parent(old):
         moved[new] = {k: v for k, v in moved[new].items() if k != "order"}
         if order is not None:
             moved[new]["order"] = order
     if moved:
-        registry = {n: e for n, e in registry.items() if not matches(n, old)} | moved
-        save(cfg, registry)
+        kept = _Registry({n: e for n, e in registry.items() if not matches(n, old)})
+        kept._source = getattr(registry, "_source", None)
+        for target, entry in moved.items():
+            existing = kept.get(target)
+            if existing:
+                merged_entry = dict(entry)
+                for key, value in existing.items():
+                    if value is not None and value != "" and value is not False:
+                        merged_entry[key] = value
+                kept[target] = merged_entry
+            else:
+                kept[target] = entry
+        save(cfg, kept)
     searches.project_renamed(cfg, old, new)
     return count
 
@@ -514,7 +573,8 @@ def delete(cfg: Config, name: str, conn: sqlite3.Connection | None = None) -> in
                 records.write_json(works.works_dir(cfg) / f"{work_id}.json", mutable)
                 count += 1
     registry = load(cfg)
-    kept = {n: e for n, e in registry.items() if not matches(n, name)}
+    kept = _Registry({n: e for n, e in registry.items() if not matches(n, name)})
+    kept._source = getattr(registry, "_source", None)
     if kept != registry:
         save(cfg, kept)
     return count
@@ -540,7 +600,8 @@ def listing(cfg: Config, conn: sqlite3.Connection, all_works: dict | None = None
     members: dict[str, set[str]] = {}
     parsed_cols: dict[str, list[str]] = {}
     for row in conn.execute("SELECT DISTINCT work_id, collections FROM files "
-                            "WHERE work_id IS NOT NULL AND collections IS NOT NULL"):
+                            "WHERE work_id IS NOT NULL AND collections IS NOT NULL "
+                            "AND (hash IN (SELECT hash FROM paths) OR hash LIKE 'work:%')"):
         wid = row["work_id"]
         if wid not in all_works:            # removed: the index remembers its files, not to count them
             continue

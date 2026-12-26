@@ -190,6 +190,9 @@
   --panelsh: 0 1px 2px light-dark(rgba(60, 50, 30, .04), rgba(0, 0, 0, .12));
   --popsh: 0 1px 1px light-dark(rgba(60, 50, 30, .05), rgba(0, 0, 0, .2)),
            0 4px 14px light-dark(rgba(60, 50, 30, .11), rgba(0, 0, 0, .32));
+  --badedge: light-dark(#e0aea3, #6b332c);                             /* border of an error callout */
+  --badbg: light-dark(#fbe9e4, #3a1f1b);                               /* surface of an error callout */
+  --metal: light-dark(#d3d8d8, #aab1b3);                               /* helper metallic fill */
 }
 
 /* Fonts: in the package, so the page needs no network. Licences beside the files. */

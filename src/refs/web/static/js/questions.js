@@ -8,6 +8,7 @@ import { search } from "./list.js";
 import { say, sayBad } from "./messages.js";
 import { foldsFollow, loadSidebar, markSidebar } from "./sidebar.js";
 import { state } from "./state.js";
+import { undoable } from "./undo.js";
 import { count, fileName } from "./words.js";
 
 const redraw = (keep = state.items[state.selected]?.id ?? null) => { loadSidebar(); search(keep); };
@@ -156,13 +157,13 @@ export async function moveProject(name, into, then = null) {
   then?.(answer.name);
   const stay = c.from_folders ? ` Papers in it because of their folder stay in ${name}.` : "";
   say(into ? `Put ${leaf} in ${into}.${stay}` : `Took ${leaf} out of ${name.slice(0, -leaf.length - 1)}.${stay}`, 9000, {
-    actions: [{ label: "Undo", run: async () => {
+    actions: undoable(`moving ${leaf}`, async () => {
       const back = await post("/api/collections/rename", { old: answer.name, new: name, order: c.order });
       if (back.detail) { sayBad(back.detail); return; }
       follow(back.old, back.name);
       await projectsChanged();
       say(`Moved ${leaf} back.`, 6000);
-    } }] });
+    }) });
 }
 
 export async function deleteProject(c) {

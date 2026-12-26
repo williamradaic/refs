@@ -61,14 +61,19 @@ def recorded(cfg: Config, paths: list[str], member_of: list[str],
 def _paths_by_work(conn: sqlite3.Connection, work_ids: list[str]) -> dict[str, list[str]]:
     if not work_ids:
         return {}
-    placeholders = ",".join("?" * len(work_ids))
     by_work: dict[str, list[str]] = {}
-    for row in conn.execute(
-        f"SELECT f.work_id, p.path FROM paths p JOIN files f ON f.hash = p.hash "
-        f"WHERE f.work_id IN ({placeholders}) AND f.appendix IS NULL ORDER BY p.path",
-        work_ids,
-    ):
-        by_work.setdefault(row["work_id"], []).append(row["path"])
+    for start in range(0, len(work_ids), 500):
+        chunk = work_ids[start:start + 500]
+        placeholders = ",".join("?" * len(chunk))
+        for row in conn.execute(
+            f"SELECT f.work_id, p.path FROM paths p JOIN files f ON f.hash = p.hash "
+            f"WHERE f.work_id IN ({placeholders}) AND f.appendix IS NULL ORDER BY p.path",
+            chunk,
+        ):
+            by_work.setdefault(row["work_id"], []).append(row["path"])
+    for paths in by_work.values():
+        if len(paths) > 1:
+            paths.sort()
     return by_work
 
 
@@ -126,7 +131,6 @@ def collect(cfg: Config, conn: sqlite3.Connection, work_ids: list[str], names: l
     """Put works in collections, with what that brings: a copy in a shared
     collection's folder, and the index updated at once. Returns the clean
     names used (a name that cannot be one is skipped)."""
-    from datetime import datetime, timezone
     from . import index, ingest, records, works
     from . import scan as scanner
 
@@ -159,20 +163,9 @@ def collect(cfg: Config, conn: sqlite3.Connection, work_ids: list[str], names: l
         if dirty:
             records.write_json(wdir / f"{wid}.json", work)
 
-    registry = collection.load(cfg)
-    reg_dirty = False
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    for name in used:
-        if name not in registry:
-            collection.register(cfg, name, registry=registry)
-            reg_dirty = True
-        if name in changed_cols:
-            registry[name]["touched"] = now
-            reg_dirty = True
-    if reg_dirty:
-        collection.save(cfg, registry)
+    registry = collection.touch_many(cfg, used, changed_cols)
 
-    shared_map = {n: e["folder"].strip("/") for n, e in registry.items()
+    shared_map = {n: config.stored(e["folder"], cfg.base) for n, e in registry.items()
                   if e.get("shared") and e.get("folder")}
     shared_targets = [name for name in used if name in shared_map]
     if shared_targets:

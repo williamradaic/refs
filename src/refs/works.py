@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import json
 import os
 import re
 import secrets
@@ -210,17 +209,33 @@ def usable_citekey(key: str | None, taken: set[str]) -> bool:
     return bool(key and _CITABLE_RE.fullmatch(key)) and key not in taken and key.lower() not in taken
 
 
+def _citekey_suffix(n: int) -> str:
+    """Collision suffix for n >= 1: 'b'..'z', then 'aa', 'ab', ..., 'az', 'ba', ..."""
+    if n <= 25:
+        return chr(ord("a") + n)
+    m = n
+    chars: list[str] = []
+    while True:
+        m, rem = divmod(m, 26)
+        chars.append(chr(ord("a") + rem))
+        if m == 0:
+            break
+        m -= 1
+    return "".join(reversed(chars))
+
+
 def make_citekey(surnames: list[str], year: int | None, title: str, taken: set[str]) -> str:
     """`berry1995automobile`: first surname, year, first meaningful title word.
 
-    If that key is already used by another work, a letter is appended (b, c, ...).
+    If that key is already used by another work, a letter suffix is appended
+    (b, c, ..., z, aa, ab, ...).
     """
     surname = naming.slugify(surnames[0]).replace("-", "") if surnames else "anon"
     words = [w for w in naming.slugify(title or "").split("-") if w and w not in _CITEKEY_SKIP]
     base = f"{surname}{year or 'nd'}{words[0] if words else ''}"
-    key, suffix = base, ord("b")
-    while key in taken:
-        key, suffix = f"{base}{chr(suffix)}", suffix + 1
+    key, n = base, 1
+    while key in taken or key.lower() in taken:
+        key, n = f"{base}{_citekey_suffix(n)}", n + 1
     return key
 
 
@@ -454,7 +469,7 @@ def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str],
                 "user": {"read_status": "unread", "tags": [], "notes": ""},
             }
             copied.add(wid)
-            taken.add(works[wid]["citekey"])
+            taken |= {works[wid]["citekey"], works[wid]["citekey"].lower()}
             dirty.add(wid)
         work = works[wid]
         if file_hash not in work["files"]:
@@ -499,7 +514,7 @@ def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str],
                 "user": {"read_status": "unread", "tags": [], "notes": ""},
             }
             copied.add(wid)
-            taken.add(works[wid]["citekey"])
+            taken |= {works[wid]["citekey"], works[wid]["citekey"].lower()}
             for key in keys:
                 by_key.setdefault(key, wid)
         work = _mut(wid)
@@ -666,6 +681,7 @@ class Importer:
         self.taken = taken_keys(self.works)
         self.created = self.joined = 0
         self.made: set[str] = set()
+        self.dirty: set[str] = set()
 
     def add(self, record: dict, *, file_hashes: list[str], external: dict,
             tags: list[str], collections: list[str], notes: list[str],
@@ -698,6 +714,7 @@ class Importer:
         else:
             self.joined += 1
 
+        self.dirty.add(wid)
         work = self.works[wid]
         user = work["user"]
         for key in keys:
@@ -730,9 +747,11 @@ class Importer:
         return work
 
     def save(self) -> None:
-        for wid, work in self.works.items():
+        for wid in self.dirty:
+            work = self.works[wid]
             records.write_json(works_dir(self.cfg) / f"{wid}.json", work,
                                new=wid in self.made, durable=wid not in self.made)
+        self.dirty.clear()
 
 
 # --- User tag editing, merging and removing works -------------------------------------
@@ -1021,7 +1040,8 @@ def restore(cfg: Config, conn, hashes: set[str]) -> list[str]:
         (trash_dir / f"{work['id']}.json").unlink()
         held |= files
         keys |= own
-        taken.add(work["citekey"])
+        ck = work["citekey"]
+        taken |= {ck, ck.lower()}
         restored.append(work["id"])
 
     records.reads_dir(cfg).mkdir(parents=True, exist_ok=True)

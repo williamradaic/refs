@@ -219,23 +219,34 @@ class Client(Compatible):
     def close(self) -> None:
         if self._rest is not None:
             self._rest.cancel()
-        self._unload()
-        super().close()
+        acquired = self._turn.acquire(timeout=5.0)
+        try:
+            if acquired:
+                self._unload_locked()
+            super().close()
+        finally:
+            if acquired:
+                self._turn.release()
+
+    def _unload_locked(self) -> None:
+        import httpx
+        if not self._started:
+            return
+        with _http() as http:
+            while self._started:
+                copy, server = self._started.popitem()
+                try:
+                    http.post(f"{server}/api/v1/models/unload", json={"instance_id": copy})
+                except httpx.HTTPError:
+                    pass                     # closed, and its memory free
 
     def _unload(self) -> None:
         """Take what this client loaded out of LM Studio's memory again. (Ollama
         does so by itself after five minutes.) What you loaded there stays."""
-        import httpx
         if not self._turn.acquire(blocking=False):
             return                               # in use: its answer starts the wait again
         try:
-            with _http() as http:
-                while self._started:
-                    copy, server = self._started.popitem()
-                    try:
-                        http.post(f"{server}/api/v1/models/unload", json={"instance_id": copy})
-                    except httpx.HTTPError:
-                        pass                     # closed, and its memory free
+            self._unload_locked()
         finally:
             self._turn.release()
 

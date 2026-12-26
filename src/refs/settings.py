@@ -19,6 +19,7 @@ ignore_dirs and no_rename, for example.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -28,8 +29,10 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import chatapps, cite, config, notes, onboarding, providers, subjects
+from . import chatapps, cite, config, notes, onboarding, providers, records, subjects
 from .brand import APP
+
+_save_lock = threading.Lock()
 
 HEADER = """\
 # refs settings. Only the keys set here override the defaults in
@@ -375,7 +378,7 @@ def normalize(key: str, value, before: config.Config, library: str = ""):
             number = float(value)
         except (TypeError, ValueError):
             raise SettingError(key, "Give a number, like 5.") from None
-        if number < 0:
+        if not math.isfinite(number) or number < 0:
             raise SettingError(key, "Give a number, 0 or more.")
         return number
 
@@ -425,79 +428,80 @@ def save(changes: dict, path: Path | None = None, *, only_unset: bool = False) -
     import tomlkit
 
     path = path or config.config_path()
-    before = config.load(path)
+    with _save_lock, records.turn(path.parent):
+        before = config.load(path)
 
-    library = normalize("library", changes["library"], before) if "library" in changes else ""
-    clean = {key: normalize(key, value, before, library) for key, value in changes.items()}
+        library = normalize("library", changes["library"], before) if "library" in changes else ""
+        clean = {key: normalize(key, value, before, library) for key, value in changes.items()}
 
-    # A model belongs to its service: another service starts with its own default.
-    if clean.get("ai_provider", before.ai_provider) != before.ai_provider and "ai_model" not in clean:
-        clean["ai_model"] = ""
+        # A model belongs to its service: another service starts with its own default.
+        if clean.get("ai_provider", before.ai_provider) != before.ai_provider and "ai_model" not in clean:
+            clean["ai_model"] = ""
 
-    known = {_home(before.absolute(folder)) for folder in before.other_folders}
-    for folder in clean.get("other_folders", []):
-        if folder not in known and not Path(folder).expanduser().is_dir():     # (one on a disk not connected stays)
-            raise SettingError("other_folders", f"There is no folder {folder}.")
+        known = {_home(before.absolute(folder)) for folder in before.other_folders}
+        for folder in clean.get("other_folders", []):
+            if folder not in known and not Path(folder).expanduser().is_dir():     # (one on a disk not connected stays)
+                raise SettingError("other_folders", f"There is no folder {folder}.")
 
-    text = path.read_text(encoding="utf-8") if path.is_file() else HEADER
-    try:
-        document = tomlkit.parse(text)
-    except tomlkit.exceptions.TOMLKitError as error:
-        raise SettingError(None, f"{_home(path)} cannot be read ({error}); fix it by hand first") from None
-    if only_unset:
-        clean = {key: value for key, value in clean.items() if key not in document}
-        if not clean:
-            return before
-    if clean.keys() & {"library", "other_folders"}:
-        # In full, as they are relative to a base folder that may now be another:
-        # what was private must stay private.
-        for key in ("exclude_paths", "no_llm"):
-            if key not in clean and (value := _value(before, key)):
-                clean[key] = value
-        if any(not p.startswith(config.OUTSIDE) for p in before.bib_files):
-            clean.setdefault("bib_files", [p if p.startswith(config.OUTSIDE) else _home(before.base / p) for p in before.bib_files])
-        clean |= _folder_settings(clean, before)
-        for key in (*config.OLD_NAMES, "base_folder", "state_dir"):
-            document.pop(key, None)
-    for key, value in clean.items():
-        document[key] = _toml(value)
-    if "notes_folder" in clean:                  # what older versions had instead
-        for key in ("obsidian_vault", "obsidian_folder"):
-            document.pop(key, None)
-    new_text = tomlkit.dumps(document)
-
-    # The whole file, loaded in memory exactly as refs will load it .
-    try:
-        after = config.from_toml_text(new_text)
-    except SystemExit as error:
-        raise SettingError(None, str(error).removeprefix("config.toml: ")) from None
-
-    # Made before saving, so that a place refs may not write to is refused.
-    if "library" in changes:
+        text = path.read_text(encoding="utf-8") if path.is_file() else HEADER
         try:
-            after.absolute(after.library).mkdir(exist_ok=True)
-        except OSError as error:
-            raise SettingError("library", f"The library folder cannot be made ({error.strerror}).") from None
-    if clean.get("notes_folder"):
+            document = tomlkit.parse(text)
+        except tomlkit.exceptions.TOMLKitError as error:
+            raise SettingError(None, f"{_home(path)} cannot be read ({error}); fix it by hand first") from None
+        if only_unset:
+            clean = {key: value for key, value in clean.items() if key not in document}
+            if not clean:
+                return before
+        if clean.keys() & {"library", "other_folders"}:
+            # In full, as they are relative to a base folder that may now be another:
+            # what was private must stay private.
+            for key in ("exclude_paths", "no_llm"):
+                if key not in clean and (value := _value(before, key)):
+                    clean[key] = value
+            if any(not p.startswith(config.OUTSIDE) for p in before.bib_files):
+                clean.setdefault("bib_files", [p if p.startswith(config.OUTSIDE) else _home(before.base / p) for p in before.bib_files])
+            clean |= _folder_settings(clean, before)
+            for key in (*config.OLD_NAMES, "base_folder", "state_dir"):
+                document.pop(key, None)
+        for key, value in clean.items():
+            document[key] = _toml(value)
+        if "notes_folder" in clean:                  # what older versions had instead
+            for key in ("obsidian_vault", "obsidian_folder"):
+                document.pop(key, None)
+        new_text = tomlkit.dumps(document)
+
+        # The whole file, loaded in memory exactly as refs will load it .
         try:
-            after.notes_folder.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
-            raise SettingError("notes_folder", f"the notes folder cannot be made ({error.strerror})") from None
+            after = config.from_toml_text(new_text)
+        except SystemExit as error:
+            raise SettingError(None, str(error).removeprefix("config.toml: ")) from None
 
-    # Keep the previous version, then swap the new file in (never half-written).
-    # (Not for a change of looks: trying the palettes would leave no version worth having.)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.is_file() and not set(clean) <= set(config.PAGE_ONLY):
-        shutil.copy2(path, path.with_name(path.name + ".bak"))
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        temporary.write_text(new_text, encoding="utf-8")
-        temporary.replace(path)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
+        # Made before saving, so that a place refs may not write to is refused.
+        if "library" in changes:
+            try:
+                after.absolute(after.library).mkdir(exist_ok=True)
+            except OSError as error:
+                raise SettingError("library", f"The library folder cannot be made ({error.strerror}).") from None
+        if clean.get("notes_folder"):
+            try:
+                after.notes_folder.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                raise SettingError("notes_folder", f"the notes folder cannot be made ({error.strerror})") from None
 
-    return after
+        # Keep the previous version, then swap the new file in (never half-written).
+        # (Not for a change of looks: trying the palettes would leave no version worth having.)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_file() and not set(clean) <= set(config.PAGE_ONLY):
+            shutil.copy2(path, path.with_name(path.name + ".bak"))
+        temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            temporary.write_text(new_text, encoding="utf-8")
+            temporary.replace(path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+
+        return after
 
 
 def _folder_settings(clean: dict, before: config.Config) -> dict:

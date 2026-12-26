@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
 
-from . import access, embed, extract, index, records, safety, storage, works
+from . import access, config, embed, extract, index, records, safety, storage, works
 from .config import WHOLE, Config
 
 
@@ -106,9 +106,11 @@ def _recognise(cfg: Config, conn: sqlite3.Connection, appeared: set[str], local:
     fresh = {h for h in appeared if h not in reads}
     if not fresh:
         return
-    known = {row[0] for row in conn.execute("SELECT hash FROM files")}
-    known |= {new for w in works.load_all_readonly(cfg).values() for new in w.get("versions") or ()}
-    noted = {new for w in works.load_all_readonly(cfg).values() for new in w.get("versions") or ()}
+    all_works = works.load_all_readonly(cfg)
+    noted = {new for w in all_works.values() for new in w.get("versions") or ()}
+    known = {row[0] for row in conn.execute("SELECT hash FROM paths")}
+    known |= noted
+    known |= {old for w in all_works.values() for old in (w.get("versions") or {}).values()}
     orphans = {mark: h for h, read in reads.items()
                if h not in known and (mark := (read.get("pdf") or {}).get("fingerprint"))}
     if not orphans:
@@ -149,10 +151,24 @@ def scan(cfg: Config, conn: sqlite3.Connection,
 
     # Paths in the index that are no longer on disk: either deleted, or the
     # "from" side of a move. Indexed two ways so a new path can claim one.
-    # A folder that could not be read says nothing about its files: they stay.
+    # A folder that could not be read or whose watched root is disconnected says
+    # nothing about its files: they stay out of `gone` so copies elsewhere cannot
+    # claim them as moved.
     unseen = tuple("" if b["path"] == WHOLE else b["path"] + "/" for b in report.blocked)
-    gone = {p for p in set(known) - set(disk) if not p.startswith(unseen)} if unseen \
-        else set(known) - set(disk)
+    lost = [root for root in cfg.watched if not cfg.absolute(root).is_dir()]
+    lost_counts: dict[str, int] = {}
+    gone: set[str] = set()
+    for p in set(known) - set(disk):
+        if unseen and p.startswith(unseen):
+            continue
+        lost_root = next((r for r in lost if config.inside(p, r)), None)
+        if lost_root is not None:
+            lost_counts[lost_root] = lost_counts.get(lost_root, 0) + 1
+            continue
+        gone.add(p)
+    for root in lost:
+        if count := lost_counts.get(root):
+            report.blocked.append({"path": root, "by": "missing", "why": "not found", "pdfs": count})
     live_hashes = {row["hash"] for p, row in known.items() if p not in gone}
     gone_by_inode = {(known[p]["inode"], known[p]["size"], known[p]["mtime"]): p for p in gone}
     # By inode alone, for a file that was moved and then edited (rule 5).
@@ -291,15 +307,7 @@ def scan(cfg: Config, conn: sqlite3.Connection,
 
     # --- Whatever vanished and was not claimed by a move is gone -------------
     # The `files` row stays: if the same content reappears it is recognised.
-    # Unless its whole watched folder is not there: then it is kept, and you are told.
-    lost = [root for root in cfg.watched if not cfg.absolute(root).is_dir()]
-    left = gone - claimed
-    for root in lost:
-        kept = {p for p in left if p.startswith(root.rstrip("/") + "/")}
-        if kept:
-            left -= kept
-            report.blocked.append({"path": root, "by": "missing", "why": "not found", "pdfs": len(kept)})
-    removed = sorted(left)
+    removed = sorted(gone - claimed)
     if removed:
         conn.executemany("DELETE FROM paths WHERE path=?", [(p,) for p in removed])
         conn.executemany("INSERT INTO events (ts, kind, path, old_path, hash) VALUES (?,?,?,?,?)",
@@ -317,6 +325,10 @@ def scan(cfg: Config, conn: sqlite3.Connection,
     finished, note_text, hl_text = index._refresh_derived_with_aux(cfg, conn)
     report.finished = [f"{w['citekey']}: {w['meta'].get('title') or ''}" for w in finished]
     conn.execute("INSERT OR REPLACE INTO meta VALUES ('last_scan', ?)", (now,))
+    # Keep the events log bounded so index.db does not grow unbounded.
+    conn.execute(
+        "DELETE FROM events WHERE rowid <= (SELECT rowid FROM events ORDER BY rowid DESC LIMIT 1 OFFSET 5000)"
+    )
     conn.commit()
 
     # --- Vectors for semantic search: only what is new or changed -------------

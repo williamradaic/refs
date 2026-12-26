@@ -60,10 +60,15 @@ def walk_pdfs(cfg: Config, blocked: list[dict] | None = None) -> Iterator[DiskFi
     skipped = {str(cfg.absolute(rel)) for rel in [cfg.state_dir, *cfg.exclude_paths]}
     ignore_dirs = cfg.ignore_dirs
     need_sep_replace = os.sep != "/"
+    visited: set[str] = set()
 
     for root in cfg.watched:
         top = cfg.absolute(root)
+        top_key = os.path.normpath(str(top))
+        if top_key in visited:
+            continue
         if not os.path.isdir(top):
+            visited.add(top_key)
             _refused(cfg, str(top), access.check(top, root), blocked)
             continue
         # A file's stored path is the folder's, and what comes after it on disk.
@@ -71,9 +76,12 @@ def walk_pdfs(cfg: Config, blocked: list[dict] | None = None) -> Iterator[DiskFi
         prefix_len = len(str(top).rstrip(os.sep)) + 1
         # Iterative os.scandir with follow_symlinks=False: avoids discarding
         # DirEntry objects (like os.walk does) and avoids per-file os.path.relpath.
-        stack = [str(top)]
+        stack = [top_key]
         while stack:
             folder = stack.pop()
+            if folder in visited:
+                continue
+            visited.add(folder)
             try:
                 with os.scandir(folder) as entries:
                     subdirs: list[str] = []
@@ -90,7 +98,7 @@ def walk_pdfs(cfg: Config, blocked: list[dict] | None = None) -> Iterator[DiskFi
                             # and the Mac keep there is not yours.
                             if root == WHOLE and (name.startswith(".") or name.endswith(BUNDLES)):
                                 continue
-                            if name.lower() not in ignore_dirs and full not in skipped:
+                            if name.lower() not in ignore_dirs and full not in skipped and full not in visited:
                                 subdirs.append(full)
                             continue
                         if not stat.S_ISREG(mode):

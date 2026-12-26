@@ -274,11 +274,11 @@ def _authors_ieee(authors: list[dict]) -> str:
     return ", ".join(names[:-1]) + ", and " + names[-1]
 
 
-def _pages(text: str | None, short: bool | str) -> str:
+def _pages(text: str | int | None, short: bool | str) -> str:
     """A page range with an en dash: in full (1369–1401), or as Chicago
     shortens it (1369–401, 101–8, 100–104). short="mla" keeps two digits
     (101–08), short="digits" only what changes (284–7)."""
-    text = (text or "").strip()
+    text = str(text or "").strip()
     m = _PAGES.match(text)
     if not m:
         return re.sub(r"\s*[-–—]+\s*", "–", text)
@@ -386,7 +386,7 @@ def _facts(work: dict) -> _Facts:
         kind=kind, authors=[a for a in meta.get("authors") or [] if (a.get("family") or "").strip()],
         title=" ".join((meta.get("title") or "").split()).rstrip(" :;,") or "Untitled",
         venue=" ".join((meta.get("venue") or "").split()), volume=str(meta.get("volume") or ""),
-        issue=str(meta.get("issue") or ""), pages=(meta.get("pages") or "").strip(),
+        issue=str(meta.get("issue") or ""), pages=str(meta.get("pages") or "").strip(),
         publisher=_publisher(meta.get("publisher")), year=str(meta.get("year") or ""), doi=doi,
         url=((work.get("user") or {}).get("source_url") or "") if kind == "website" and not doi else "",
         arxiv=arxiv[1] if arxiv else "", series=series, number=number, institution=institution, known=_known_forms(work))
@@ -644,11 +644,21 @@ def _reference(work: dict, style: str) -> str:
     return " ".join(p for p in parts if p)
 
 
+def _strip_marks(value):
+    if isinstance(value, str):
+        return value.translate(_MARKS) if (_ON in value or _OFF in value) else value
+    if isinstance(value, list):
+        return [_strip_marks(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _strip_marks(v) for k, v in value.items()}
+    return value
+
+
 def reference(work: dict, style: str) -> dict:
     """One finished reference: {"text": plain, "html": with italics and a link}."""
     if style not in STYLES:
         raise ValueError(f"no such citation style: {style}")
-    marked = _reference(work, style)
+    marked = _reference(_strip_marks(work), style)
     rich = html.escape(marked, quote=False).replace(_ON, "<i>").replace(_OFF, "</i>")
 
     def linked(m: re.Match) -> str:

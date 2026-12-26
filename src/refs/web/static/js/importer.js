@@ -52,7 +52,7 @@ function paste(it) {
         <label class="check"><input type="checkbox" name="queue"${list.queue ? " checked" : ""}> Put them on the queue</label>
         <label class="check"><input type="checkbox" name="free"${list.free ? " checked" : ""}> <span>Read free-form text with the AI
           <span class="dim">for syllabi, ${aiFree() ? "free" : aiPerPdf() * 5 < 0.01 ? "under $0.01" : "a few cents"}</span></span></label>
-      </div>
+      </div></div>
       <input type="file" accept=".bib,.ris,.txt,.md" hidden>`,
     lead: button("Open a file…", { attrs: "data-file" }),
     foot: cancelButton + button("Check the list", { main: true, key: "⌘⏎" }),
@@ -115,7 +115,7 @@ function row(entry) {
   return `<label class="entry${usable(entry) ? "" : " off"}" title="${esc([entry.title, notes].filter(Boolean).join("\n"))}">
     <input type="checkbox" value="${entry.idx}"${usable(entry) ? "" : " disabled"}${list.picked.has(entry.idx) ? " checked" : ""}>
     <span class="t">${esc(entry.title || entry.source_url || "Untitled")}${entry.note || entry.checked === false ? ` <span class="warn" aria-label="${esc(notes)}">*</span>` : ""}</span>
-    <span class="dim">${esc(who)}</span><span class="dim mono">${esc(entry.year ?? "")}</span><span class="${tone}">${word}</span></label>`;
+    <span class="dim">${esc(who)}</span><span class="dim mono">${esc(entry.year ?? "")}</span><span class="${esc(tone)}">${esc(word)}</span></label>`;
 }
 
 // What is known of the PDFs the file names, with a way to say where they are.

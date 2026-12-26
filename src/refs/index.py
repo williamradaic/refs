@@ -156,37 +156,45 @@ def connect(cfg: Config) -> Index:
     except OSError:
         db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=30, factory=Index)
-    conn.economics = subjects.economics(cfg.fields)
-    conn.row_factory = sqlite3.Row            # rows behave like dictionaries
-    conn.execute("PRAGMA synchronous = NORMAL")
-    conn.execute("PRAGMA temp_store = MEMORY")
-    conn.execute("PRAGMA cache_size = -16000")
-
-    # Fast path: this DB file was already verified and its SQLite schema_version
-    # cookie has not changed, so skip WAL setup and metadata queries.
-    cookie = conn.execute("PRAGMA schema_version").fetchone()[0]
-    if db_key is not None:
-        with _verified_lock:
-            if _verified_dbs.get(db_key) == cookie:
-                return conn
-
-    # The usual case: the index is already as this version wants it. Then
-    # nothing is written, so opening it never waits for a scan that holds the
-    # write lock (the web page opens the index on every request).
-    if not _schema_current(conn):
-        with _setting_up(db_path):
-            conn.execute("PRAGMA journal_mode = WAL")  # lets a reader and a writer coexist
-            if not _schema_current(conn):              # not done by another while this one waited
-                _set_up(cfg, conn)
     try:
-        st = db_path.stat()
-        with _verified_lock:
-            _verified_dbs[(str(db_path), st.st_dev, st.st_ino)] = (
-                conn.execute("PRAGMA schema_version").fetchone()[0]
-            )
-    except OSError:
-        pass
-    return conn
+        conn.economics = subjects.economics(cfg.fields)
+        conn.row_factory = sqlite3.Row            # rows behave like dictionaries
+        conn.execute("PRAGMA synchronous = NORMAL")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        conn.execute("PRAGMA cache_size = -16000")
+        try:
+            conn.execute("PRAGMA mmap_size = 67108864")
+        except sqlite3.OperationalError:
+            pass
+
+        # Fast path: this DB file was already verified and its SQLite schema_version
+        # cookie has not changed, so skip WAL setup and metadata queries.
+        cookie = conn.execute("PRAGMA schema_version").fetchone()[0]
+        if db_key is not None:
+            with _verified_lock:
+                if _verified_dbs.get(db_key) == cookie:
+                    return conn
+
+        # The usual case: the index is already as this version wants it. Then
+        # nothing is written, so opening it never waits for a scan that holds the
+        # write lock (the web page opens the index on every request).
+        if not _schema_current(conn):
+            with _setting_up(db_path):
+                conn.execute("PRAGMA journal_mode = WAL")  # lets a reader and a writer coexist
+                if not _schema_current(conn):              # not done by another while this one waited
+                    _set_up(cfg, conn)
+        try:
+            st = db_path.stat()
+            with _verified_lock:
+                _verified_dbs[(str(db_path), st.st_dev, st.st_ino)] = (
+                    conn.execute("PRAGMA schema_version").fetchone()[0]
+                )
+        except OSError:
+            pass
+        return conn
+    except BaseException:
+        conn.close()
+        raise
 
 
 def look(cfg: Config) -> Index | None:
@@ -196,14 +204,30 @@ def look(cfg: Config) -> Index | None:
         conn = sqlite3.connect(f"{cfg.index_db.absolute().as_uri()}?mode=rw", timeout=30, factory=Index, uri=True)
     except sqlite3.OperationalError:
         return None
-    conn.economics = subjects.economics(cfg.fields)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA query_only = ON")
-    conn.execute("PRAGMA temp_store = MEMORY")
-    if _schema_current(conn):
-        return conn
-    conn.close()
-    return None
+    try:
+        conn.economics = subjects.economics(cfg.fields)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only = ON")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        try:
+            conn.execute("PRAGMA mmap_size = 67108864")
+        except sqlite3.OperationalError:
+            pass
+        if _schema_current(conn):
+            return conn
+        conn.close()
+        return None
+    except BaseException:
+        conn.close()
+        raise
+
+
+def _ensure_indexes(conn: sqlite3.Connection) -> None:
+    """Create secondary indexes in place without forcing a full index rebuild."""
+    conn.execute("CREATE INDEX IF NOT EXISTS files_appendix ON files(appendix) WHERE appendix IS NOT NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS files_read_status ON files(read_status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS files_g_year ON files(g_year)")
+    conn.execute("CREATE INDEX IF NOT EXISTS files_queued ON files(queued) WHERE queued IS NOT NULL AND queued != ''")
 
 
 def _set_up(cfg: Config, conn: sqlite3.Connection) -> None:
@@ -238,6 +262,7 @@ def _set_up(cfg: Config, conn: sqlite3.Connection) -> None:
     for column, kind in ADDED_PATH_COLUMNS:
         if column not in have_paths:
             conn.execute(f"ALTER TABLE paths ADD COLUMN {column} {kind}")
+    _ensure_indexes(conn)
     embed.ensure_schema(conn)
     highlights.ensure_schema(conn)
     budget.ensure_schema(conn)
@@ -270,6 +295,7 @@ _TABLES = {"meta", "files", "paths", "events", "search", "vectors",
            "highlights", "highlights_done", "asks", "spending", "lookups", "put_off",
            "texts", "texts_index", "texts_done"}
 _INDEXES = {"paths_hash", "paths_context", "files_work_id", "files_status",
+            "files_appendix", "files_read_status", "files_g_year", "files_queued",
             "asks_created", "spending_kind_created", "texts_hash"}
 
 
@@ -411,8 +437,9 @@ def _detect_reading(cfg: Config, conn: sqlite3.Connection, all_works: dict) -> l
 
     if all_works:
         conn.executemany(
-            "UPDATE files SET read_status=?, queued=? WHERE work_id=?",
-            [(reading.effective(work)[0], work["user"].get("queued"), work_id)
+            "UPDATE files SET read_status=?, queued=? WHERE work_id=? "
+            "AND (read_status IS NOT ? OR queued IS NOT ?)",
+            [(rs := reading.effective(work)[0], q := work["user"].get("queued"), work_id, rs, q)
              for work_id, work in all_works.items()],
         )
     return finished
@@ -547,15 +574,21 @@ def _refresh_derived_with_aux(
     # What they add to the paper's own search row: file names and your highlights.
     extra_names: dict[str, list[str]] = {}
     extra_text: dict[str, list[str]] = {}
-    for h, label in label_of.items():
+    for h in label_of:
         wid = work_of_hash[h]
         extra_names.setdefault(wid, []).extend(_stem(p) for p, _ in by_hash[h])
         if h in hl_text:
             extra_text.setdefault(wid, []).append(hl_text[h])
 
-    conn.execute("DELETE FROM search")
+    existing_files = {
+        r[0]: tuple(r[1:]) for r in conn.execute(
+            "SELECT hash, g_title, g_authors, g_year, g_ids, kind, kind_source, status, "
+            "venue, doi, description, tags, work_id, citekey, collections, is_working_paper, appendix "
+            "FROM files WHERE hash NOT LIKE 'work:%'"
+        )
+    }
     file_updates = []
-    search_rows = []
+    desired_search: dict[str, tuple] = {}
     for file_hash, located in by_hash.items():
         guesses = [(naming.parse_filename(p.rsplit("/", 1)[-1]), p, ctx) for p, ctx in located]
         if len(guesses) > 1:
@@ -623,20 +656,21 @@ def _refresh_derived_with_aux(
             status = status or "classified"     # filed: nothing left to identify
 
         cols = collections_of(work_id, file_hash)
-        file_updates.append((
+        new_vals = (
             title, json.dumps(authors, ensure_ascii=False), year, json.dumps(ids), kind,
             kind_source, status, venue, doi, description,
             json.dumps(tags, ensure_ascii=False), work_id, citekey,
-            json.dumps(cols, ensure_ascii=False), is_wp, label_of.get(file_hash), file_hash,
-        ))
+            json.dumps(cols, ensure_ascii=False), is_wp, label_of.get(file_hash),
+        )
+        if existing_files.get(file_hash) != new_vals:
+            file_updates.append((*new_vals, file_hash))
         if file_hash in label_of:
             continue                        # found through its paper, never by itself
 
         # 3. One search row per file. `aliases` holds author initials, so that
         #    "blp" finds Berry-Levinsohn-Pakes.
         initials = "".join(a[0] for a in authors if a) if len(authors) >= 2 else ""
-        search_rows.append((
-            file_hash,
+        desired_search[file_hash] = (
             title or "",
             " ".join(authors),
             " ".join(filter(None, [initials, citekey, *ids.values()])),
@@ -649,7 +683,7 @@ def _refresh_derived_with_aux(
             description or "",
             "\n".join(filter(None, [note_text.get(notes.stem(citekey), ""), hl_text.get(file_hash, ""),
                                     *extra_text.get(work_id, ())])),
-        ))
+        )
 
     if file_updates:
         conn.executemany(
@@ -658,23 +692,22 @@ def _refresh_derived_with_aux(
             "is_working_paper=?, appendix=? WHERE hash=?",
             file_updates,
         )
-    if search_rows:
-        conn.executemany(
-            "INSERT INTO search (hash, title, authors, aliases, filename, context, venue, tags, "
-            "description, notes) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            search_rows,
-        )
 
     # 4. Read status: detected from your markup, laid under what you set.
     finished = _detect_reading(cfg, conn, all_works)
 
     # 5. Works with no PDF on disk (quick-added without a file, or imported from
     #    Zotero) get a stand-in row, so they can be found like any other.
-    conn.execute("DELETE FROM files WHERE hash LIKE 'work:%'")
     with_files = {file_to_work[h] for h in by_hash if h in file_to_work and h not in label_of}
     with_files |= {work_of_hash[h] for h in by_hash if work_of_hash[h] and h not in label_of}
-    stub_files = []
-    stub_search = []
+    existing_stubs = {
+        r[0]: tuple(r) for r in conn.execute(
+            "SELECT hash, size, first_seen, work_id, citekey, kind, kind_source, "
+            "g_title, g_authors, g_year, g_ids, status, venue, doi, description, tags, "
+            "read_status, queued, collections, is_working_paper FROM files WHERE hash LIKE 'work:%'"
+        )
+    }
+    desired_stubs: dict[str, tuple] = {}
     for work_id, work in all_works.items():
         if work_id in with_files or "meta" not in work:
             continue
@@ -684,36 +717,65 @@ def _refresh_derived_with_aux(
         auto_tags = [t for t in work.get("tags", []) if t.lower() not in hidden_tags]
         tags = list(dict.fromkeys([*auto_tags, *user.get("tags", [])]))
         cols = explicit_by_work.get(work_id, [])
-        stub_files.append((
-            f"work:{work_id}", 0, work["created"], work_id, work["citekey"], meta.get("kind"),
+        stub_hash = f"work:{work_id}"
+        desired_stubs[stub_hash] = (
+            stub_hash, 0, work["created"], work_id, work["citekey"], meta.get("kind"),
             "work", meta.get("title"), json.dumps(authors, ensure_ascii=False), meta.get("year"),
             "{}", "no-file", meta.get("venue"), meta.get("doi"), work.get("description"),
             json.dumps(tags, ensure_ascii=False), reading.effective(work)[0], user.get("queued"),
             json.dumps(cols, ensure_ascii=False), 1 if meta.get("is_working_paper") else 0,
-        ))
+        )
         initials = "".join(a[0] for a in authors if a) if len(authors) >= 2 else ""
-        stub_search.append((
-            f"work:{work_id}", meta.get("title") or "", " ".join(authors),
+        desired_search[stub_hash] = (
+            meta.get("title") or "", " ".join(authors),
             " ".join(filter(None, [initials, work["citekey"], *work.get("aliases", []),
                                    *work.get("bib_keys", {})])),
             " ".join(extra_names.get(work_id, ())), " ".join(cols), meta.get("venue") or "", " ".join(tags),
             work.get("description") or "",
             "\n".join(filter(None, [note_text.get(notes.stem(work["citekey"]), ""),
                                     highlights.kept_text(work), *extra_text.get(work_id, ())])),
-        ))
-    if stub_files:
+        )
+    stale_stubs = [(h,) for h in existing_stubs if h not in desired_stubs]
+    changed_stubs = [vals for h, vals in desired_stubs.items() if existing_stubs.get(h) != vals]
+    if stale_stubs:
+        conn.executemany("DELETE FROM files WHERE hash=?", stale_stubs)
+    if changed_stubs:
         conn.executemany(
-            "INSERT INTO files (hash, size, first_seen, work_id, citekey, kind, kind_source, "
+            "INSERT OR REPLACE INTO files (hash, size, first_seen, work_id, citekey, kind, kind_source, "
             "g_title, g_authors, g_year, g_ids, status, venue, doi, description, tags, "
             "read_status, queued, collections, is_working_paper) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            stub_files,
+            changed_stubs,
         )
+
+    # 6. Diff the FTS5 search table so unchanged rows cause zero WAL churn.
+    existing_search: dict[str, list[tuple[int, tuple]]] = {}
+    for r in conn.execute(
+        "SELECT hash, rowid, title, authors, aliases, filename, context, venue, tags, description, notes "
+        "FROM search"
+    ):
+        existing_search.setdefault(r[0], []).append((r[1], tuple(r[2:])))
+    stale_rowids: list[tuple[int]] = []
+    insert_search: list[tuple] = []
+    for h, entries in existing_search.items():
+        wanted = desired_search.get(h)
+        if wanted is None:
+            stale_rowids.extend((rid,) for rid, _ in entries)
+        elif len(entries) != 1 or entries[0][1] != wanted:
+            stale_rowids.extend((rid,) for rid, _ in entries)
+            insert_search.append((h, *wanted))
+    for h, wanted in desired_search.items():
+        if h not in existing_search:
+            insert_search.append((h, *wanted))
+    if stale_rowids:
+        conn.executemany("DELETE FROM search WHERE rowid=?", stale_rowids)
+    if insert_search:
         conn.executemany(
             "INSERT INTO search (hash, title, authors, aliases, filename, context, venue, tags, "
             "description, notes) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            stub_search,
+            insert_search,
         )
+
     notices.update_index(cfg, conn, all_works)
     return finished, note_text, hl_text
 
@@ -722,9 +784,9 @@ def refresh_derived(cfg: Config, conn: sqlite3.Connection) -> list[dict]:
     """Recompute everything that follows from paths alone.
 
     Run after every scan. Contexts, name guesses, provisional kinds and the
-    search index are all functions of the current paths, so they are rebuilt
-    wholesale. With a few thousand files this takes well under a second.
-    Returns the works that left the queue because they were detected as read.
+    search index are all functions of the current paths, and only changed rows
+    are written back. Returns the works that left the queue because they were
+    detected as read.
     """
     finished, _, _ = _refresh_derived_with_aux(cfg, conn)
     return finished
@@ -737,9 +799,18 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
     Avoids walking the folders and rebuilding the whole FTS5 table on /edit,
     /confirm, /doi, and published-update applies.
     """
-    candidates = [r for h in (work.get("files") or [])
-                  if (r := records.load_read(cfg, h)) is not None
-                  and (r.get("reading") or {}).get("kind") in records.LIBRARY_KINDS]
+    not_appendices = set((work.get("user") or {}).get("not_appendices") or ())
+    candidates = []
+    for h in (work.get("files") or []):
+        r = records.load_read(cfg, h)
+        if r is None:
+            continue
+        kind = (r.get("reading") or {}).get("kind")
+        if h in not_appendices and kind == "appendix":
+            r = {**r, "reading": {**r["reading"], "kind": "paper"}}
+            kind = "paper"
+        if kind in records.LIBRARY_KINDS:
+            candidates.append(r)
     if candidates:
         if len(candidates) == 1:
             best = candidates[0]
@@ -783,8 +854,19 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
     # Its appendices' file names and highlights are part of the paper's search row.
     extras = appendices.of_work(conn, work_id)
     extra_names = [PurePosixPath(a["path"]).stem for a in extras]
-    all_hl = highlights.all_text_by_hash(conn) if extras else {}
-    extra_text = [all_hl[h] for h in dict.fromkeys(a["hash"] for a in extras) if h in all_hl]
+    extra_hashes = list(dict.fromkeys(a["hash"] for a in extras))
+    extra_hl: dict[str, list[str]] = {}
+    if extra_hashes:
+        placeholders = ",".join("?" * len(extra_hashes))
+        for r in conn.execute(
+            f"SELECT hash, quote, comment FROM highlights WHERE hash IN ({placeholders}) ORDER BY idx",
+            extra_hashes,
+        ):
+            part = " ".join(p for p in (r["quote"], r["comment"]) if p)
+            if part:
+                extra_hl.setdefault(r["hash"], []).append(part)
+    extra_text = ["\n".join(extra_hl[h]) for h in extra_hashes if h in extra_hl]
+    layout = contexts.layout_for(cfg)
     for row in rows:
         file_hash = row["hash"]
         is_stub = file_hash == f"work:{work_id}"
@@ -815,7 +897,6 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
             " ".join(p for p in (r["quote"], r["comment"]) if p)
             for r in hl_rows if r["quote"] or r["comment"]
         )
-        layout = contexts.layout_for(cfg)
         conn.execute("DELETE FROM search WHERE hash=?", (file_hash,))
         conn.execute(
             "INSERT INTO search (hash, title, authors, aliases, filename, context, venue, tags, "
@@ -848,13 +929,13 @@ def update_tags(conn: sqlite3.Connection, work: dict) -> list[str]:
     conn.execute("UPDATE files SET tags=? WHERE work_id=?", (tags_json, work["id"]))
     # Keep FTS5 tags column in sync for this work's rows.
     rows = conn.execute(
-        "SELECT hash, title, authors, aliases, filename, context, venue, description, notes "
+        "SELECT rowid, hash, title, authors, aliases, filename, context, venue, description, notes "
         "FROM search WHERE hash IN (SELECT hash FROM files WHERE work_id=?)",
         (work["id"],),
     ).fetchall()
     tags_str = " ".join(tags)
     for row in rows:
-        conn.execute("DELETE FROM search WHERE hash=?", (row["hash"],))
+        conn.execute("DELETE FROM search WHERE rowid=?", (row["rowid"],))
         conn.execute(
             "INSERT INTO search (hash, title, authors, aliases, filename, context, venue, tags, "
             "description, notes) VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -867,17 +948,50 @@ def update_tags(conn: sqlite3.Connection, work: dict) -> list[str]:
 
 def update_collections(conn: sqlite3.Connection, work: dict) -> list[str]:
     """Copy a work's collections into the index after you changed them, so
-    filters see the change at once (no scan). Returns the work's full list."""
+    filters and free-text search see the change at once (no scan). Returns the work's full list."""
     names: dict[str, None] = dict.fromkeys(collection.explicit(work))
     for row in conn.execute("SELECT DISTINCT p.context, p.area, p.slug FROM paths p "
                             "JOIN files f ON f.hash = p.hash WHERE f.work_id = ?", (work["id"],)):
         ctx = contexts.Context(row["context"], row["area"] or "", row["slug"])
         if (found := collection.implicit(ctx)) is not None:
             names[found] = None
+    new_cols = list(names)
+    old_cols_by_hash = {
+        r["hash"]: json.loads(r["collections"] or "[]")
+        for r in conn.execute("SELECT hash, collections FROM files WHERE work_id=?", (work["id"],))
+    }
     conn.execute("UPDATE files SET collections=? WHERE work_id=?",
-                 (json.dumps(list(names), ensure_ascii=False), work["id"]))
+                 (json.dumps(new_cols, ensure_ascii=False), work["id"]))
+    # Keep FTS5 context column in sync with the updated collections.
+    new_tail = " ".join(new_cols)
+    rows = conn.execute(
+        "SELECT rowid, hash, title, authors, aliases, filename, context, venue, tags, description, notes "
+        "FROM search WHERE hash IN (SELECT hash FROM files WHERE work_id=?)",
+        (work["id"],),
+    ).fetchall()
+    for row in rows:
+        cur_ctx = row["context"] or ""
+        if row["hash"].startswith("work:"):
+            new_ctx = new_tail
+        else:
+            old_tail = " ".join(old_cols_by_hash.get(row["hash"], ()))
+            if old_tail and cur_ctx == old_tail:
+                prefix = ""
+            elif old_tail and cur_ctx.endswith(" " + old_tail):
+                prefix = cur_ctx[:-(len(old_tail) + 1)]
+            else:
+                prefix = cur_ctx
+            new_ctx = " ".join(p for p in (prefix, new_tail) if p)
+        if new_ctx != cur_ctx:
+            conn.execute("DELETE FROM search WHERE rowid=?", (row["rowid"],))
+            conn.execute(
+                "INSERT INTO search (hash, title, authors, aliases, filename, context, venue, tags, "
+                "description, notes) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (row["hash"], row["title"], row["authors"], row["aliases"], row["filename"],
+                 new_ctx, row["venue"], row["tags"], row["description"], row["notes"]),
+            )
     conn.commit()
-    return list(names)
+    return new_cols
 
 
 # --- Queries --------------------------------------------------------------------
@@ -942,17 +1056,26 @@ SEMANTIC_DEPTH = 60          # never more semantic matches than this
 RRF_K = 60                   # reciprocal rank fusion: score = sum of 1 / (K + rank)
 
 # Cache of lowercase author surnames per DB state:
-# db_path -> ((data_version, conn_id, total_changes), frozenset[str])
-_surnames_cache: dict[str, tuple[tuple[int, int, int], set[str]]] = {}
+# db_path -> ((db_stat, wal_stat, total_changes), set[str])
+_surnames_cache: dict[str, tuple[tuple[tuple[int, int, int] | None, tuple[int, int, int] | None, int], set[str]]] = {}
 _surnames_lock = threading.Lock()
+
+
+def _file_sig(path: str) -> tuple[int, int, int] | None:
+    try:
+        st = os.stat(path)
+        return (st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
 
 
 def surnames(conn: sqlite3.Connection) -> set[str]:
     """Every author surname in the library, lowercase (to tell names from words)."""
     db = conn.execute("PRAGMA database_list").fetchone()["file"]
-    if db:
-        dv = conn.execute("PRAGMA data_version").fetchone()[0]
-        sig = (dv, id(conn), conn.total_changes)
+    cacheable = bool(db) and not conn.in_transaction
+    sig: tuple[tuple[int, int, int] | None, tuple[int, int, int] | None, int] | None = None
+    if cacheable:
+        sig = (_file_sig(db), _file_sig(db + "-wal"), conn.total_changes)
         with _surnames_lock:
             cached = _surnames_cache.get(db)
         if cached is not None and cached[0] == sig:
@@ -961,7 +1084,7 @@ def surnames(conn: sqlite3.Connection) -> set[str]:
     for (raw,) in conn.execute("SELECT g_authors FROM files WHERE g_authors IS NOT NULL"):
         if raw and raw != "[]":
             names.update(n.lower() for n in json.loads(raw) if n)
-    if db:
+    if cacheable and sig is not None:
         with _surnames_lock:
             _surnames_cache[db] = (sig, names)
     return names
@@ -1053,7 +1176,8 @@ HAS_NOTICE = {"retraction": {"retracted", "concern"}, "correction": {"corrected"
 def search(
     conn: sqlite3.Connection, terms: list[str], filters: dict[str, str] | None = None,
     limit: int | None = 50, *, semantic: bool = False, wide: bool = False,
-    inside: bool = False, report: dict | None = None, _cache: dict | None = None,
+    inside: bool = False, include_appendices: bool = True,
+    report: dict | None = None, _cache: dict | None = None,
 ) -> list[dict]:
     """Find files by free text and/or `key:value` filters.
 
@@ -1073,6 +1197,8 @@ def search(
     inside=True adds, after everything else, the papers that only have the words
     inside their PDF (fulltext.py), all on one page: `match` is "text", and
     `inside` the page, for fulltext.show.
+    include_appendices=False skips loading each work's appendices when the
+    caller does not need them (e.g. saved-search counts).
     report, if given, receives how sure the ranking is: keyword_hits,
     top_similarity and margin (best similarity minus the fifth best).
     """
@@ -1096,15 +1222,18 @@ def search(
     read_wanted = filters.get("read")
 
     # Appendices on disk, by work: listed with their paper, never as a result.
+    need_appendices = include_appendices or filters.get("has") in {"appendix", "appendices"} \
+        or any(k == "has" and v in {"appendix", "appendices"} for k, v in leave_out)
     appendices_of: dict[str, list[dict]] = {}
-    for row in conn.execute(
-        "SELECT f.work_id, f.hash, f.appendix, f.pages, f.marks, f.marked_pages, p.path "
-        "FROM files f JOIN paths p ON p.hash = f.hash WHERE f.appendix IS NOT NULL "
-        "ORDER BY f.appendix, p.path"
-    ):
-        appendices_of.setdefault(row["work_id"], []).append({
-            "path": row["path"], "hash": row["hash"], "label": row["appendix"],
-            "pages": row["pages"], "marks": row["marks"] or 0, "marked_pages": row["marked_pages"] or 0})
+    if need_appendices:
+        for row in conn.execute(
+            "SELECT f.work_id, f.hash, f.appendix, f.pages, f.marks, f.marked_pages, p.path "
+            "FROM files f JOIN paths p ON p.hash = f.hash WHERE f.appendix IS NOT NULL "
+            "ORDER BY f.appendix, p.path"
+        ):
+            appendices_of.setdefault(row["work_id"], []).append({
+                "path": row["path"], "hash": row["hash"], "label": row["appendix"],
+                "pages": row["pages"], "marks": row["marks"] or 0, "marked_pages": row["marked_pages"] or 0})
 
     # Candidate files, best text match first (or SQL-filtered files when there is no text).
     if terms:
@@ -1187,7 +1316,14 @@ def search(
         by_text: dict[str, fulltext.Hit] = {}
         if inside and (hits := fulltext.find(conn, terms, economics=conn.economics)):
             found_already = {embed.unit_of(r) for r in rows}
-            units = dict(conn.execute("SELECT hash, COALESCE(work_id, hash) FROM files").fetchall())
+            hit_hashes = list(hits)
+            units: dict[str, str] = {}
+            for start in range(0, len(hit_hashes), 500):
+                chunk = hit_hashes[start:start + 500]
+                ph = ",".join("?" * len(chunk))
+                units.update(conn.execute(
+                    f"SELECT hash, COALESCE(work_id, hash) FROM files WHERE hash IN ({ph})", chunk
+                ).fetchall())
             for file_hash, hit in hits.items():
                 unit = units.get(file_hash)
                 if unit is None or unit in found_already:
@@ -1195,8 +1331,16 @@ def search(
                 if unit not in by_text or hit.score > by_text[unit].score:
                     by_text[unit] = hit
             if by_text:
-                more = [r for r in conn.execute("SELECT * FROM files WHERE appendix IS NULL")
-                        if embed.unit_of(r) in by_text]
+                wanted_units = list(by_text)
+                more = []
+                for start in range(0, len(wanted_units), 400):
+                    chunk = wanted_units[start:start + 400]
+                    ph = ",".join("?" * len(chunk))
+                    more.extend(conn.execute(
+                        f"SELECT * FROM files WHERE appendix IS NULL AND (work_id IN ({ph}) OR hash IN ({ph}))",
+                        [*chunk, *chunk],
+                    ).fetchall())
+                more = [r for r in more if embed.unit_of(r) in by_text]
                 more.sort(key=lambda r: -by_text[embed.unit_of(r)].score)
                 rows = [*rows, *more]
     else:
@@ -1208,7 +1352,7 @@ def search(
             where.append("kind = ?")
             params.append(kind_wanted)
         if years_wanted is not None:
-            where.append("CAST(g_year AS INTEGER) BETWEEN ? AND ?")
+            where.append("g_year BETWEEN ? AND ?")
             params += years_wanted
         if status_wanted is not None:
             if status_wanted == "unprocessed":
@@ -1224,7 +1368,9 @@ def search(
         sql = "SELECT * FROM files" + (" WHERE " + " AND ".join(where) if where else "")
         rows = conn.execute(sql, params).fetchall()
 
+    has_path_filter = bool((PATH_FILTERS | {"project", "course"}) & ({*filters} | {k for k, _ in leave_out}))
     locations: dict[str, list[sqlite3.Row]] = {}
+    work_locations: dict[str, list[sqlite3.Row]] = {}
     if rows and len(rows) <= 250:
         hashes = [r["hash"] for r in rows if not r["hash"].startswith("work:")]
         if hashes:
@@ -1233,9 +1379,29 @@ def search(
                 f"SELECT * FROM paths WHERE hash IN ({placeholders}) ORDER BY path", hashes
             ):
                 locations.setdefault(loc["hash"], []).append(loc)
+        if has_path_filter:
+            work_ids = list({r["work_id"] for r in rows if r["work_id"]})
+            for start in range(0, len(work_ids), 500):
+                chunk = work_ids[start:start + 500]
+                ph = ",".join("?" * len(chunk))
+                for loc in conn.execute(
+                    f"SELECT f.work_id, p.* FROM files f JOIN paths p ON p.hash = f.hash "
+                    f"WHERE f.work_id IN ({ph}) AND f.appendix IS NULL ORDER BY p.path",
+                    chunk,
+                ):
+                    work_locations.setdefault(loc["work_id"], []).append(loc)
     elif rows:
-        for loc in conn.execute("SELECT * FROM paths ORDER BY path"):
-            locations.setdefault(loc["hash"], []).append(loc)
+        if has_path_filter:
+            for loc in conn.execute(
+                "SELECT f.work_id, p.* FROM paths p JOIN files f ON f.hash = p.hash "
+                "WHERE f.appendix IS NULL ORDER BY p.path"
+            ):
+                locations.setdefault(loc["hash"], []).append(loc)
+                if loc["work_id"]:
+                    work_locations.setdefault(loc["work_id"], []).append(loc)
+        else:
+            for loc in conn.execute("SELECT * FROM paths ORDER BY path"):
+                locations.setdefault(loc["hash"], []).append(loc)
 
     # Each filter's test, made once instead of read again for every row.
     must = [_test(key, wanted, appendices_of) for key, wanted in filters.items()]
@@ -1262,10 +1428,12 @@ def search(
         if row["hash"] not in locations and not row["hash"].startswith("work:"):
             continue
         row_locations = locations.get(row["hash"], [])
-        if not passes(row, row_locations):
+        wid = row["work_id"]
+        eval_locations = work_locations.get(wid, row_locations) if (has_path_filter and wid) else row_locations
+        if not passes(row, eval_locations):
             continue
         item = _file_dict(row, row_locations)
-        earlier = seen_works.get(item["work_id"]) if item["work_id"] else None
+        earlier = seen_works.get(wid) if wid else None
         if earlier is not None:
             earlier["locations"] += item["locations"]
             earlier["hashes"].append(item["hash"])
@@ -1273,7 +1441,7 @@ def search(
             earlier["marked_pages"] = max(earlier.get("marked_pages", 0), item.get("marked_pages", 0))
             continue
         item["hashes"] = [item["hash"]]
-        item["appendices"] = appendices_of.get(item["work_id"], [])
+        item["appendices"] = appendices_of.get(wid, []) if include_appendices else []
         if terms:
             unit = embed.unit_of(row)
             item["match"] = ("both" if unit in by_words and unit in by_meaning
@@ -1281,8 +1449,8 @@ def search(
                              else "text" if unit in by_text else "words")
             if item["match"] == "text":
                 item["inside"] = by_text[unit]
-        if item["work_id"]:
-            seen_works[item["work_id"]] = item
+        if wid:
+            seen_works[wid] = item
         results.append(item)
 
     if terms:

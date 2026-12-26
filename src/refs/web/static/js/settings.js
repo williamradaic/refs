@@ -75,11 +75,19 @@ export async function openSettings(section = null) {
   $("set-body")?.focus({ preventScroll: true });
 }
 
+let confirmingDiscard = false;
 export async function closeSettings() {
+  if (confirmingDiscard) return;
   const n = changes();
-  if (n && !(await discardThem(n))) return;
+  if (n) {
+    confirmingDiscard = true;
+    let discard = false;
+    try { discard = await discardThem(n); }
+    finally { confirmingDiscard = false; }
+    if (!discard) return;
+  }
   forget();
-  box().close();
+  box()?.close();
 }
 
 const discardThem = (n) => new Promise((done) => openDialog({

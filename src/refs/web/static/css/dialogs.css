@@ -61,7 +61,7 @@ html[data-helper="off"] .helper { display: none; }
 .h-dim { stroke: var(--dim); }
 .h-eye { fill: var(--onink); }
 .h-face { stroke: var(--onink); }
-.h-metal { fill: light-dark(#d3d8d8, #aab1b3); }
+.h-metal { fill: var(--metal); }
 .h-arm { stroke-width: 4.6; stroke-linecap: butt; }
 .balloon { position: relative; box-sizing: border-box; max-width: 200px; padding: 8px 12px; border-radius: 10px;
            border: 1px solid color-mix(in srgb, var(--dim) 45%, var(--edge)); background: var(--key); color: var(--fg);

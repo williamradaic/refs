@@ -147,10 +147,19 @@ def check(cfg: Config, *, everything: bool = False,
         known = {n["key"] for n in (before.get(doi) or {}).get("notices") or []}
         result["new"] += [(work, n) for n in entry["notices"] if n["key"] not in known for work in by_doi[doi]]
     if fresh:
-        with _write_lock:
+        npath = path(cfg)
+        with _write_lock, records.turn(npath.parent):
+            live_dois = {d for w in works.load_all_readonly(cfg).values() if (d := doi_of(w))} | set(by_doi)
+            existing = records.read_json(npath)
+            current = (existing or {}).get("papers")
+            current_papers = current if isinstance(current, dict) else {}
             # Papers that left the library are dropped from the file here.
-            papers = {d: p for d, p in {**load(cfg), **fresh}.items() if d in by_doi}
-            records.write_json(path(cfg), {"papers": dict(sorted(papers.items()))})
+            papers = {d: p for d, p in {**current_papers, **fresh}.items() if d in live_dois}
+            if isinstance(existing, records.Loaded):
+                existing["papers"] = dict(sorted(papers.items()))
+                records.write_json(npath, existing)
+            else:
+                records.write_json(npath, {"papers": dict(sorted(papers.items()))}, new=True)
     return result
 
 
@@ -213,14 +222,15 @@ class Checker:
 
     def run_once(self) -> dict | None:
         """One check. None before setup, when the library folder is only a guess."""
-        if config.not_set_up(self.cfg):
+        cfg = self.cfg
+        if config.not_set_up(cfg):
             return None
-        result = check(self.cfg)
+        result = check(cfg)
         if result["checked"]:
             from . import index                  # it uses this module too
-            conn = index.connect(self.cfg)
+            conn = index.connect(cfg)
             try:
-                update_index(self.cfg, conn)
+                update_index(cfg, conn)
                 conn.commit()
             finally:
                 conn.close()

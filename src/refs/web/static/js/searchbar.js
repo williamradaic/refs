@@ -52,7 +52,7 @@ export function searchFor(query) {
 $("brand").addEventListener("click", (event) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey) return;
   event.preventDefault();
-  Object.assign(state, { collection: null, context: null, tag: null, view: "all" });
+  Object.assign(state, { collection: null, collectionFilter: "all", context: null, tag: null, view: "all" });
   clearSearch();
   markSidebar();
 });

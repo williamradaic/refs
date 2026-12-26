@@ -126,15 +126,17 @@ def facts(cfg: Config, conn: sqlite3.Connection, work: dict | None, paths: list[
     if supersedes is None:
         supersedes = dict(conn.execute("SELECT hash, supersedes FROM files").fetchall())
     if path_rows is None:
-        placeholders = ",".join("?" * len(paths))
-        rows_by_path = {
-            r["path"]: r for r in conn.execute(
+        rows_by_path: dict[str, sqlite3.Row] = {}
+        for start in range(0, len(paths), 500):
+            chunk = paths[start:start + 500]
+            placeholders = ",".join("?" * len(chunk))
+            for r in conn.execute(
                 "SELECT p.path, f.hash, f.pages, f.marked_pages, f.marks, f.marks_by, "
                 "f.marks_latest, p.size, p.mtime "
                 f"FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path IN ({placeholders})",
-                paths,
-            )
-        }
+                chunk,
+            ):
+                rows_by_path[r["path"]] = r
     else:
         rows_by_path = path_rows
     no_rename_lower = frozenset(n.lower() for n in cfg.no_rename)
@@ -189,7 +191,7 @@ def _same_edition(a: Copy, b: Copy) -> bool:
 def _editions(copies: list[Copy]) -> list[list[Copy]]:
     groups: list[list[Copy]] = []
     for copy in copies:
-        home = next((g for g in groups if any(_same_edition(copy, other) for other in g)), None)
+        home = next((g for g in groups if all(_same_edition(copy, other) for other in g)), None)
         if home is None:
             groups.append([copy])
         else:

@@ -144,10 +144,13 @@ def split(words: list[str]) -> tuple[list[str], dict]:
             else:
                 filters["collection"] = f"{filters['collection']},{name}" if "collection" in filters else name
         elif sep and value and key.isalpha():
+            k = key.lower()
             if minus:
-                without.append((key.lower(), value))
+                without.append((k, value))
+            elif k == "collection" and "collection" in filters:
+                filters["collection"] = f"{filters['collection']},{value}"
             else:
-                filters[key.lower()] = value
+                filters[k] = value
         elif minus:
             if not (sep and key.isalpha()):        # "-author:", with the name still to come
                 without.append(("", bare))
@@ -163,10 +166,12 @@ def split(words: list[str]) -> tuple[list[str], dict]:
 
 
 def narrowed(filters: dict, more: dict) -> dict:
-    """`filters` and `more` together: every project of both, otherwise `more` wins."""
+    """`filters` and `more` together: every project and negation of both, otherwise `more` wins."""
     both = {**filters, **more}
     if "collection" in filters and "collection" in more:
         both["collection"] = f"{filters['collection']},{more['collection']}"
+    if "-" in filters and "-" in more:
+        both["-"] = tuple(dict.fromkeys([*filters["-"], *more["-"]]))
     return both
 
 

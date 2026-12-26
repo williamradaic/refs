@@ -50,14 +50,20 @@ def _argument(text: str, pos: int) -> tuple[str, int]:
 def group_end(text: str, pos: int) -> int:
     """The position just after the } that closes the { at `pos`."""
     depth = 0
-    for n in range(pos, len(text)):
-        if text[n] == "{":
+    n, length = pos, len(text)
+    while n < length:
+        ch = text[n]
+        if ch == "\\":
+            n += 2
+            continue
+        if ch == "{":
             depth += 1
-        elif text[n] == "}":
+        elif ch == "}":
             depth -= 1
             if depth == 0:
                 return n + 1
-    return len(text) + 1                       # never closed: the group runs to the end
+        n += 1
+    return length + 1                       # never closed: the group runs to the end
 
 
 def _accented(mark: str, letters: str) -> str:

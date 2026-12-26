@@ -55,10 +55,15 @@ def _headline(item: dict) -> str:
 _split_query = query.split
 
 
+def _cfg(args: argparse.Namespace) -> config.Config:
+    """Reuse the config already loaded in main(), or load it when a command is called directly."""
+    return getattr(args, "_cfg", None) or config.load()
+
+
 # --- Commands --------------------------------------------------------------------
 
 def cmd_scan(args: argparse.Namespace) -> int:
-    cfg = config.load()
+    cfg = _cfg(args)
     if problem := config.not_set_up(cfg):
         print(problem, file=sys.stderr)
         return 1
@@ -116,7 +121,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    cfg = config.load()
+    cfg = _cfg(args)
     with closing(index.connect(cfg)) as conn:
         one = lambda sql: conn.execute(sql).fetchone()[0]   # noqa: E731  (tiny helper)
         data = {
@@ -178,7 +183,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_find(args: argparse.Namespace) -> int:
     from . import notices, suggest
 
-    cfg = config.load()
+    cfg = _cfg(args)
     words, forced = query.strip_force(args.query)
     terms, filters = _split_query(words)
     # The model is asked automatically only for a person at the terminal: --json
@@ -271,7 +276,7 @@ def cmd_cite(args: argparse.Namespace) -> int:
     """Print finished references for the works a query selects."""
     from . import cite, works
 
-    cfg = config.load()
+    cfg = _cfg(args)
     terms, filters = _split_query(args.query)
     all_works = works.load_all_readonly(cfg)
     with closing(index.connect(cfg)) as conn:
@@ -292,7 +297,7 @@ def cmd_bib(args: argparse.Namespace) -> int:
     """Print BibTeX entries for the works a query selects."""
     from . import bib, librarybib, works
 
-    cfg = config.load()
+    cfg = _cfg(args)
     with closing(index.connect(cfg)) as conn:
         if args.library:
             written = librarybib.write(cfg, conn)
@@ -366,7 +371,7 @@ def cmd_ris(args: argparse.Namespace) -> int:
     if target and target.exists():
         print(f"{target} already exists. Pick another name, or remove it first.", file=sys.stderr)
         return 2
-    cfg = config.load()
+    cfg = _cfg(args)
     all_works = works.load_all_readonly(cfg)
     if args.library:
         chosen = sorted((w for w in all_works.values() if "meta" in w), key=lambda w: w["citekey"])
@@ -405,7 +410,7 @@ def cmd_collection(args: argparse.Namespace) -> int:
     `new` or `delete` one. `refs collection` is its older name, and still works."""
     from . import collection, works
 
-    cfg = config.load()
+    cfg = _cfg(args)
     if args.action == "new":
         return _new_collection(cfg, args)
     with closing(index.connect(cfg)) as conn:
@@ -555,7 +560,7 @@ def cmd_marks(args: argparse.Namespace) -> int:
     (FROM: a shared project, #bets, or a path)."""
     from . import annotations, ingest, works
 
-    cfg = config.load()
+    cfg = _cfg(args)
     with closing(index.connect(cfg)) as conn:
         terms, filters = _split_query(args.query)
         all_works = works.load_all_readonly(cfg)
@@ -596,7 +601,7 @@ def cmd_marks(args: argparse.Namespace) -> int:
 def cmd_dupes(args: argparse.Namespace) -> int:
     from . import organize
 
-    cfg = config.load()
+    cfg = _cfg(args)
     with closing(index.connect(cfg)) as conn:
         results, kept = organize.copies_split(cfg, conn)          # as under Copies on the page
     if args.json:
@@ -612,7 +617,7 @@ def cmd_dupes(args: argparse.Namespace) -> int:
 
 
 def _best_match(args: argparse.Namespace) -> tuple[config.Config, dict | None]:
-    cfg = config.load()
+    cfg = _cfg(args)
     with closing(index.connect(cfg)) as conn:
         terms, filters = _split_query(args.query)
         results = index.search(conn, terms, filters, limit=1, semantic=True)
@@ -645,7 +650,7 @@ def cmd_process(args: argparse.Namespace) -> int:
 
     from . import ingest, llm, pipeline, resolve
 
-    cfg = config.load()
+    cfg = _cfg(args)
     with_key = ingest.reader(cfg) is not None
     terms, filters = _split_query(args.query)
     if not terms and not filters and not args.all:
@@ -767,9 +772,9 @@ def _which_local(cfg: config.Config, ask) -> str:
 def cmd_compare(args: argparse.Namespace) -> int:
     """Read some of your papers at several effort levels (or with other models)
     and score each against the registries' records. The library is not changed."""
-    from . import budget, compare, keys, llm
+    from . import budget, compare, keys
 
-    cfg = config.load()
+    cfg = _cfg(args)
     choices = [providers.of(cfg)]
     if args.model:
         choices = []
@@ -826,13 +831,22 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def _is_private_local(cfg: config.Config, local) -> bool:
+    """True if `local` (or what it resolves to) lies inside a no_llm or exclude_paths folder."""
+    for candidate in (local.absolute(), local.resolve()):
+        rel = cfg.relative(candidate)
+        if cfg.is_confidential(rel) or any(config.inside(rel, folder) for folder in cfg.exclude_paths):
+            return True
+    return False
+
+
 def cmd_add(args: argparse.Namespace) -> int:
     """Quick add: a link, identifier or local PDF goes into the library folder and the index."""
     from pathlib import Path
 
     from . import capture, ingest, resolve, works
 
-    cfg = config.load()
+    cfg = _cfg(args)
     if args.appendix_of:
         return _add_appendix(cfg, args)
     folder = cfg.absolute(cfg.library)
@@ -844,10 +858,19 @@ def cmd_add(args: argparse.Namespace) -> int:
     # 1. Get a PDF into the library folder: copy a local file, or download an open copy.
     local = Path(thing).expanduser()
     if local.is_file() and local.suffix.lower() == ".pdf":
-        path = folder / local.name
-        if cfg.is_watched(cfg.relative(local.resolve())):
-            path = local.resolve()                       # refs sees it already: use it where it is
-        elif not path.exists():
+        if _is_private_local(cfg, local):
+            print("That PDF is in a private or excluded folder and will not be copied into the library.",
+                  file=sys.stderr)
+            return 1
+        resolved = local.resolve()
+        if cfg.is_watched(cfg.relative(resolved)):
+            path = resolved                              # refs sees it already: use it where it is
+        else:
+            folder.mkdir(parents=True, exist_ok=True)
+            path, number = folder / local.name, 2
+            while path.exists():                         # never overwrite or silently reuse another file
+                path = folder / f"{local.stem}-{number}.pdf"
+                number += 1
             storage.copy_file(local, path)
     else:
         # Each candidate link in turn (the page's PDF link, arXiv, NBER), then
@@ -939,6 +962,10 @@ def _add_appendix(cfg, args: argparse.Namespace) -> int:
             return 1
         local = Path(args.thing).expanduser()
         if local.is_file() and local.suffix.lower() == ".pdf":
+            if _is_private_local(cfg, local):
+                print("That PDF is in a private or excluded folder and will not be copied into the library.",
+                      file=sys.stderr)
+                return 1
             path = local.resolve()
             if not cfg.is_watched(cfg.relative(path)):
                 folder.mkdir(parents=True, exist_ok=True)
@@ -979,7 +1006,7 @@ def cmd_appendix(args: argparse.Namespace) -> int:
 
     from . import appendices, ingest
 
-    cfg = config.load()
+    cfg = _cfg(args)
     with closing(index.connect(cfg)) as conn:
         paper = _paper_for(cfg, conn, " ".join(args.query))
         if paper is None:
@@ -1059,7 +1086,7 @@ def cmd_queue(args: argparse.Namespace) -> int:
     match. `refs queue --remove blp`: take it off."""
     from . import reading, works
 
-    cfg = config.load()
+    cfg = _cfg(args)
     all_works = works.load_all_readonly(cfg)
     if args.query:
         with closing(index.connect(cfg)) as conn:
@@ -1115,7 +1142,7 @@ def cmd_highlights(args: argparse.Namespace) -> int:
     """Print (or pull into its note) your PDF highlights and margin comments for a paper."""
     from . import highlights, notes, works
 
-    cfg = config.load()
+    cfg = _cfg(args)
     with closing(index.connect(cfg)) as conn:
         all_works = works.load_all_readonly(cfg)
         terms, filters = _split_query(args.query)
@@ -1147,7 +1174,7 @@ def cmd_updates(args: argparse.Namespace) -> int:
     """List (or check for) published versions of working papers in your library."""
     from . import updates
 
-    cfg = config.load()
+    cfg = _cfg(args)
     if args.check:
         def step(done: int, total: int, label: str) -> None:
             if sys.stderr.isatty():
@@ -1179,7 +1206,7 @@ def cmd_notices(args: argparse.Namespace) -> int:
     """List the library's retracted and corrected papers, or ask Crossref again."""
     from . import notices, works
 
-    cfg = config.load()
+    cfg = _cfg(args)
     trouble = 0
     if args.check:
         def step(done: int, total: int) -> None:
@@ -1223,7 +1250,7 @@ def cmd_backups(args: argparse.Namespace) -> int:
     """List the daily copies of the records, make one now, or go back to one."""
     from . import ingest, safety
 
-    cfg = config.load()
+    cfg = _cfg(args)
     if args.action == "now":
         from datetime import datetime
         with ingest.exclusive(cfg):
@@ -1263,7 +1290,7 @@ def cmd_rename(args: argparse.Namespace) -> int:
     """Propose (default) or apply canonical file names for the files a query selects."""
     from . import rename, works
 
-    cfg = config.load()
+    cfg = _cfg(args)
     with closing(index.connect(cfg)) as conn:
         if args.undo:
             problem = None
@@ -1311,7 +1338,7 @@ def cmd_wanted(args: argparse.Namespace) -> int:
     """Works saved without a PDF yet."""
     from . import works
 
-    cfg = config.load()
+    cfg = _cfg(args)
     waiting = [w for w in works.load_all_readonly(cfg).values() if not w["files"]]
     for work in sorted(waiting, key=lambda w: w["created"], reverse=True):
         meta = work["meta"]
@@ -1943,11 +1970,49 @@ def main(argv: list[str] | None = None) -> int:
 
     # "-survey" leaves a word out of a search, but argparse takes it for an option:
     # it goes on with the longer minus sign, which query.split reads the same.
-    # Text given to an option (--note "- see page 3") stays as it is.
-    given = sys.argv[1:] if argv is None else argv
-    args = parser.parse_args([
-        word if " " in word and before.startswith("--") else re.sub(r"^-(?=[^-]{2})", query.MINUS[1], word)
-        for before, word in zip(["", *given], given)])
+    # Only rewrite search query arguments on query-taking commands, never option
+    # values (like `--note -todo`) or non-search commands (like `refs add -paper.pdf`).
+    _query_commands = {
+        "find", "ask", "bib", "ris", "cite", "project", "collection",
+        "marks", "path", "open", "appendix", "queue", "highlights", "rename", "process",
+    }
+    given = list(sys.argv[1:] if argv is None else argv)
+    rewritten: list[str] = []
+    cmd = next((w for w in given if not w.startswith("-")), None)
+    if cmd in _query_commands and cmd in sub.choices:
+        value_options = {
+            opt
+            for action in sub.choices[cmd]._actions
+            if action.option_strings and action.nargs != 0
+            for opt in action.option_strings
+        }
+        expect_value = False
+        after_double_dash = False
+        seen_cmd = False
+        for word in given:
+            if not seen_cmd:
+                rewritten.append(word)
+                if word == cmd:
+                    seen_cmd = True
+                continue
+            if after_double_dash:
+                rewritten.append(word)
+            elif word == "--":
+                after_double_dash = True
+                rewritten.append(word)
+            elif expect_value:
+                expect_value = False
+                rewritten.append(word)
+            elif word in value_options:
+                expect_value = True
+                rewritten.append(word)
+            elif word.startswith("--"):
+                rewritten.append(word)
+            else:
+                rewritten.append(re.sub(r"^-(?=[^-]{2})", query.MINUS[1], word))
+    else:
+        rewritten = given
+    args = parser.parse_args(rewritten)
     if args.command not in _WITHOUT_LIBRARY:
         from . import safety
         cfg = config.load()
@@ -1956,6 +2021,7 @@ def main(argv: list[str] | None = None) -> int:
                   "If you moved or renamed it, choose where it is now (`refs init --again`, or the settings page). "
                   "Nothing was changed.", file=sys.stderr)
             return 1
+        args._cfg = cfg
     try:
         return args.run(args)
     except records.Unreadable as error:

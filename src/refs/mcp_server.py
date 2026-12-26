@@ -30,7 +30,6 @@ import sqlite3
 import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Literal
 
 from mcp.server import MCPServer
@@ -179,6 +178,20 @@ def _quoted(text: str, about: str) -> str:
             f"{text}\n</{mark}>")
 
 
+def _cap_highlights(items: list[dict], limit: int = MOST_TEXT) -> list[dict]:
+    """Keep highlights within `limit` bytes of JSON, appending a truncation marker if cut."""
+    kept: list[dict] = []
+    size = 0
+    for idx, item in enumerate(items):
+        piece = len(_json(item))
+        if kept and size + piece > limit:
+            kept.append({"truncated": True, "omitted": len(items) - idx})
+            break
+        size += piece
+        kept.append(item)
+    return kept
+
+
 def search_library(query: str, limit: int = 10) -> str:
     """Search the user's library of papers. Best matches first.
 
@@ -197,18 +210,32 @@ def search_library(query: str, limit: int = 10) -> str:
             found = shelf.find(query)
         except ValueError as error:
             raise ToolError(f"{error}. The filters are listed in this tool's description.") from None
-        shown = []
-        for item in found[:limit]:
+        # Drop inside-only hits whose PDF moved away (possibly into a private folder) before the next scan.
+        visible = []
+        for item in found:
             said = item.get("passage")
+            if said is not None and not (said.get("path") and shelf.cfg.absolute(said["path"]).is_file()):
+                if item.get("match") == "text":
+                    continue
+                item = {**item, "passage": None}
+            visible.append(item)
+        shown = []
+        for item in visible[:limit]:
+            said = item.get("passage")
+            inside = None
+            if said:
+                about = f"{item['citekey']}{', ' + said['appendix'] if said.get('appendix') else ''}, page {said['page']}"
+                inside = _given(page=said["page"], appendix=said["appendix"],
+                                sentence=_quoted("".join(said["parts"]), about))
             shown.append(_given(
                 id=item["citekey"], title=item["title"], authors=item["authors"], year=item["year"], venue=item["venue"],
                 kind=item["kind"] if item["kind"] != "paper" else None, status=shelf.works[item["work_id"]]["meta"].get("status"),
                 tags=item["tags"], summary=item["description"], projects=item["collections"], read=item["read_status"],
                 queued=bool(item["queued"]) or None, notices=_notices(item["notices"]),
                 pdf=None if item["locations"] else "none",
-                inside=_given(page=said["page"], appendix=said["appendix"], sentence="".join(said["parts"])) if said else None,
+                inside=inside,
                 link=_link(item["work_id"])))
-        return _json({"found": len(found), "papers": shown})
+        return _json({"found": len(visible), "papers": shown})
 
 
 def get_paper(id: str) -> str:
@@ -236,7 +263,11 @@ def get_paper(id: str) -> str:
             text=_readable(main), appendices=[{"label": f["appendix"], "text": _readable(f)} for f in files if f["appendix"]],
             link=_link(work["id"]))
         if shelf.cfg.chat_notes:
-            out |= _given(user_note=shelf.note(work), user_highlights=shelf.highlights(work))
+            note_text = shelf.note(work)
+            if len(note_text) > MOST_TEXT:
+                note_text = note_text[:MOST_TEXT] + "\n… [truncated]"
+            hl = _cap_highlights(shelf.highlights(work), MOST_TEXT)
+            out |= _given(user_note=note_text, user_highlights=hl)
         elif shelf.note(work) or shelf.highlights(work):
             out["user_note"] = f"Kept from chat apps. The user can allow it in {APP}: Settings, Chat apps."
         return _json(out)
@@ -275,17 +306,45 @@ def read_paper(id: str, first_page: int = 1, last_page: int | None = None, appen
         last = min(file["pages"], first + 9 if last_page is None else last_page)
         if first > last:
             raise ToolError(f"The PDF has pages 1 to {file['pages']}.")
-        body = {row["page"]: zlib.decompress(row["body"]).decode() for row in shelf.conn.execute(
-            "SELECT page, body FROM texts WHERE hash = ? AND page BETWEEN ? AND ?", (file["hash"], first, last))}
+        cursor = shelf.conn.execute(
+            "SELECT page, body FROM texts WHERE hash = ? AND page BETWEEN ? AND ? ORDER BY page",
+            (file["hash"], first, last),
+        )
         pages: list[str] = []
         size = 0
-        for number in range(first, last + 1):
-            text = body.get(number) or "(no text on this page)"
+        expected = first
+        stop_at = last
+
+        def add_page(number: int, text: str) -> bool:
+            nonlocal size, stop_at
             if pages and size + len(text) > MOST_TEXT:
-                last = number - 1
-                break
+                stop_at = number - 1
+                return False
             size += len(text)
             pages.append(f"[page {number}]\n{text[:MOST_TEXT]}")
+            return True
+
+        stopped = False
+        for row in cursor:
+            page_num = row["page"]
+            while expected < page_num:
+                if not add_page(expected, "(no text on this page)"):
+                    stopped = True
+                    break
+                expected += 1
+            if stopped:
+                break
+            text = zlib.decompress(row["body"]).decode() or "(no text on this page)"
+            if not add_page(page_num, text):
+                stopped = True
+                break
+            expected = page_num + 1
+        if not stopped:
+            while expected <= last:
+                if not add_page(expected, "(no text on this page)"):
+                    break
+                expected += 1
+        last = stop_at
         what = f"{work['citekey']}{', ' + file['appendix'] if file['appendix'] else ''}, pages {first} to {last} of {file['pages']}"
         more = f"\nThe next page is {last + 1}." if last < file["pages"] else ""
         return _quoted("\n\n".join(pages), what) + more
@@ -299,12 +358,18 @@ def search_in_paper(id: str, words: str) -> str:
     with _shelf() as shelf:
         work = shelf.paper(id)
         found = fulltext.of_paper(shelf.conn, words.split(), work["id"], economics=shelf.conn.economics, limit=10)
-        if not found["passages"]:
-            main = next(iter(shelf.files(work)), None)
+        # Only return passages whose PDF is still at its indexed path on disk
+        # (it may have been moved into a private folder since the last scan).
+        live_passages = [p for p in found["passages"] if p.get("path") and shelf.cfg.absolute(p["path"]).is_file()]
+        if not live_passages:
+            files = shelf.files(work)
+            main = next(iter(files), None)
+            if found["passages"] or (main is not None and not shelf.cfg.absolute(main["path"]).is_file()):
+                raise ToolError(f"The PDF is not where it was. {APP} looks for it again when it is open.")
             if main is None or main["why"] or not main["pages"]:
                 raise ToolError(f"There is no text to search ({_readable(main)}).")
             return "No page has all these words. Try fewer, or others the authors would use."
-        lines = [f"[{p['appendix'] + ', ' if p['appendix'] else ''}page {p['page']}] {''.join(p['parts'])}" for p in found["passages"]]
+        lines = [f"[{p['appendix'] + ', ' if p['appendix'] else ''}page {p['page']}] {''.join(p['parts'])}" for p in live_passages]
         return _quoted("\n".join(lines), f"{work['citekey']}: on {found['pages']} "
                                          f"{'page' if found['pages'] == 1 else 'pages'}, the best {len(lines)}")
 

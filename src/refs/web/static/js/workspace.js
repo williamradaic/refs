@@ -1,6 +1,7 @@
 // Collection workspace header: reading progress, per-collection filter pills, and direct actions.
 
 import { copyText, get, post, proxyUrl, say, sayBad } from "./api.js";
+import { NOT_ANSWERING } from "./ask.js";
 import { addedToBib, copyCitations } from "./cite.js";
 import { ICONS } from "./icons.js";
 import { citeAllHtml, mainItems } from "./list.js";
@@ -20,16 +21,28 @@ export function filterCollectionItems(items, filter) {
   return items.filter((i) => i.read_status === filter);
 }
 
+// Single-pass counts for a project's filter pills and reading progress.
+export function countCollectionItems(items) {
+  const counts = { all: items.length, queued: 0, unread: 0, read: 0, skimmed: 0, reading: 0, wanted: 0 };
+  for (const item of items) {
+    if (item.queued) counts.queued++;
+    if (!item.locations?.length) counts.wanted++;
+    const status = item.read_status;
+    if (status === "unread" || status === "read" || status === "skimmed" || status === "reading") counts[status]++;
+  }
+  return counts;
+}
+
 // The bar over a project's list: its title, how much is read, what to show, and
 // Export and Cite for all of it.
 export function renderCollectionBar(state) {
   const name = state.collection, active = state.collectionFilter || "all";
   const all = state.collectionAll ?? state.raw ?? [];
-  const count = (filter) => filterCollectionItems(all, filter).length;
-  const filters = FILTERS.filter(([key], n) => n < 4 || key === active || (key === "wanted" && count(key))).map(([key, label]) =>
-    `<button data-cfilter="${key}" aria-pressed="${key === active}" title="${count(key)}">${label}</button>`).join("");
-  const missing = active === "wanted" && state.proxy && count("wanted");
-  return `<div class="listbar" id="listbar">${projectTitle(name, { read: count("read"), total: all.length })}<span class="space"></span>
+  const counts = countCollectionItems(all);
+  const filters = FILTERS.filter(([key], n) => n < 4 || key === active || (key === "wanted" && counts.wanted)).map(([key, label]) =>
+    `<button data-cfilter="${key}" aria-pressed="${key === active}" title="${counts[key] ?? 0}">${label}</button>`).join("");
+  const missing = active === "wanted" && state.proxy && counts.wanted;
+  return `<div class="listbar" id="listbar">${projectTitle(name, { read: counts.read, total: all.length })}<span class="space"></span>
     <div class="seg" role="group" aria-label="Show">${filters}</div>
     ${missing ? `<button class="btn" data-ws="proxy5" title="Opens their pages through your library proxy">Open ${Math.min(5, missing)} at the library</button>` : ""}
     <button class="btn" data-popup="export" aria-haspopup="menu">Export ${ICONS.down}</button>${citeAllHtml}</div>`;
@@ -56,7 +69,9 @@ export async function handleWorkspaceAction(action, state, hooks) {
     );
   } else if (action === "append-bib") {
     say(`Adding ${name} to its .bib …`, 0);
-    const res = await post("/api/collections/append-bib", { name, work_ids: [] });
+    let res;
+    try { res = await post("/api/collections/append-bib", { name, work_ids: [] }); }
+    catch { sayBad(NOT_ANSWERING); return; }
     if (res.detail) { sayBad(res.detail); return; }
     say(addedToBib(res), 9000);
   } else if (action === "folder") {

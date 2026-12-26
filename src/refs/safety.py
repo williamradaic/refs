@@ -106,7 +106,7 @@ def make_copy(cfg: Config, name: str | None = None) -> Path | None:
             for inside, path in files:
                 if path.suffix == ".json":
                     data = records.read_json(path)
-                    if data is None:
+                    if data is None or data.source is None:
                         continue
                     archive.writestr(inside, data.source[1])
                 else:
@@ -204,18 +204,23 @@ def mend(cfg: Config, path: Path) -> str:
     return text
 
 
-def _combine(cfg: Config, copy: Path, own: str) -> None:
-    """Fold a sync service's second copy of a record into the record."""
+def _combine(cfg: Config, copy: Path, own: str) -> bool:
+    """Fold a sync service's second copy of a record into the record. True if combined."""
     path = copy.with_name(f"{own}.json")
     with records.turn(path.parent):
         second = records.read_json(copy)
         if second is None:
-            return
+            return False
+        if int(second.get("schema", 0)) > records.SCHEMA:
+            return False
         first = records.read_json(path)
         if first is None:
             if records.state(path) == "missing":
                 copy.replace(path)                       # only the copy arrived
-            return
+                return True
+            return False
+        if int(first.get("schema", 0)) > records.SCHEMA:
+            return False
         if path.parent.name != "reads":                  # readings do not hold anything of yours
             base = _from_copies(cfg, path.relative_to(_state(cfg)).as_posix())[0] or \
                 {"user": {"read_status": "unread", "tags": [], "notes": ""}}
@@ -226,6 +231,7 @@ def _combine(cfg: Config, copy: Path, own: str) -> None:
             first.update(both)
             records.write_json(path, first)
         records.set_aside(copy, "conflicts")
+        return True
 
 
 def check(cfg: Config) -> None:
@@ -243,13 +249,19 @@ def check(cfg: Config) -> None:
             if data is None:
                 if folder != state or path.name in SINGLES:
                     if records.state(path) == "damaged":
-                        mend(cfg, path)
+                        try:
+                            mend(cfg, path)
+                        except (records.NewerData, records.Unreadable):
+                            pass
                 continue
             own = data.get("id") if folder.name == "works" else data.get("hash") if folder.name == "reads" else \
                 next((n[:-5] for n in SINGLES if n.endswith(".json") and records.is_copy(path.name, n[:-5])), None)
             if isinstance(own, str) and records.is_copy(path.name, own):
-                _combine(cfg, path, own)
-                combined += 1
+                try:
+                    if _combine(cfg, path, own):
+                        combined += 1
+                except (records.NewerData, records.Unreadable):
+                    pass
     if combined:
         _tell(cfg, "combined", f"Two Macs changed the same {'record' if combined == 1 else f'{combined} records'} at once. "
                                f"Both changes were kept; the second copies are in {cfg.state_dir}/conflicts.")
