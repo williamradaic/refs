@@ -12,9 +12,9 @@
        cursor: default; white-space: nowrap; color: var(--fg); }
 .nav > span:not(.n) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .nav .ni { display: grid; place-items: center; width: 14px; flex: none; color: var(--dim); }
-.nav .n, .nav.on .n { font: 12px/16px var(--mono); color: var(--dim); }
+.nav .n, .nav.on .n { font: var(--w-mono) 12px/16px var(--mono); color: var(--dim); }
 .nav:hover { background: var(--soft); }
-.nav.on { background: var(--side); color: var(--fg); font-weight: 600; }
+.nav.on { background: var(--side); color: var(--fg); font-weight: var(--w-strong); }
 .nav.on .ni { color: var(--fg); }
 .nav.sub { padding-left: 30px; }
 .nav.more { color: var(--dim); }

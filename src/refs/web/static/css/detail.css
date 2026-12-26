@@ -1,8 +1,8 @@
 /* The details panel. */
 
 #detail { line-height: 20px; overflow-wrap: anywhere; }
-#detail h1 { margin: 0 0 8px; font: 600 18px/24px var(--sans); text-wrap: balance; }
-#detail h1.file { font: 500 14px/24px var(--mono); }
+#detail h1 { margin: 0 0 8px; font: var(--w-strong) 18px/24px var(--sans); text-wrap: balance; }
+#detail h1.file { font: var(--w-mono-label) 14px/24px var(--mono); }
 #detail p { margin: 0; text-wrap: pretty; }
 #detail .dim { color: var(--dim); }
 #detail a:not(.btn):hover { text-decoration: underline; text-underline-offset: 2px; }
@@ -13,7 +13,7 @@
 /* The reading status, above the title. The mark lines up with the text below it. */
 .readline { display: flex; align-items: center; gap: 6px; margin: -4px 0 4px -6px; }
 .readbtn { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 6px; flex: none; border: 0; border-radius: 5px;
-           background: none; color: var(--fg); font: 600 13px/16px var(--sans); }
+           background: none; color: var(--fg); font: var(--w-strong) 13px/16px var(--sans); }
 .readbtn:is(:hover, [aria-expanded="true"]) { background: var(--soft); }
 .readbtn .ic:last-child { color: var(--dim); }
 .openline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 8px; }
@@ -29,8 +29,8 @@
 /* --- facts --- a name, then what it is */
 .facts { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .facts dt { color: var(--dim); }
-.facts dd { margin: 0; font: 12px/20px var(--mono); }
-.facts dt.mono { font: 12px/20px var(--mono); }
+.facts dd { margin: 0; font: var(--w-mono) 12px/20px var(--mono); }
+.facts dt.mono { font: var(--w-mono) 12px/20px var(--mono); }
 .filename { display: block; width: 100%; margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; overflow-wrap: anywhere; }
 .filename:hover { text-decoration: underline; text-underline-offset: 2px; }
 
@@ -40,7 +40,7 @@
 .chip .tagchip { cursor: pointer; }
 .chip .tagchip:hover { background: var(--well); }
 .chip .x { position: absolute; inset: 0 0 0 auto; width: 20px; padding: 0; border: 0; border-radius: 0 4px 4px 0; background: var(--well); color: var(--dim);
-           font: 13px/20px var(--mono); opacity: 0; }
+           font: var(--w-mono) 13px/20px var(--mono); opacity: 0; }
 .chip:hover .x, .chip .x:focus-visible { opacity: 1; }
 .chip .x:hover { color: var(--fg); }
 .tagchip.add { height: 20px; padding: 0 4px; background: none; color: var(--dim); }
@@ -60,7 +60,7 @@
 #detail .callout.bad { color: var(--fg); border-color: var(--badedge); background: var(--badbg); }
 .callout:first-child { margin: 0 0 12px; }
 .callout > .btn { margin-top: 8px; }
-.callout .name { font-weight: 600; }
+.callout .name { font-weight: var(--w-strong); }
 .callout.bad .name { color: var(--bad); }
 
 /* --- files --- */
@@ -90,7 +90,7 @@ textarea.note { display: block; field-sizing: content; min-height: 300px; max-he
 
 /* --- BibTeX --- */
 pre.bib { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--fg);
-          font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+          font: var(--w-mono) 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* --- a form in a dialog --- names, then fields */
 .form { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 8px 12px; }

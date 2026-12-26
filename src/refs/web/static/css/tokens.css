@@ -183,6 +183,11 @@
 :root, [data-theme] {
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --sans: "Instrument Sans", system-ui, -apple-system, sans-serif;
+  /* Weights. Plain --sans text is 400, the lightest Instrument Sans has. */
+  --w-label: 440;                                                      /* titles in the list, buttons, field names */
+  --w-strong: 540;                                                     /* headings, what is selected */
+  --w-mono: 340;                                                       /* data */
+  --w-mono-label: 440;                                                 /* small capitals over a column, keys */
   --shade: light-dark(rgba(60, 50, 30, .06), rgba(0, 0, 0, .25));      /* under a button */
   --inset: light-dark(rgba(60, 50, 30, .075), rgba(0, 0, 0, .22));     /* inside a field or a groove */
   --gloss: light-dark(rgba(255, 255, 255, .38), rgba(255, 255, 255, .35));
@@ -194,6 +199,9 @@
   --badbg: light-dark(#fbe9e4, #3a1f1b);                               /* surface of an error callout */
   --metal: light-dark(#d3d8d8, #aab1b3);                               /* helper metallic fill */
 }
+
+/* macOS thickens letters unless told not to. Other systems ignore this. */
+:root { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 
 /* Fonts: in the package, so the page needs no network. Licences beside the files. */
 @font-face {
