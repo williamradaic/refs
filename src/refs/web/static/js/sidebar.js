@@ -4,9 +4,10 @@ import { $, esc, get, post, say, sayBad } from "./api.js";
 import { APP } from "./brand.js";
 import { ICONS, MARKS } from "./icons.js";
 import { drawKeys } from "./keys.js";
-import { search } from "./list.js";
+import { drawBar, search } from "./list.js";
 import { openProject, projectIcon, repaintLooks } from "./projects.js";
 import { moveProject } from "./questions.js";
+import { arrangeSaved, countSaved, leaveSaved, openSaved, savedNav, savedNow } from "./searches.js";
 import { openSettings } from "./settings.js";
 import { state } from "./state.js";
 
@@ -20,6 +21,8 @@ export async function loadSidebar() {
   if (state.sidebar.presets.downloads === "waiting") sidebarAgain = setTimeout(loadSidebar, 5000);
   drawSidebar();
   repaintLooks();
+  if (state.query && $("listtop")) drawBar();          // its Save button follows what is saved
+  countSaved();
 }
 
 // --- sidebar preferences ---------------------------------------------------------------
@@ -92,6 +95,8 @@ export function drawSidebar() {
 
   add("pinned", "Pinned", pinnedNav(data.collections ?? []));
 
+  add("searches", "Searches", savedNav());
+
   // Things that want a decision from you. "Only what needs you" (the
   // section's menu) leaves out the ones at 0, except the one you are on.
   const review = (view, label, count) => (count == null || (state.side.quiet && !count && state.view !== view)) ? ""
@@ -155,8 +160,9 @@ state.showHidden = false;            // the "N hidden" line, unfolded
 // The top-level projects, in the order shown (hidden ones too).
 export const sectionTops = (list = state.sidebar?.collections ?? []) =>
   list.filter((c) => !c.name.includes("/")).sort(sorter(state.side.sort.project, "order"));
-// The names in a draggable group (projects, or pins), in the order shown.
+// The names in a draggable group (projects, pins, or saved searches by their id), in the order shown.
 export function groupOrder(group) {
+  if (group === "saved") return state.sidebar.searches.map((s) => s.id);
   return group === "pinned"
     ? (state.sidebar?.collections ?? []).filter((c) => c.pinned).sort(sorter(state.side.sort.pinned, "pinned")).map((c) => c.name)
     : sectionTops().map((c) => c.name);
@@ -213,8 +219,9 @@ const foldedOver = (name) => name?.split("/").map((_, at, all) => all.slice(0, a
 
 export function markSidebar() {
   const over = foldedOver(state.collection);          // marked in place of a part you cannot see
+  const saved = savedNow()?.id;
   for (const el of $("side").querySelectorAll(".nav")) {
-    const on = el.dataset.collection ? [state.collection, over].includes(el.dataset.collection)
+    const on = saved ? el.dataset.saved === saved : el.dataset.collection ? [state.collection, over].includes(el.dataset.collection)
       : el.dataset.context ? el.dataset.context === state.context
       : el.dataset.tag ? el.dataset.tag === state.tag
       : !state.context && !state.tag && !state.collection && el.dataset.view === state.view;
@@ -238,6 +245,8 @@ $("side").addEventListener("click", (event) => {
   }
   if (el.dataset.newcoll) { openProject(); return; }
   if (el.dataset.showHidden) { state.showHidden = !state.showHidden; drawSidebar(); return; }
+  if (el.dataset.saved) { openSaved(el.dataset.saved); return; }
+  leaveSaved();
   state.collection = el.dataset.collection ?? null;
   state.collectionFilter = "all";
   state.context = el.dataset.context ?? null;
@@ -252,14 +261,14 @@ $("side").addEventListener("click", (event) => {
 // (collections.json, in the library), so they sync to your other Macs; none
 // of it touches a paper or a folder.
 
-let sideDrag = null;                // { name, group } while a project, part or pin is dragged
+let sideDrag = null;                // { name, group } while a project, part, pin or saved search is dragged
 const DROPS = ["drop-before", "drop-after", "drop-into"];
 const clearDrop = (...more) => $("side").querySelectorAll([...DROPS, ...more].map((c) => `.${c}`).join())
   .forEach((el) => el.classList.remove(...DROPS, ...more));
 $("side").addEventListener("dragstart", (event) => {
   const el = event.target.closest?.(".nav[data-drag], .nav[data-part]");
   if (!el) return;
-  sideDrag = { name: el.dataset.collection, group: el.dataset.drag ?? "project" };
+  sideDrag = { name: el.dataset.saved ?? el.dataset.collection, group: el.dataset.drag ?? "project" };
   event.dataTransfer.effectAllowed = "move";
   event.dataTransfer.setData("text/x-refs-collection", sideDrag.name);   // not "Files": the drop-a-PDF code ignores it
   el.classList.add("dragged");
@@ -268,6 +277,11 @@ $("side").addEventListener("dragstart", (event) => {
 // Where a drop here would put what is dragged: { el, how, name }, with `how`
 // before or after the project (or pin) `name`, or into it. Null where it can't go.
 function dropTarget(event) {
+  if (sideDrag?.group === "saved") {
+    const el = event.target.closest?.(".nav[data-saved]"), box = el?.getBoundingClientRect();
+    return !el || el.dataset.saved === sideDrag.name ? null
+      : { el, how: (event.clientY - box.top) / box.height < 0.5 ? "before" : "after", name: el.dataset.saved };
+  }
   const el = event.target.closest?.(".nav[data-collection]");
   if (!el || !sideDrag || (el.dataset.drag === "pinned") !== (sideDrag.group === "pinned")
     || el.dataset.collection === sideDrag.name) return null;
@@ -316,7 +330,7 @@ function placeIn(group, name, target, after = false) {
 
 // Move one place up or down among those shown, or to the top.
 export function stepIn(group, name, how) {
-  const shown = groupOrder(group).filter((n) => group === "pinned" || state.showHidden
+  const shown = groupOrder(group).filter((n) => group !== "project" || state.showHidden
     || !tucked(state.collectionInfo[n] ?? {}));
   const at = shown.indexOf(name);
   if (how === "top") placeIn(group, name, shown[0]);
@@ -326,6 +340,7 @@ export function stepIn(group, name, how) {
 
 // `names` in this order (1, 2, …): projects (`order`) or pins (`pinned`).
 async function arrangeIn(group, names) {
+  if (group === "saved") { arrangeSaved(names); return; }
   const field = group === "pinned" ? "pinned" : "order";
   names.forEach((n, at) => { if (state.collectionInfo[n]) state.collectionInfo[n][field] = at + 1; });
   state.side.sort[group] = "custom";

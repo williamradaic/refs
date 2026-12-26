@@ -6,6 +6,7 @@ import { ICONS } from "./icons.js";
 import { citeAllHtml, mainItems } from "./list.js";
 import { projectTitle } from "./projects.js";
 import { clearSearch, searchFor } from "./searchbar.js";
+import { editSaved } from "./searches.js";
 import { count } from "./words.js";
 
 // What a project's list can show. The first four always; the others when there is something in them.
@@ -37,6 +38,7 @@ export function renderCollectionBar(state) {
 export async function handleWorkspaceAction(action, state, hooks) {
   const name = state.collection;
   if (action === "clear-search") { clearSearch(); return; }
+  if (action === "save-search") { editSaved(); return; }
   if (action === "better") { searchFor(state.better.query); return; }
   if (action === "cite-all") {
     copyCitations(name && !state.query ? { name } : { work_ids: mainItems().map((i) => i.work_id).filter(Boolean) });

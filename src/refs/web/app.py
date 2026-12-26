@@ -35,7 +35,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, chatapps, cite, collection, config, downloads, extract, folderimport,
                 fulltext, highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, query, reading, records, rename, resolve,
-                ris, safety, settings, shared, storage, subjects, suggest, updates, venues, works, zotero)
+                ris, safety, searches, settings, shared, storage, subjects, suggest, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
 from .. import contexts as contexts_mod     # sidebar() has a local named `contexts`
@@ -580,6 +580,56 @@ def create_app(watch: bool = False) -> FastAPI:
                 answer["unidentified"] = unidentified(conn, terms, all_works, note_keys, inside)
         return answer
 
+    # --- saved searches (searches.py) --------------------------------------------
+
+    def papers_found(conn, text: str) -> int:
+        """How many papers a search finds: the number the page gives over its
+        results. Never asks the AI."""
+        terms, filters = _split_query(query.strip_force(text.split())[0])
+        papers_only = not {"kind", "status"} & set(filters)
+        keep = lambda i: not papers_only or bool(i["work_id"])  # noqa: E731
+        found = asking.search(cfg, conn, terms, filters, mode="off", keep=keep).results
+        if not found and terms:                    # only inside the PDFs
+            found = asking.search(cfg, conn, terms, filters, mode="off", keep=keep, inside=True).results
+        return len(found)
+
+    @app.get("/api/searches/counts")
+    def searches_counts() -> dict:
+        """By id, how many papers each saved search finds now; None for one that
+        does not work (a filter written by a newer version)."""
+        counts: dict[str, int | None] = {}
+        with db() as conn:
+            for saved in searches.listing(cfg):
+                try:
+                    counts[saved["id"]] = papers_found(conn, saved["query"])
+                except ValueError:
+                    counts[saved["id"]] = None
+        return counts
+
+    @app.post("/api/searches/save")
+    def searches_save(name: str = Body(embed=True), text: str = Body(embed=True, alias="query"),
+                      id: str | None = Body(default=None, embed=True),
+                      x_refs: str | None = Header(default=None)) -> dict:
+        """Keep a search in the sidebar, or change the one with this `id`."""
+        guard(x_refs)
+        try:
+            with db() as conn:
+                papers_found(conn, text)           # refuses a filter that does not exist
+            return searches.save(cfg, name, text, id)
+        except ValueError as error:
+            raise HTTPException(400, str(error))
+
+    @app.post("/api/searches/delete")
+    def searches_delete(id: str = Body(embed=True), x_refs: str | None = Header(default=None)) -> dict:
+        guard(x_refs)
+        return {"deleted": searches.delete(cfg, id)}
+
+    @app.post("/api/searches/arrange")
+    def searches_arrange(ids: list[str] = Body(embed=True), x_refs: str | None = Header(default=None)) -> dict:
+        guard(x_refs)
+        searches.arrange(cfg, ids)
+        return {"ok": True}
+
     @app.get("/api/passages")
     def passages(id: str, q: str) -> dict:
         """Where the words of a search are inside one paper's PDF: `passages`,
@@ -689,6 +739,8 @@ def create_app(watch: bool = False) -> FastAPI:
                              for key, ids in sorted(contexts.items())],
                 "collections": listed(conn, all_works),
                 "fields": sorted(fields.items(), key=lambda kv: -kv[1])[:12],
+                # Saved searches; how many papers each finds comes later (/api/searches/counts).
+                "searches": searches.listing(cfg),
                 # The library folder, for the page's hints ("save it into …").
                 "library": cfg.library,
                 # The library proxy, for a "through the library" link on papers without a PDF.

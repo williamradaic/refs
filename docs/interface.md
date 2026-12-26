@@ -68,13 +68,17 @@ A new key goes in `js/keys.js` and in `SHORTCUTS` in `js/shortcuts.js`; a test c
 
 `js/panels.js` keeps `data-window` (`wide`, `medium` up to 1040px, `small` up to 760px), `data-side` and `data-detail` (`shown`, `hidden`, `over`) on `<html>`, and `css/panels.css` follows them. The details may be hidden, so call `revealDetails()` before putting the keyboard or a form there.
 
+## Saved searches
+
+A saved search is only text: `searchHere()` in `js/searches.js` turns what is open (a project, a tag, a reading status) into filters after what was typed, and `openSaved()` types it over all papers. Anything that takes the page to another part of the library calls `leaveSaved()` first, so that a saved search's words do not narrow it. The numbers come after the sidebar, from `/api/searches/counts`.
+
 ## Files
 
 `js/state.js` holds what the page knows now, shared by every module. `app.js` only starts the page. `views.js` has `modCtx`, a small object for modules that should not import the whole page.
 
 | Part | Files |
 |---|---|
-| Window, sidebar, list, details | `sidebar.js`, `list.js`, `columns.js`, `detail.js`, `detail_extras.js`, `notes.js`, `record.js`, `cite.js`, `collections.js`, `searchbar.js`, `appendices.js`, `batch.js`, `keys.js`, `workspace.js`, `undo.js`, `tags.js`, `tag_rows.js`, `css/window.css`, `sidebar.css`, `list.css`, `detail.css` |
+| Window, sidebar, list, details | `sidebar.js`, `list.js`, `columns.js`, `detail.js`, `detail_extras.js`, `notes.js`, `record.js`, `cite.js`, `collections.js`, `searchbar.js`, `searches.js`, `appendices.js`, `batch.js`, `keys.js`, `workspace.js`, `undo.js`, `tags.js`, `tag_rows.js`, `css/window.css`, `sidebar.css`, `list.css`, `detail.css` |
 | Triage, Downloads, From coauthors, Import a folder | `triage.js`, `downloads.js`, `inbox.js`, `folder_import.js`, `updates.js`, `css/triage.css` |
 | Menus, shortcuts, hidden sidebars, narrow windows | `menu.js`, `menus.js`, `shortcuts.js`, `panels.js`, `css/menus.css`, `shortcuts.css`, `panels.css` |
 | Settings | `settings.js`, `prefs.js`, `css/settings.css` |
