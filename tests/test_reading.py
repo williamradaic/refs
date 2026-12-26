@@ -92,7 +92,7 @@ def lib(tmp_path, monkeypatch):
     root = tmp_path / "Dropbox"
     (root / "phd").mkdir(parents=True)
     (root / "papers-dump").mkdir()
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "none.toml"))
     monkeypatch.setitem(config.DEFAULTS, "annotation_authors", ["Me"])

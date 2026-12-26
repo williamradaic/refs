@@ -1,4 +1,4 @@
-"""Read records: the per-file results the pipeline stores in Dropbox.
+"""Read records: the per-file results the pipeline stores in the library.
 
 Kept apart from pipeline.py so that quick commands such as `refs find` can read
 the records without loading the PDF and API libraries.
@@ -211,7 +211,7 @@ def merge(base, ours, theirs, key: str = "", *, join_notes: bool = False):
     return ours
 
 
-# The version of the JSON files refs keeps in Dropbox (works, read records,
+# The version of the JSON files refs keeps in the library (works, read records,
 # review.json); each file carries it as "schema". Raise it when their shape
 # changes in a way an older refs would get wrong, and have read_json upgrade
 # older files. A file written by a newer refs is read but never overwritten, so

@@ -1,7 +1,7 @@
 // Parts of the details panel: reading status, queue, reading log, tags, highlights,
 // appendices, and the windows that log a reading or find another paper.
 
-import { esc, get, post, say, sayBad } from "./api.js";
+import { esc, fileHref, get, post, say, sayBad } from "./api.js";
 import { openDialog } from "./dialog.js";
 import { ICONS, MARKS } from "./icons.js";
 import { state } from "./state.js";
@@ -55,6 +55,19 @@ export function tagsHtml(work, item) {
     work ? `<button class="tagchip add" data-tag-add="1" aria-label="Add a tag" title="Add a tag">${ICONS.plus}</button>
       <input id="utag-in" class="field" placeholder="your tag" aria-label="A tag of yours" autocomplete="off" spellcheck="false" hidden>` : ""}${
     hidden ? `<button class="link" data-atag-restore="1">${hidden} hidden</button>` : ""}</div>`;
+}
+
+// A sentence as the server sends it: plain, matched, plain, ...
+export const partsHtml = (parts) => parts.map((part, n) => (n % 2 ? `<mark>${esc(part)}</mark>` : esc(part))).join("");
+
+// Where the searched words are inside the PDF: a click opens it at that page.
+export function passagesHtml(found) {
+  if (!found?.passages?.length) return "";
+  const more = found.pages - found.passages.length;
+  return `<section><h3 class="heading">Inside the PDF</h3><div class="passages">${found.passages.map((p) =>
+    `<a class="passage" href="${fileHref(p.path, p.page)}" target="_blank" title="Open the PDF at this page"><span class="mono dim">p.${p.page}</span><span>${
+      p.appendix ? `<span class="dim">${esc(p.appendix)}: </span>` : ""}${partsHtml(p.parts)}</span></a>`).join("")}</div>${
+    more > 0 ? `<p class="dim">And on ${more.toLocaleString()} more ${more === 1 ? "page" : "pages"}.</p>` : ""}</section>`;
 }
 
 // Other notes that link to this paper's.

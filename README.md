@@ -37,15 +37,15 @@ On top of that, everyday academic workflows have quirks that most managers ignor
 ## Design & Architecture Philosophy
 
 ### 1. One canonical library, many projects (research-first)
-Every paper you care about lives **once** in a flat central library folder (your quick-add folder, e.g. `refs-library` or `papers-dump`) under a tidy canonical filename (`surname-year-short-title.pdf`). Projects are lightweight (with nested parts such as `thesis/tax-salience`): a paper you are writing, a course, a reading group, not competing folders. A paper can belong to any number of projects without duplicating files.
+Every paper you care about lives **once** in your library folder (`papers-dump`, unless you choose another) under a tidy canonical filename (`surname-year-short-title.pdf`). Projects are lightweight (with nested parts such as `thesis/tax-salience`): a paper you are writing, a course, a reading group, not competing folders. A paper can belong to any number of projects without duplicating files.
 
 Folders still play two explicit roles where they actually help:
 - **Shared coauthor folders**: Marking a project as *shared* automatically keeps recorded copies in that Dropbox folder for your coauthors, watches for papers they add, and tracks annotations across copies.
-- **Watched folders**: If your papers already live in folders, `refs` can watch them where they are. Each folder directly inside a watched one is a project (see [Watched folders](#watched-folders)).
+- **Other folders**: If you also keep papers elsewhere on your Mac, `refs` can list them from where they are. Each folder directly inside one is a project (see [Folders](#folders)).
 
 Everything else stays out until you bring it in. `~/Downloads`, and any folder you pick with *File → Import a folder…*, are searched on your Mac for PDFs that look like papers, and you tick the ones to take.
 
-`refs` is for papers, books and chapters. Any other PDF in a watched folder stays where it is and out of the list; *Not papers* in the sidebar shows what was set aside. Support for coursework materials is [on the roadmap](docs/roadmap.md).
+`refs` is for papers, books and chapters. Any other PDF in your folders stays where it is and out of the list; *Not papers* in the sidebar shows what was set aside. Support for coursework materials is [on the roadmap](docs/roadmap.md).
 
 ### 2. Zero lock-in: plain files, portable state, rebuildable cache
 `refs` separates durable user state from disposable indexes:
@@ -100,7 +100,7 @@ Open any project from the sidebar to enter its dedicated workspace:
 - **Downloads** (*Triage → Downloads*): Scans `~/Downloads` on your Mac (for free) to tell papers from receipts, tickets, and slides. Move or copy the ones you tick straight into the library, and safely **trash** `~/Downloads` copies whose exact bytes are already in `refs`.
 - **Import a folder** (*File → Import a folder…*): Brings in an old project, a course's files, or another computer's folder, once. `refs` finds the papers in it, however deep, ticks the likely ones, and copies them into the library, into any project you name. The folder itself is not changed and not watched afterwards.
 
-### 3-tier hybrid search
+### Hybrid search
 Search starts instant and free, escalating to the AI only when needed:
 
 ![A search for “behavioral defaults”: the papers found, with the best match first](docs/screenshots/search.png)
@@ -108,10 +108,11 @@ Search starts instant and free, escalating to the AI only when needed:
 | Tier | What it searches | Cost |
 |---|---|---|
 | **Words (FTS5)** | Prefix-matches every word across title, authors, initials (`blp`), citekeys, project `.bib` keys, filenames, personal & auto tags, summaries, your notes, and **extracted PDF highlights**. In an economics library, abbreviations (`IO`, `PF`, `RDD`, …) expand to their spelled-out fields. | Free |
+| **Inside the PDFs** | The text of every page. Papers that have all the words on one page are listed after the others, each with the sentence and its page; `Enter` opens the PDF there, and the details panel lists the other places. Read once per PDF in the background, on your Mac, private folders included, and never sent anywhere. Scans without a text layer cannot be searched. | Free |
 | **Meaning (local)** | On-device embedding model matches descriptions against titles, tags, summaries, notes, and highlights — so *"frozen desserts"* finds an ice-cream demand paper. | Free |
 | **AI rerank** | Ranks ~40 local candidates and explains *why* each fits. Triggered only when you press Enter on a natural-language description and local results look unsure, or explicitly via `?` / `refs ask`. | ~$0.0005 (capped at \$1/mo) |
 
-Combine free text with structured filters: `#project` (or `project:`), `area:`, `in:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`, `has:retraction`, `has:correction`.
+Put words in quotes to find them exactly as they stand (`"selective labels"`). Combine free text with structured filters: `#project` (or `project:`), `area:`, `in:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`, `has:retraction`, `has:correction`.
 
 ### Reading status, reading log, queue & searchable PDF highlights
 - **4-state reading cycle** (`r`): `unread` (`○`) → `skimmed` (`◔`) → `reading` (`◐`) → `read` (`●`). Manual choices always win; otherwise `refs` detects reading progress automatically from your own PDF highlights, underlines, notes, and ink (marks on ≥30% of pages and ≥5 pages → *read*; ≥2 pages → *reading*; books >150 pages cap at *reading*). Configure your annotation author names under Settings (*"find names in my PDFs"*) so an instructor's or coauthor's markup never counts as yours.
@@ -187,14 +188,13 @@ refs service restart
 ### Onboarding wizard
 On first run, the page asks one question at a time (or run `refs init` in the terminal):
 1. **What you use today**: Zotero, another app that exports a `.bib` or RIS file, or nothing.
-   - **Zotero**: `refs` offers to bring in its references, collections (as projects), tags, notes, citation keys, PDFs, and the highlights and comments made in Zotero's own reader. PDFs that are only in Zotero can be copied into the quick-add folder, with your highlights drawn into the copies as ordinary annotations. PDFs already in your folders are not altered; `refs` lists their highlights with the paper. This is offered during setup only, and Zotero itself is never changed. Later, export a `.bib` file from Zotero and use *Import a list…*.
+   - **Zotero**: `refs` offers to bring in its references, collections (as projects), tags, notes, citation keys, PDFs, and the highlights and comments made in Zotero's own reader. PDFs that are only in Zotero can be copied into your library folder, with your highlights drawn into the copies as ordinary annotations. PDFs already in your folders are not altered; `refs` lists their highlights with the paper. This is offered during setup only, and Zotero itself is never changed. Later, export a `.bib` file from Zotero and use *Import a list…*.
    - **A `.bib` or RIS file**: choose it, and when setup is done you see what is in it before anything is added.
-2. **Library root**: Where your papers live (Dropbox, iCloud Drive, Google Drive, OneDrive, Box, Documents, or any custom folder).
-3. **Folders with papers**: A folder tree with PDF counts; tick the folders `refs` should watch, or everything in the library folder when the PDFs lie loose in it. Each folder directly inside one becomes a project. With no PDFs yet, you start with an empty library. If macOS does not let `refs` read a folder, the page says which one and how to allow it.
-4. **Quick-add / library folder**: Where newly added papers are stored and tidily named (created if new).
-5. **Private folders**: Exclude personal paperwork completely (`visa`, `taxes`, …) or mark confidential folders (`referee`, …) to index locally without ever sending text to an AI service.
-6. **Notes**: The folder for your notes: one in your Obsidian vault if you have one, otherwise a new folder in the library, or any other. Or leave notes off.
-7. **Identifying your papers**: Optionally choose an AI service and store its API key (in the macOS Keychain), and choose whether to identify all existing PDFs now (with a cost estimate), only new papers added from now on, or none.
+2. **Library folder**: Where the papers you add are saved and tidily named. `refs` offers a new folder, `papers-dump`, in your Dropbox, iCloud Drive, Google Drive, OneDrive, Box or Documents, or you choose one you have.
+3. **Other folders** (optional): If you keep papers in other folders too, tick them in a folder tree with PDF counts, or add one from anywhere on your Mac. `refs` lists those papers from where they are. If macOS does not let `refs` read a folder, the page says which one and how to allow it.
+4. **Private folders**: Exclude personal paperwork completely (`visa`, `taxes`, …) or mark confidential folders (`referee`, …) to index locally without ever sending text to an AI service.
+5. **Notes**: The folder for your notes: one in your Obsidian vault if you have one, otherwise a new folder in the library, or any other. Or leave notes off.
+6. **Identifying your papers**: Optionally choose an AI service and store its API key (in the macOS Keychain), and choose whether to identify all existing PDFs now (with a cost estimate), only new papers added from now on, or none.
 
 PDFs that are not identified yet are listed by file name at the end of **All papers**, with a button to identify them. Open one to see why, and choose *Say what it is…* to pick the right record from a search, or to type its details. A search only suggests: without an API key, `refs` files a PDF by itself only when a DOI, arXiv or NBER number printed in it is registered under the title and authors at the top of its first page. When several fit, it asks you.
 
@@ -248,8 +248,19 @@ Settings live in `~/.config/refs/config.toml` and can be edited in the **setting
 #### Appearance
 Four palettes (`theme = "paper-orange"`, `"paper-blue"`, `"bondi"` or `"harbor"`), each with a light and a dark version. `mode = "auto"` follows the Mac; `"light"` and `"dark"` stay put, and `t` switches between the two. `cite_style` (`apa`, `chicago` or `aer`) is what `c` copies.
 
-#### Watched folders
-`roots` in the file. Each folder directly inside a watched one is a project, named after it: with `Research` watched, the PDFs in `Research/bets/` are in `bets`. In a folder called `readings`, the folders inside it are topics (`readings/03-demand`). To group folders by something else, such as a term, watch each group: `Classes/2026-fall`, `Classes/2027-spring`. When one watched folder is inside another, the inner one counts.
+#### Folders
+`library` is your library folder: the papers you add go there, and `refs` gives the PDFs in it tidy names. `other_folders` is an optional list of folders anywhere on your Mac whose papers are listed from where they are:
+
+```toml
+library = "~/Dropbox/papers-dump"
+other_folders = ["~/Dropbox/Research", "~/projects/oil/papers"]
+```
+
+Each folder directly inside any of these is a project, named after it: with `Research` listed, the PDFs in `Research/bets/` are in `bets`. To group folders by something else, such as a term, list each group: `Classes/2026-fall`, `Classes/2027-spring`. When one of them is inside another, the inner one counts.
+
+If you choose another library folder, nothing is moved: the old one joins the other folders, and `refs`' records stay where they are unless the new folder has its own.
+
+A settings file from an older version, with `dropbox_root`, `roots` and `dump`, is still read. It gets these names the next time you change a folder in the settings.
 
 Two rarely needed lists are only in the file: `ignore_dirs` (names of folders to skip wherever they are, such as `drafts`) and `no_rename` (names of folders in which `refs` never renames a file, such as one another program keeps in sync).
 
@@ -265,7 +276,7 @@ The AI tags each paper with one or two broad fields and up to two methods, chose
 - **Never sent to AI**: Filenames, your notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to the AI*).
 - **Registry lookups**: Send the paper's identifiers, or its title with up to three author surnames, the year and the journal, to Crossref, OpenAlex and arXiv. The weekly retraction check sends the DOIs in your library to Crossref. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings → Paper sources*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
 - **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1`, answers only programs of your own account on this Mac, cannot be shown inside another website, and uses a per-Mac token for the bookmarklet.
-- **Non-destructive file handling**: `refs` only renames files automatically in your quick-add/library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero. Undo stops at a step it cannot reverse (you renamed the file since, say) and says so.
+- **Non-destructive file handling**: `refs` only renames files automatically in your library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero. Undo stops at a step it cannot reverse (you renamed the file since, say) and says so.
 
 ### Backups
 Your PDFs and notes are ordinary files, so whatever backs up your Mac backs them up too; a sync service alone is not a backup, since a deletion syncs as well. Time Machine, or any other backup of the library folder and the notes folder, covers everything `refs` cannot make again: keep `.refs` inside the library in it (it is a hidden folder).
@@ -296,7 +307,7 @@ refs serve --open                          # run in the foreground instead of ba
 refs skill install                         # teach Claude Code & Codex to use refs
 
 # Searching & browsing
-refs scan                                  # reconcile index with watched folders
+refs scan                                  # reconcile index with your folders
 refs status                                # library summary and totals
 refs find blp                              # keyword + local semantic search
 refs find '#bets' kind:paper read:unread   # filter by project, kind, reading state, ...
@@ -325,7 +336,7 @@ refs bib '#bets' --append                  # append to the project's .bib (dedup
 refs ris '#bets' --out bets.ris            # an RIS file for EndNote, Mendeley or Zotero
 refs project new bets --bib ~/research/bets/refs.bib --update-bib   # keep it up to date from now on
 refs bib --library                         # regenerate .refs/library.bib now
-refs rename in:dump                        # propose tidy names (--apply to rename; --undo N to revert)
+refs rename in:library                     # propose tidy names (--apply to rename; --undo N to revert)
 refs dupes                                 # the same file stored twice
 refs process --all                         # identify unread PDFs (--redo / --relookup)
 ```

@@ -40,7 +40,7 @@ def _top(cfg: Config, folder: str, *, library: bool = False) -> Path:
         raise Refused(f"macOS does not let refs read {top}: {found['why']}")
     if not top.is_dir():
         raise Refused(f"there is no folder at {top}")
-    own = cfg.absolute(cfg.dump).resolve()
+    own = cfg.absolute(cfg.library).resolve()
     if not library and (top == own or own in top.parents):
         raise Refused("that is the library folder: its papers are here already")
     if _inside(str(top), _private(cfg)):
@@ -59,7 +59,7 @@ def _inside(path: str, folders: list[str]) -> bool:
 def _pdfs(cfg: Config, top: Path, *, library: bool = False) -> list[tuple[Path, os.stat_result]]:
     """Every PDF under `top`, by folder and name, but for private folders and
     (unless `library`) the library folder. Links are not followed."""
-    skipped = _private(cfg) if library else [*_private(cfg), str(cfg.absolute(cfg.dump).resolve())]
+    skipped = _private(cfg) if library else [*_private(cfg), str(cfg.absolute(cfg.library).resolve())]
     out, stack = [], [str(top)]
     while stack:
         folder = stack.pop()

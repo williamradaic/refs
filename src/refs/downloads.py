@@ -1,7 +1,7 @@
 """PDFs in your Downloads folder, outside the library, and bringing them in.
 
 A literature review often ends with a pile of PDFs in ~/Downloads. The page's
-Downloads view lists them, and takes the ones you tick into the quick-add
+Downloads view lists them, and takes the ones you tick into the library
 folder, after which they are read like any other new PDF (`refs add`, run by the web server).
 
 Downloads also holds receipts, tickets, bank statements and forms, so each PDF
@@ -35,7 +35,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import access, naming, organize, pdf, reading, rename, storage
+from . import access, library, naming, organize, pdf, reading, rename, storage
 from .config import Config
 
 # How many PDFs the view lists, newest first. Each is read once (about 20 ms)
@@ -51,12 +51,12 @@ class Refused(organize.Refused):
 # --- Where --------------------------------------------------------------------------------
 
 def folder(cfg: Config) -> Path | None:
-    """The Downloads folder, or None when it is off, missing, or inside the
-    library (whose PDFs refs already sees)."""
+    """The Downloads folder, or None when it is off, missing, or inside a
+    watched one (whose PDFs refs already sees)."""
     if cfg.downloads_folder is None or not cfg.downloads_folder.is_dir():
         return None
     resolved = cfg.downloads_folder.resolve()
-    if resolved.is_relative_to(cfg.dropbox_root):
+    if cfg.is_watched(cfg.relative(resolved)):
         return None
     return resolved
 
@@ -345,8 +345,8 @@ def warm(cfg: Config) -> None:
 # --- Taking in ----------------------------------------------------------------------------
 
 def destination(cfg: Config) -> tuple[str, Path]:
-    """Where PDFs taken in go: the quick-add folder, made if it is not there yet."""
-    rel = cfg.dump.strip("/")
+    """Where PDFs taken in go: the library folder, made if it is not there yet."""
+    rel = library.folder(cfg)
     target = cfg.absolute(rel)
     target.mkdir(parents=True, exist_ok=True)
     return rel, target
@@ -374,7 +374,7 @@ def _source(where: Path, name: str) -> Path | str:
 
 
 def take(cfg: Config, conn: sqlite3.Connection, names: list[str], mode: str = "move") -> dict:
-    """Move (or copy) the named PDFs from Downloads into the quick-add folder.
+    """Move (or copy) the named PDFs from Downloads into the library folder.
 
     Each file is tried on its own. A file the library already has, byte for
     byte, is left in Downloads and reported under `known`; so is the second

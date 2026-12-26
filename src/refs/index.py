@@ -9,6 +9,7 @@ rebuilt with `refs scan`. Tables:
   search  full-text index over titles, authors, file names, contexts and notes
   vectors one vector per item (and per piece of its note) for semantic search;
           see embed.py
+  texts   the text of every page, to search inside the PDFs; see fulltext.py
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
-from . import appendices, budget, collection, contexts, embed, highlights, naming, notes, notices, query, reading, records, subjects, works
+from . import appendices, budget, collection, contexts, embed, fulltext, highlights, naming, notes, notices, query, reading, records, subjects, works
 from .config import Config
 
 # Bump when the tables change. An older index is simply dropped and rebuilt.
@@ -68,7 +69,7 @@ CREATE TABLE IF NOT EXISTS files (
 );
 
 CREATE TABLE IF NOT EXISTS paths (
-    path        TEXT PRIMARY KEY,   -- relative to the Dropbox root
+    path        TEXT PRIMARY KEY,   -- a stored path (config.py)
     hash        TEXT NOT NULL REFERENCES files(hash),
     inode       INTEGER,
     mtime       REAL,
@@ -203,7 +204,7 @@ def _set_up(cfg: Config, conn: sqlite3.Connection) -> None:
 
     # The search table gained a `notes` column. Only that table is rebuilt (from
     # the rows already in the index), not the whole index: a full rebuild
-    # would mean reading every PDF in Dropbox again.
+    # would mean reading every PDF again.
     old_search = [r["name"] for r in conn.execute("PRAGMA table_info(search)")]
     rebuild_search = bool(old_search) and "notes" not in old_search
     if rebuild_search:
@@ -223,6 +224,7 @@ def _set_up(cfg: Config, conn: sqlite3.Connection) -> None:
     embed.ensure_schema(conn)
     highlights.ensure_schema(conn)
     budget.ensure_schema(conn)
+    conn.executescript(fulltext.SCHEMA)
     conn.execute("DROP INDEX IF EXISTS highlights_hash")
     # Quotes read another way than now are read again: at the next scan, or when shown.
     row = conn.execute("SELECT value FROM meta WHERE key = 'highlights_version'").fetchone()
@@ -248,9 +250,10 @@ ADDED_PATH_COLUMNS = [("birthtime", "REAL")]
 
 # What connect() creates, so it can tell, by reading only, that there is nothing to do.
 _TABLES = {"meta", "files", "paths", "events", "search", "vectors",
-           "highlights", "highlights_done", "asks", "spending", "lookups", "put_off"}
+           "highlights", "highlights_done", "asks", "spending", "lookups", "put_off",
+           "texts", "texts_index", "texts_done"}
 _INDEXES = {"paths_hash", "paths_context", "files_work_id", "files_status",
-            "asks_created", "spending_kind_created"}
+            "asks_created", "spending_kind_created", "texts_hash"}
 
 
 def _schema_current(conn: sqlite3.Connection) -> bool:
@@ -276,7 +279,7 @@ def _schema_current(conn: sqlite3.Connection) -> bool:
 def count_marks(cfg: Config, conn: sqlite3.Connection, local_paths: dict[str, str]) -> int:
     """Count your markup in every file not counted yet (reading.py).
 
-    `local_paths` maps a Dropbox-relative path to its hash, for files that are
+    `local_paths` maps a stored path to its hash, for files that are
     on this Mac (counting an online-only file would force a download). A file
     is counted once: annotating it changes its content, so it comes back as a
     new hash. Returns how many files were counted.
@@ -714,7 +717,7 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
     """Re-derive metadata for a single work from its read records + user edits,
     write it to disk, and update only its rows in `files` and `search`.
 
-    Avoids walking Dropbox and rebuilding the whole FTS5 table on /edit,
+    Avoids walking the folders and rebuilding the whole FTS5 table on /edit,
     /confirm, /doi, and published-update applies.
     """
     candidates = [r for h in (work.get("files") or [])
@@ -973,11 +976,12 @@ HAS_NOTICE = {"retraction": {"retracted", "concern"}, "correction": {"corrected"
 def search(
     conn: sqlite3.Connection, terms: list[str], filters: dict[str, str] | None = None,
     limit: int | None = 50, *, semantic: bool = False, wide: bool = False,
-    report: dict | None = None, _cache: dict | None = None,
+    inside: bool = False, report: dict | None = None, _cache: dict | None = None,
 ) -> list[dict]:
     """Find files by free text and/or `key:value` filters.
 
     Free-text words must all match (prefix match, so "demand est" works).
+    Words between quotes must stand together, and nothing is found by meaning.
     A file passes a path filter if *any* of its locations satisfies it.
 
     semantic=True also ranks items by meaning (embed.py) and merges the two
@@ -987,14 +991,21 @@ def search(
     keep the exact keyword match.
     wide=True builds a shortlist for ask.py instead: any one word may match,
     and semantic matches are not cut off by similarity.
+    inside=True adds, after everything else, the papers that only have the words
+    inside their PDF (fulltext.py), all on one page: `match` is "text", and
+    `inside` the page, for fulltext.show.
     report, if given, receives how sure the ranking is: keyword_hits,
     top_similarity and margin (best similarity minus the fifth best).
     """
     filters = {FILTER_ALIASES.get(k, k): v.lower() for k, v in (filters or {}).items()}
+    for key in {"area", "context"} & filters.keys():
+        if filters[key] == "dump":                   # the library folder's older name
+            filters[key] = "library"
     unknown = set(filters) - PATH_FILTERS - FILE_FILTERS
     if unknown:
         raise ValueError(f"unknown filter(s): {', '.join(sorted(unknown))}")
-    terms = [t for t in terms if t.strip()]
+    terms, quoted = query.phrases([t for t in terms if t.strip()])
+    semantic = semantic and not quoted
     if report is not None:
         report.update(keyword_hits=0, top_similarity=None, margin=None, semantic_used=False)
 
@@ -1101,6 +1112,24 @@ def search(
                         rows = [r for r in conn.execute("SELECT * FROM files")
                                 if embed.unit_of(r) in score]
                         rows.sort(key=lambda r: -score[embed.unit_of(r)])
+
+        # The words inside the PDFs, for papers not found yet. An appendix's
+        # are its paper's.
+        by_text: dict[str, fulltext.Hit] = {}
+        if inside and (hits := fulltext.find(conn, terms, economics=conn.economics)):
+            found_already = {embed.unit_of(r) for r in rows}
+            units = dict(conn.execute("SELECT hash, COALESCE(work_id, hash) FROM files").fetchall())
+            for file_hash, hit in hits.items():
+                unit = units.get(file_hash)
+                if unit is None or unit in found_already:
+                    continue
+                if unit not in by_text or hit.score > by_text[unit].score:
+                    by_text[unit] = hit
+            if by_text:
+                more = [r for r in conn.execute("SELECT * FROM files WHERE appendix IS NULL")
+                        if embed.unit_of(r) in by_text]
+                more.sort(key=lambda r: -by_text[embed.unit_of(r)].score)
+                rows = [*rows, *more]
     else:
         # Push simple exact file filters straight into SQL so filtered views
         # (needs-review, unread, queued, single year/kind) skip scanning the rest.
@@ -1210,7 +1239,10 @@ def search(
         if terms:
             unit = embed.unit_of(row)
             item["match"] = ("both" if unit in by_words and unit in by_meaning
-                             else "meaning" if unit in by_meaning else "words")
+                             else "meaning" if unit in by_meaning
+                             else "text" if unit in by_text else "words")
+            if item["match"] == "text":
+                item["inside"] = by_text[unit]
         if item["work_id"]:
             seen_works[item["work_id"]] = item
         results.append(item)
@@ -1218,8 +1250,8 @@ def search(
     if terms:
         # Papers first: library works rank above other PDFs
         # that merely mention the same words. (sort is stable: relevance order
-        # is kept within each group.)
-        results.sort(key=lambda r: r["work_id"] is None)
+        # is kept within each group.) Those with the words only inside come last.
+        results.sort(key=lambda r: (r["match"] == "text", r["work_id"] is None))
     if not terms:   # no relevance ranking available: order like the folder tree
         def folder_order(r: dict) -> tuple:
             if not r["locations"]:
@@ -1227,8 +1259,8 @@ def search(
             first = r["locations"][0]
             return (first["context"] or "", first["path"])
         results.sort(key=folder_order)
-    # Then the library copy (in the quick-add folder, area "dump") first among
+    # Then the library copy (area "library") first among
     # each result's locations: the one opened, cited and handed to agents.
     for item in results:
-        item["locations"].sort(key=lambda loc: loc["area"] != "dump")
+        item["locations"].sort(key=lambda loc: loc["area"] != "library")
     return results[:limit] if limit else results

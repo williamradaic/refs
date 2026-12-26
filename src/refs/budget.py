@@ -8,7 +8,7 @@ watcher reads on its own (watch.py):
   month's reading reaches it, automatic reading stops until the month turns.
   New PDFs are still indexed; they wait under "not identified".
 * Large batches wait for your OK: more than BULK unread PDFs at once (outside
-  the quick-add folder) are not read until you approve them on the page, which
+  the library folder) are not read until you approve them on the page, which
   shows how many and roughly what they cost. Adding a folder with hundreds of
   PDFs never quietly costs dollars.
 

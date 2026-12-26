@@ -39,7 +39,7 @@ _home = config.short_home
 def checks(online: bool = True) -> list[Check]:
     """Everything doctor looks at, in order. `online` also asks the AI service
     whether the key works (free) and the local server whether it answers."""
-    from . import access, bert, budget, embed, index, keys, notes, providers, records, resolve, service
+    from . import access, bert, budget, embed, fulltext, index, keys, notes, providers, records, resolve, service
     from . import ask as asking
 
     out: list[Check] = [Check(OK, "refs", f"{__version__}, Python {sys.version.split()[0]}, "
@@ -58,14 +58,14 @@ def checks(online: bool = True) -> list[Check]:
     if problem := config.not_set_up(cfg):
         out.append(Check(BAD, "library", problem, "run `refs init`, or open the page"))
     else:
-        missing = [r for r in cfg.roots if not cfg.absolute(r).is_dir() and r != cfg.dump]
+        missing = [r for r in cfg.other_folders if not cfg.absolute(r).is_dir()]
         out.append(Check(BAD if missing else OK, "library",
-                         f"{_home(cfg.dropbox_root)}, watching {', '.join(cfg.watched_names())}"
+                         ", ".join(cfg.watched_names())
                          + (f"; missing: {', '.join(missing)}" if missing else ""),
-                         "fix the watched folders on the settings page" if missing else ""))
+                         "fix the other folders on the settings page" if missing else ""))
         # Can they be read? macOS answers per program: this command (run from your
         # terminal) and the background service can get different answers.
-        blocked = [b for r in cfg.roots if (b := access.check(cfg.absolute(r), r))]
+        blocked = [b for r in cfg.watched if (b := access.check(cfg.absolute(r), r))]
         if blocked:
             out.append(Check(BAD, "folder access", f"this terminal cannot read {', '.join(b['path'] for b in blocked)} "
                                                    f"({blocked[0]['why']})",
@@ -173,6 +173,13 @@ def checks(online: bool = True) -> list[Check]:
         out.append(Check(OK if model_here else WARN, "search model",
                          cfg.embedding_model + ("" if model_here else ": not downloaded yet"),
                          "" if model_here else "the next scan downloads it (about 130 MB)"))
+
+        # The text inside the PDFs.
+        if conn is not None:
+            n = fulltext.counts(conn)
+            out.append(Check(OK, "search inside PDFs", f"{n['searchable']} can be searched"
+                             + (f", {n['without_text']} have no text (scans, or damaged)" if n["without_text"] else "")
+                             + (f", {n['waiting']} not read yet" if n["waiting"] else "")))
 
         # The background service and the page.
         loaded = service.is_loaded()

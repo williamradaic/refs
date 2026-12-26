@@ -3,7 +3,7 @@
 import { copyText, get, post, proxyUrl, say, sayBad } from "./api.js";
 import { addedToBib, copyCitations } from "./cite.js";
 import { ICONS } from "./icons.js";
-import { citeAllHtml } from "./list.js";
+import { citeAllHtml, mainItems } from "./list.js";
 import { projectTitle } from "./projects.js";
 import { clearSearch } from "./searchbar.js";
 import { count } from "./words.js";
@@ -38,7 +38,7 @@ export async function handleWorkspaceAction(action, state, hooks) {
   const name = state.collection;
   if (action === "clear-search") { clearSearch(); return; }
   if (action === "cite-all") {
-    copyCitations(name && !state.query ? { name } : { work_ids: state.items.map((i) => i.work_id).filter(Boolean) });
+    copyCitations(name && !state.query ? { name } : { work_ids: mainItems().map((i) => i.work_id).filter(Boolean) });
     return;
   }
   if (!name) return;

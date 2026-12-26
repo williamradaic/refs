@@ -1,6 +1,6 @@
 """Process one PDF end to end: read it, look it up, decide how far to trust it.
 
-Result: a "read record", one JSON file per PDF content hash, stored in Dropbox
+Result: a "read record", one JSON file per PDF content hash, stored in the library
 under <state>/reads/. It holds everything learned about the file, so the model
 is paid for once per file, on any machine.
 

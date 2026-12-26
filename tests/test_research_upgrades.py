@@ -24,14 +24,13 @@ def env(tmp_path, monkeypatch):
     (vault / ".obsidian").mkdir(parents=True)
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text(
-        f'roots = ["refs-library"]\n'
-        f'dump = "refs-library"\n'
+        f'library = "refs-library"\n'
         f'obsidian_vault = "{vault}"\n'
         f'obsidian_folder = "refs"\n'
         f'downloads_folder = ""\n'
         f'annotation_authors = ["Me", ""]\n'
     )
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(cfg_file))
     cfg = config.load()

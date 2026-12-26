@@ -15,16 +15,15 @@ ROOT = Path(args[1] if len(args) > 1 else Path(tempfile.gettempdir()) / f"refs-d
 EMPTY, SETUP = "--empty" in sys.argv, "--setup" in sys.argv
 assert "refs-demo" in str(ROOT), "the folder's name must have refs-demo in it: it is emptied"
 shutil.rmtree(ROOT, ignore_errors=True)
-box = ROOT / "Dropbox"
+box = ROOT / "home/Dropbox"
 for d in ("refs-library", "Coursework", "Shared with Jane/lit"):
     (box / d).mkdir(parents=True)
 (ROOT / "home/Downloads").mkdir(parents=True)
 (ROOT / "notes").mkdir()
-os.environ.update(HOME=str(ROOT / "home"), REFS_DROPBOX_ROOT=str(box), REFS_INDEX_DB=str(ROOT / "index.db"),
+os.environ.update(HOME=str(ROOT / "home"), REFS_INDEX_DB=str(ROOT / "index.db"),
                   REFS_CONFIG=str(ROOT / "config.toml"))
 if not SETUP:
-    (ROOT / "config.toml").write_text(f'''roots = ["refs-library"]
-dump = "refs-library"
+    (ROOT / "config.toml").write_text(f'''library = "~/Dropbox/refs-library"
 notes_folder = "{ROOT / 'notes'}"
 downloads_folder = "{ROOT / 'home/Downloads'}"
 annotation_authors = ["Me", ""]
@@ -44,7 +43,7 @@ os.environ.update(PYTHONPATH=os.pathsep.join([str(ROOT / "python"), TESTS]), PYT
 import hashlib
 import conftest, pdfs, uvicorn
 from fastapi.testclient import TestClient
-from refs import collection, config, embed, index, keys, notices, scan, storage, works
+from refs import collection, config, embed, fulltext, index, keys, notices, scan, storage, works
 embed.set_encoder(conftest.fake_encoder)
 keys.get_api_key = lambda *a, **k: None
 keys.get_openalex_key = lambda *a, **k: None
@@ -90,6 +89,18 @@ FIELDS = {"household-debt": "household finance", "defaults": "behavioral", "two-
           "220a": "industrial organization", "219a": "behavioral", "240b": "econometrics"}
 
 
+# Sentences for the search inside PDFs: (first author, year) -> page, sentence.
+INSIDE = {
+    ("Chetty", "2009"): [(2, "Posting tax-inclusive prices reduced demand by 8 percent, so shoppers knew the tax but did not think of it."),
+                         (3, "Inattention to a small tax is cheap for the consumer and costly for the planner.")],
+    ("DellaVigna", "2006"): [(3, "Members who chose the monthly contract kept paying 2.3 months after their last visit, which inattention alone cannot explain.")],
+    ("Gabaix", "2006"): [(2, "Firms gain from inattention: the price of printer ink is shrouded, and few buyers ask for it.")],
+    ("Handel", "2013"): [(2, "We cannot tell switching costs from inattention with these data, and we call both inertia.")],
+    ("Madrian", "2001"): [(3, "Employees hired before the change stayed at zero, a sign of procrastination or of inattention to the plan.")],
+    ("Stango", "2009"): [(2, "More biased households borrow more, save less, and pay less attention to loan terms; their inattention persists with age.")],
+}
+
+
 def people(who):
     return [{"given": GIVEN.get(n, "A."), "family": n} for n in who.split(", ")]
 
@@ -102,6 +113,8 @@ def add(cfg, rel, who, year, title, venue, colls, *, status="verified", salt="",
         marks = [pdfs.mark("Me", n=2, colour="#ffd84d", content="Same structure as a lending decision."),
                  pdfs.mark("Me", n=5, colour="#7bd88f", content="The heart of the paper.")]
     text = [title + "\n" + who + "\n" + "Abstract. " + "We study how people decide and what a model can add. " * 9 + salt] * 3
+    for page, sentence in INSIDE.get((who.split(",")[0], str(year)), ()):
+        text[page - 1] = "We now turn to the main results of this section, and to what they mean. " + sentence + " " + "The next section asks whether this holds in other markets. " * 6
     path.write_bytes(pdfs.make([t.replace("’", "'").replace("“", '"').replace("”", '"') for t in text], marks))
     h = hashlib.sha256(path.read_bytes()).hexdigest()
     doi = "10.1093/qje/qjx032" if who.startswith("Kleinberg") else f"10.1000/demo.{year}.{n}"
@@ -140,8 +153,7 @@ if not SETUP:
         add(cfg, "working-paper-3.pdf", "Smith", "2019", "Household Finance and the Cost of Attention", "", ["219a"], status="needs-review", n=90)
         add(cfg, "scan0012.pdf", "Bernheim, Taubinsky", "2018", "Behavioral Public Economics", "Handbook of Behavioral Economics", ["219a"], n=91)
         first = box / "refs-library" / slug("Spence", "1973", "Job Market Signaling")
-        (box / "refs-library/old").mkdir()
-        shutil.copy(first, box / "refs-library/old/spence (1).pdf")
+        shutil.copy(first, box / "refs-library/spence (1).pdf")
         (box / "refs-library/unknown-paper.pdf").write_bytes(pdfs.make(["Notes on an unnamed subject\n" + "words " * 80]))
         for name, text in {"nber_w28104.pdf": "Attention and Saving\nAda Byron\nAbstract. " + "We study saving. " * 60 + "\nReferences\nNBER Working Paper 28104",
                            "1-s2.0-S0304405X.pdf": "Credit Cards and Shrouding\nJane Doe\nAbstract. " + "We study cards. " * 60 + "\nReferences\nDOI 10.1016/j.jfineco.2020.01.001",
@@ -203,6 +215,8 @@ if not SETUP:
         v = c.get(f"/api/work/{k}").json()["note"]["version"]
         c.post(f"/api/work/{k}/note", json={"version": v, "body": "Compare their selective-labels problem with the default setting in our project. Section on omitted payoffs to reread.\n"}, headers=hdr)
         c.post(f"/api/work/{k}/tags", json={"add_user": ["machine-learning"]}, headers=hdr)
+if not (EMPTY or SETUP):
+    fulltext.refresh(cfg, conn)
 from refs.web.app import create_app
 print(f"http://127.0.0.1:{PORT}/", flush=True)
 uvicorn.run(create_app(watch=False), host="127.0.0.1", port=PORT, log_level="warning")

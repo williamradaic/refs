@@ -44,7 +44,7 @@ def lib(tmp_path, monkeypatch):
     (root / "phd/research/bets/overleaf").mkdir(parents=True)
     (tmp_path / "home/.Trash").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "none.toml"))
     (root / DUMP_NAME).write_bytes(b"%PDF blp")

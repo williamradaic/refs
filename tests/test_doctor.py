@@ -15,7 +15,7 @@ def mac(tmp_path, monkeypatch):
     library = home / "Dropbox"
     (library / "papers").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(library))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(library))
     support = home / "Library" / "Application Support" / "refs"
     monkeypatch.setenv("REFS_INDEX_DB", str(support / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(home / ".config" / "refs" / "config.toml"))
@@ -41,7 +41,7 @@ def test_doctor_names_what_is_missing(mac, capsys):
 
 def test_doctor_is_happy_with_a_set_up_library(mac, capsys):
     config.config_path().parent.mkdir(parents=True)
-    config.config_path().write_text('roots = ["papers"]\n')
+    config.config_path().write_text('library = "papers-dump"\nother_folders = ["papers"]\n')
     index.connect(config.load()).close()
     assert cli.main(["doctor", "--offline"]) == 0
     assert "All in order." in capsys.readouterr().out
@@ -49,7 +49,7 @@ def test_doctor_is_happy_with_a_set_up_library(mac, capsys):
 
 def test_uninstall_removes_only_what_refs_made(mac, capsys):
     config.config_path().parent.mkdir(parents=True)
-    config.config_path().write_text('roots = ["papers"]\n')
+    config.config_path().write_text('library = "papers-dump"\nother_folders = ["papers"]\n')
     cfg = config.load()
     index.connect(cfg).close()
     for path in [service.PLIST, service.LOG, embed.CACHE_DIR / "BAAI--bge-small-en-v1.5" / "model.safetensors", mac.support / "watch.lock"]:
@@ -77,7 +77,7 @@ def test_uninstall_removes_only_what_refs_made(mac, capsys):
 
 def test_uninstall_can_keep_settings_and_key(mac):
     config.config_path().parent.mkdir(parents=True)
-    config.config_path().write_text('roots = ["papers"]\n')
+    config.config_path().write_text('library = "papers-dump"\nother_folders = ["papers"]\n')
     assert cli.main(["uninstall", "--yes", "--keep-settings", "--keep-key"]) == 0
     assert config.config_path().exists() and mac.stored["key"] == "sk-ant-test"
 

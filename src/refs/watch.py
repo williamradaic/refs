@@ -1,22 +1,23 @@
-"""Follow changes in Dropbox as they happen.
+"""Follow changes in the watched folders as they happen.
 
 `refs serve` (and so the login service) runs a watcher. macOS reports every
-change under the scanned roots (FSEvents, through the `watchdog` package);
+change under the watched folders (FSEvents, through the `watchdog` package);
 the watcher waits until the changes settle, then does what `refs scan`
 followed by `refs add` would do:
 
   1. scan: bring the index in line with the disk (moves, renames, copies,
      deletions are recognised there, see scan.py);
   2. ingest any PDF the pipeline has never read (ingest.py): read and look it
-     up, file it under its work and, inside the dump, rename it.
+     up, file it under its work and, inside the library folder, rename it.
 
-The watching process also keeps library.bib current (librarybib.py).
+The watching process also keeps library.bib current (librarybib.py), and reads
+the text of the PDFs so that they can be searched inside (fulltext.py).
 
 When the watcher starts it does one such pass straight away, which catches
 whatever changed while refs was not running.
 
 Which new files are read is the `auto_process` setting (config.py). Notifications
-appear for papers added through the dump and for anything that went wrong;
+appear for papers added through the library folder and for anything that went wrong;
 everything is also written to the log (~/Library/Logs/refs.log for the service).
 """
 
@@ -33,7 +34,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Callable
 
-from . import access, budget, index, ingest, librarybib, notes, notices, providers, safety, works, zotero
+from . import access, budget, fulltext, index, ingest, library, librarybib, livebib, notes, notices, providers, safety, works, zotero
 from . import scan as scanner
 from .brand import APP
 from .config import Config
@@ -146,13 +147,14 @@ class Watcher:
         self.exporter: librarybib.Exporter | None = None
         # Asks Crossref about retractions and corrections, in the same way.
         self.checker: notices.Checker | None = None
+        # Reads the text inside the PDFs for search, in the same way.
+        self.texts: fulltext.Reader | None = None
 
     def _use(self, cfg: Config) -> None:
         """Take these settings: what to watch, and what to ignore."""
-        root = str(cfg.dropbox_root)
         # Folders whose changes never matter: the app's own records (written
         # by every pass, so watching them would loop) and excluded paths.
-        skip = [os.path.join(root, rel) for rel in [cfg.state_dir, *cfg.exclude_paths]]
+        skip = [str(cfg.absolute(rel)) for rel in [cfg.state_dir, *cfg.exclude_paths]]
         skip_prefixes = tuple((s, s + os.sep) for s in skip)
         # Reading notes (usually outside the watched folders): an edited note
         # changes what search finds, so it too starts a pass.
@@ -170,6 +172,8 @@ class Watcher:
             self.exporter.cfg = cfg
         if getattr(self, "checker", None) is not None:
             self.checker.cfg = cfg
+        if getattr(self, "texts", None) is not None:
+            self.texts.cfg = cfg
 
     def _schedule(self) -> None:
         """Ask FSEvents for changes in the watched folders and the notes folder."""
@@ -219,7 +223,7 @@ class Watcher:
             if not is_directory and name.endswith(".md"):
                 return not name.startswith(".")
             # Anything else counts only if the notes share a folder with PDFs.
-            if not self.cfg.is_watched(os.path.relpath(path, self.cfg.dropbox_root)):
+            if not self.cfg.is_watched(self.cfg.relative(path)):
                 return False
         if not is_directory:
             name = os.path.basename(path)
@@ -277,10 +281,12 @@ class Watcher:
 
         self._wake.set()                     # first pass now: catch up on changes made while off
         threading.Thread(target=self._loop, name="refs-watch", daemon=True).start()
-        self.exporter = librarybib.Exporter(self.cfg, log=_log)
+        self.exporter = librarybib.Exporter(self.cfg, log=_log, on_change=self._bib_changed)
         self.exporter.start()
         self.checker = notices.Checker(self.cfg, on_change=self._noticed, log=_log)
         self.checker.start()
+        self.texts = fulltext.Reader(self.cfg, log=_log)
+        self.texts.start()
         return True
 
     def stop(self) -> None:
@@ -290,6 +296,8 @@ class Watcher:
             self.exporter.stop()
         if self.checker is not None:
             self.checker.stop()
+        if self.texts is not None:
+            self.texts.stop()
         if self._observer is not None:
             self._observer.stop()
             self._observer.join(timeout=2.0)
@@ -312,7 +320,7 @@ class Watcher:
             # A library folder that went away tells nobody when it is back.
             since = time.monotonic()
             while not self._wake.wait(LIBRARY_EVERY):
-                there = self.cfg.dropbox_root.is_dir()
+                there = not safety.library_missing(self.cfg)
                 if there and self._missing:
                     self._schedule()
                     self.poke()
@@ -371,8 +379,8 @@ class Watcher:
                 scope = "all" if self._everything else cfg.auto_process
                 self._everything = False
                 pending = ([] if scope == "none" else
-                           ingest.unread_files(cfg, conn, dump_only=scope == "dump"))
-                if scope == "dump" and pending:
+                           ingest.unread_files(cfg, conn, library_only=scope == "library"))
+                if scope == "library" and pending:
                     pending = [p for p in pending if p[1] not in zotero.loose_files(cfg)]
                 # Without a key, files are identified by what they print: free,
                 # so nothing waits for an OK, and each is tried once.
@@ -383,10 +391,10 @@ class Watcher:
                     self._approved = False      # an OK was for this, not for paid reading later
                 if pending:
                     self.reader = "identifiers" if free else "ai"
-                # Papers in the quick-add folder (you added them) are read; a large
+                # Papers in the library folder (you added them) are read; a large
                 # batch anywhere else waits for your OK on the page (budget.py).
-                added = [p for p in pending if ingest.in_dump(cfg, p[0])]
-                others = [p for p in pending if not ingest.in_dump(cfg, p[0])]
+                added = [p for p in pending if library.holds(cfg, p[0])]
+                others = [p for p in pending if not library.holds(cfg, p[0])]
                 if len(others) > budget.BULK and not self._approved and not free:
                     self.held = {"pdfs": len(others), "dollars": budget.estimate(cfg, len(others))}
                     others = []
@@ -430,6 +438,8 @@ class Watcher:
             self.exporter.poke()
         if self.checker is not None:             # papers just added are asked about now
             self.checker.poke()
+        if self.texts is not None:
+            self.texts.poke()
         return results
 
     def _stage(self, stage: str, done: int, total: int, file: str | None = None) -> None:
@@ -445,7 +455,7 @@ class Watcher:
         self._stage("indexing" if done >= total else "scanning", done, total)
 
     def _reading(self, done: int, total: int, rel: str = "") -> None:
-        # After the last file: filing under works, renaming in the dump, indexing.
+        # After the last file: filing under works, renaming in the library folder, indexing.
         if rel:
             self._stage("reading", done, total, rel)
         else:
@@ -511,10 +521,10 @@ class Watcher:
                     else f"{len(report.finished)} papers"
                 self.last_message = f"read {done}: off the queue"
 
-        # Notifications: every paper that came in through the dump, and problems.
+        # Notifications: every paper that came in through the library folder, and problems.
         for item in results:
             failed = any("failed" in issue or "could not open" in issue for issue in item.issues)
-            if item.processed_now and ingest.in_dump(self.cfg, item.rel):
+            if item.processed_now and library.holds(self.cfg, item.rel):
                 title = f"{APP}: needs review" if item.read["status"] == "needs-review" or failed else f"{APP}: added"
                 self._tell(title, ingest.headline(item))
             elif failed:
@@ -533,6 +543,14 @@ class Watcher:
             self._tell(f"{APP} cannot read a folder",
                        f"{sorted(new)[0]}" + (f" and {len(new) - 1} more" if len(new) > 1 else "")
                        + f". Open {APP} to see how to allow it.")
+
+    def _bib_changed(self) -> None:
+        """A project's .bib file can no longer be kept up to date, or can again:
+        the page reloads, and says which and why."""
+        wrong = livebib.problems(self.cfg)
+        self.last_message = "; ".join(f"the .bib file of {name} is not up to date: {why}" for name, why in wrong.items()) \
+            or "the projects' .bib files are up to date again"
+        self.generation += 1
 
     def _noticed(self, result: dict) -> None:
         """Crossref lists notices refs did not know of: the page reloads its
@@ -564,17 +582,18 @@ class Watcher:
     def status(self) -> dict:
         with self._lock:
             recent = list(reversed(self.recent))
-            roots = self.cfg.watched_names()
+            watched = self.cfg.watched_names()
             auto_process = self.cfg.auto_process
         return {"watching": self._observer is not None, "generation": self.generation,
                 "last_pass": self.last_pass, "last_pass_seconds": self.last_pass_seconds,
                 "message": self.last_message,
                 "progress": self.progress, "pass_started": self.pass_started,
                 "pending": self._wake.is_set(), "now": time.time(),
-                "roots": roots, "auto_process": auto_process,
+                "watched": watched, "auto_process": auto_process,
                 "recent": recent,          # newest first
                 "reader": self.reader, "blocked": self.blocked, "program": access.program(),
                 "held": self.held, "limit_reached": self.limit_reached,
                 "zotero": zotero.status(self.cfg),
+                "texts": self.texts.progress if self.texts is not None else None,
                 "library_bib": None if self.exporter is None else
                 {"written": self.exporter.last_written, "error": self.exporter.error}}

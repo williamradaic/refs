@@ -15,7 +15,7 @@ def lib(tmp_path, monkeypatch):
     root = tmp_path / "Dropbox"
     for folder in ["phd/papers", "papers-dump"]:
         (root / folder).mkdir(parents=True)
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     # Reading is faked: each PDF "costs" $0.002 and is recorded as read.
     reads = []

@@ -33,7 +33,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, cite, collection, config, downloads, extract, folderimport,
-                highlights, host, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
+                fulltext, highlights, host, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
                 ris, safety, settings, shared, storage, subjects, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
@@ -54,7 +54,7 @@ def _refs_origin(origin: str) -> bool:
 
 
 def create_app(watch: bool = False) -> FastAPI:
-    """The server. `watch=True` also follows Dropbox for changes (watch.py)
+    """The server. `watch=True` also follows the folders for changes (watch.py)
     for as long as the server runs, which is how `refs serve` starts it."""
     cfg = config.load()
     watcher = None
@@ -124,7 +124,7 @@ def create_app(watch: bool = False) -> FastAPI:
     async def library_there(request, call_next):
         if request.method == "POST" and not request.url.path.startswith(_WITHOUT_LIBRARY) \
                 and not config.not_set_up(cfg) and safety.library_missing(cfg):
-            said = f"The library folder is not there: {config.short_home(cfg.dropbox_root)}. Nothing was changed."
+            said = f"The library folder is not there: {config.short_home(cfg.absolute(cfg.library))}. Nothing was changed."
             return JSONResponse({"error": said, "detail": said}, status_code=409)
         return await call_next(request)
 
@@ -271,7 +271,7 @@ def create_app(watch: bool = False) -> FastAPI:
                 "library": library_name(), "openalex": settings.openalex(), "ai": providers.of(cfg).about()}
 
     def library_name() -> str:
-        return config.short_home(cfg.dropbox_root)
+        return config.short_home(cfg.absolute(cfg.library))
 
     def gone() -> list[dict]:
         """The library folder itself, when it is not there: asked each time, as
@@ -345,10 +345,10 @@ def create_app(watch: bool = False) -> FastAPI:
         """
         min_created: float | None = None
         max_changed: float | None = None
-        root_prefix = str(cfg.dropbox_root) + "/"
+        start = str(cfg.base) + "/"
         for loc in locations:
             try:
-                info = os.stat(root_prefix + loc["path"])
+                info = os.stat(cfg.absolute(rel) if (rel := loc["path"]).startswith(config.OUTSIDE) else start + rel)
             except OSError:
                 continue
             bt = getattr(info, "st_birthtime", info.st_mtime)
@@ -514,13 +514,15 @@ def create_app(watch: bool = False) -> FastAPI:
     # --- reading the library --------------------------------------------------------
 
     @app.get("/api/search")
-    def search(q: str = "", view: str = "all", ask: str = "off") -> dict:
+    def search(q: str = "", view: str = "all", ask: str = "off", inside: bool = False) -> dict:
         """`q` uses the same syntax as `refs find`. `view` is a sidebar preset;
         only papers are listed, unless the query has a `kind:` or `status:` filter:
         `kind:other` finds the PDFs refs has set aside as not papers.
         `ask`: "off" while typing (local only); "auto" when Enter is pressed,
         which asks the model if the query reads like a description and the local
-        results look unsure, or if it starts with "?" (ask.py)."""
+        results look unsure, or if it starts with "?" (ask.py).
+        `inside`: also the papers that have the words only inside their PDF, last,
+        each with its `passage` (fulltext.py); the answer's `inside` counts them all."""
         all_works = works.load_all_readonly(cfg)
         note_keys = notes.existing_citekeys(cfg)
         if view == "wanted":
@@ -553,23 +555,32 @@ def create_app(watch: bool = False) -> FastAPI:
             keep = lambda i: not papers_only or bool(i["work_id"])  # noqa: E731
         with db() as conn:
             try:
-                outcome = asking.search(cfg, conn, terms, filters, mode=mode, keep=keep)
+                outcome = asking.search(cfg, conn, terms, filters, mode=mode, keep=keep, inside=inside)
             except ValueError as error:
                 return {"items": [], "error": str(error)}
-        found = outcome.results
+            found, in_text = fulltext.show(conn, terms, outcome.results, economics=conn.economics)
         if view == "queue" and not terms:          # up-next first, then oldest queued first
             found = sorted(found, key=lambda i: (user(i).get("queue_priority") != "next",
                                                  user(i).get("queued") or ""))
         items = [shape(item, all_works, note_keys,
-                       extra={"why": item.get("why"), "match": item.get("match")})
+                       extra={"why": item.get("why"), "match": item.get("match"), "passage": item.get("passage")})
                  for item in found]
-        answer = {"items": items, "asked": outcome.asked, "message": outcome.message}
+        answer = {"items": items, "asked": outcome.asked, "message": outcome.message, "inside": in_text}
         if view == "all" and not filters:
             with db() as conn:
-                answer["unidentified"] = unidentified(conn, terms, all_works, note_keys)
+                answer["unidentified"] = unidentified(conn, terms, all_works, note_keys, inside)
         return answer
 
-    def unidentified(conn, terms: list[str], all_works: dict, note_keys: set[str]) -> dict | None:
+    @app.get("/api/passages")
+    def passages(id: str, q: str) -> dict:
+        """Where the words of a search are inside one paper's PDF: `passages`,
+        each a page and its sentence, and on how many `pages` they are."""
+        terms, _ = _split_query(asking.strip_force(q.split())[0])
+        with db() as conn:
+            return fulltext.of_paper(conn, terms, id, economics=conn.economics)
+
+    def unidentified(conn, terms: list[str], all_works: dict, note_keys: set[str],
+                     inside: bool = False) -> dict | None:
         """The PDFs refs has not identified (yet), for the end of the main list,
         and what can be done about them. Matched by words only: nothing about
         them is known but their names, which are never sent to the model."""
@@ -578,8 +589,10 @@ def create_app(watch: bool = False) -> FastAPI:
         if not left:
             return None
         tried = ingest.looked_up(conn)
-        found = index.search(conn, terms, {"status": "unprocessed"}, limit=None)
-        return {"items": [shape(item, all_works, note_keys) for item in found[:300]],
+        found = index.search(conn, terms, {"status": "unprocessed"}, limit=None, inside=inside)
+        found, _ = fulltext.show(conn, terms, found, economics=conn.economics)
+        return {"items": [shape(item, all_works, note_keys, extra={"match": item.get("match"), "passage": item.get("passage")})
+                          for item in found[:300]],
                 "matching": len(found), "total": len(left),
                 # Not looked up by their printed identifiers yet (only that is done without a key).
                 "untried": sum(h not in tried for h in left),
@@ -665,10 +678,10 @@ def create_app(watch: bool = False) -> FastAPI:
                 # (listed under projects instead).
                 "contexts": [{"key": key, "count": len(ids), "area": areas.get(key), "collection": stands_for(key)}
                              for key, ids in sorted(contexts.items())],
-                "collections": collection.listing(cfg, conn, all_works),
+                "collections": listed(conn, all_works),
                 "fields": sorted(fields.items(), key=lambda kv: -kv[1])[:12],
-                # The quick-add folder's name, for the page's hints ("save it into …").
-                "dump": cfg.dump,
+                # The library folder, for the page's hints ("save it into …").
+                "library": cfg.library,
                 # The library proxy, for a "through the library" link on papers without a PDF.
                 "proxy": cfg.library_proxy,
             }
@@ -868,9 +881,12 @@ def create_app(watch: bool = False) -> FastAPI:
     def collections_list() -> dict:
         """Every collection, for the picker and the sidebar."""
         with db() as conn:
-            rows = collection.listing(cfg, conn)
+            return {"collections": listed(conn)}
+
+    def listed(conn, all_works: dict | None = None) -> list[dict]:
+        """collection.listing, and why a project's .bib file is not up to date (`bib_problem`)."""
         wrong = livebib.problems(cfg)
-        return {"collections": [row | {"bib_problem": wrong.get(row["name"])} for row in rows]}
+        return [row | {"bib_problem": wrong.get(row["name"])} for row in collection.listing(cfg, conn, all_works)]
 
     @app.post("/api/collections/change")
     def collections_change(work_ids: list[str] = Body(embed=True), name: str = Body(embed=True),
@@ -1587,7 +1603,7 @@ def create_app(watch: bool = False) -> FastAPI:
         whether it looks like a paper and whether refs has it already."""
         with db() as conn:
             found = downloads.listing(cfg, conn)
-        return found | {"setting": str(cfg.downloads_folder or ""), "dump": cfg.dump,
+        return found | {"setting": str(cfg.downloads_folder or ""), "library": cfg.library,
                         "program": access.program(),                 # what macOS must allow
                         "where": settings._home(found["folder"]) if found["folder"] else ""}
 
@@ -1596,7 +1612,7 @@ def create_app(watch: bool = False) -> FastAPI:
                        queue: bool = Body(default=False, embed=True),
                        collections: list[str] = Body(default=[], embed=True),
                        x_refs: str | None = Header(default=None)) -> dict:
-        """Move (or copy) PDFs from Downloads into the quick-add folder, then
+        """Move (or copy) PDFs from Downloads into the library folder, then
         read them, as one job. PDFs refs has already are left in Downloads
         and reported in `known`. Names only: nothing outside Downloads, and
         nothing in its subfolders, can be named."""
@@ -1785,27 +1801,18 @@ def create_app(watch: bool = False) -> FastAPI:
 
     @app.post("/api/settings/folder")
     def choose_folder(prompt: str = Body(embed=True), kind: str = Body(default="folders", embed=True),
-                      library: str | None = Body(default=None, embed=True),
                       x_refs: str | None = Header(default=None)) -> dict:
-        """Open the macOS folder dialog (it appears on this Mac, in front).
-        `library`: the library folder chosen on the first-run page, not saved yet."""
+        """Open the macOS folder dialog (it appears on this Mac, in front)."""
         guard(x_refs)
-        root = Path(library).expanduser().resolve() if library else cfg.dropbox_root
         if kind == "bib":                          # a file, wherever it is on this Mac
-            chosen = settings.choose_bib(prompt, root)
-            return {"path": config.short_home(chosen) if chosen else None}
-        start = cfg.notes_folder.parent if kind == "notes" and cfg.notes_folder \
-            else Path.home() if kind in {"notes", "library", "zotero", "local"} else root
-        chosen = settings.choose_folder(prompt, start)
+            chosen = settings.choose_bib(prompt, cfg.base)
+        else:
+            start = cfg.notes_folder.parent if kind == "notes" and cfg.notes_folder \
+                else cfg.base if kind == "folders" else Path.home()
+            chosen = settings.choose_folder(prompt, start)
         if chosen is None:
             return {"path": None}
-        # Folders inside the library are shown and stored relative to it.
-        if kind in {"folders", "folder"}:
-            try:
-                return {"path": str(chosen.resolve().relative_to(root))}
-            except ValueError:
-                return {"path": None, "error": f"{chosen} is not inside the library folder"}
-        path = settings.notes_folder_in(chosen) if kind == "notes" else chosen
+        path = settings.notes_folder_in(chosen) if kind == "notes" else chosen.resolve()
         return {"path": str(path), "short": config.short_home(path)}
 
     # --- first run (onboarding.py); the answers are saved through /api/settings ------------
@@ -1814,18 +1821,16 @@ def create_app(watch: bool = False) -> FastAPI:
     def onboarding_state() -> dict:
         """Whether refs still needs setting up, and what the first-run page offers."""
         from .. import service
-        # The library folder refs was given (config.toml or REFS_DROPBOX_ROOT)
-        # comes first; your home folder only stands in when none was found.
-        libraries = onboarding.library_candidates()
-        if cfg.dropbox_root != Path.home().resolve() and \
-                all(lib["path"] != str(cfg.dropbox_root) for lib in libraries):
-            libraries.insert(0, {"label": "set now", "path": str(cfg.dropbox_root)})
+        # A base folder refs was given (REFS_BASE_FOLDER) comes first.
+        places = onboarding.places()
+        if cfg.base != Path.home().resolve() and all(p["path"] != str(cfg.base) for p in places):
+            places.insert(0, {"label": cfg.base.name, "path": str(cfg.base)})
         return {
             "needed": config.not_set_up(cfg) is not None,
-            "libraries": libraries,
-            "library": str(cfg.dropbox_root),
+            "places": places,                         # where the library folder could be
+            "home": str(Path.home().resolve()),
+            "library_name": config.LIBRARY_NAME,
             "program": access.program(),              # what macOS must allow (access.py)
-            "dump": cfg.dump,
             "notes": config.short_home(cfg.notes_folder),        # set already, or ""
             "notes_in_vaults": [f"{v}/{settings.NOTES_IN_VAULT}" for v in settings.obsidian_vaults()],
             "notes_name": onboarding.NOTES_FOLDER,
@@ -1842,9 +1847,9 @@ def create_app(watch: bool = False) -> FastAPI:
 
     @app.get("/api/onboarding/survey")
     def onboarding_survey(root: str) -> dict:
-        """Folders of a would-be library folder, with PDF counts (only looks)."""
+        """The folders in one, with PDF counts (only looks)."""
         folder = Path(root).expanduser()
-        if not folder.is_dir():
+        if not folder.parent.is_dir():                    # (the folder itself may be new)
             return JSONResponse({"error": f"there is no folder {root}"}, status_code=400)
         return onboarding.survey(folder.resolve())
 
@@ -1993,9 +1998,9 @@ def create_app(watch: bool = False) -> FastAPI:
             result = start_add(str(cfg.absolute(known["path"])), label, queue, hints, collections) | {
                 "ok": True, "bytes": len(body), "title": label}
         else:
-            dump_dir = cfg.absolute(cfg.dump)
-            dump_dir.mkdir(parents=True, exist_ok=True)
-            path = capture.save(body, dump_dir)
+            folder = cfg.absolute(cfg.library)
+            folder.mkdir(parents=True, exist_ok=True)
+            path = capture.save(body, folder)
             result = start_add(str(path), label, queue, hints, collections) | {
                 "ok": True, "bytes": len(body), "title": label}
         if cid:
@@ -2180,7 +2185,7 @@ def create_app(watch: bool = False) -> FastAPI:
                 found = folderimport.listing(cfg, conn, folder)
         except organize.Refused as error:
             raise refused(error)
-        return found | {"where": config.short_home(found["folder"]), "dump": cfg.dump}
+        return found | {"where": config.short_home(found["folder"]), "library": cfg.library}
 
     @app.post("/api/folder-import/take")
     def folder_import_take(folder: str = Body(embed=True), paths: list[str] = Body(embed=True),
@@ -2393,7 +2398,7 @@ def create_app(watch: bool = False) -> FastAPI:
     @app.post("/api/upload")
     async def upload(request: Request, name: str = "upload.pdf", to: str = "", appendix_of: str = "",
                      queue: bool = False, x_refs: str | None = Header(default=None)) -> dict:
-        """A PDF dropped on the page: save it into the dump, then add it like any
+        """A PDF dropped on the page: save it into the library folder, then add it like any
         other. `to`: collections to put it in, comma-separated (the one the
         page shows, when you drop it there). `queue`: put it on the reading
         queue too. `appendix_of`: a work id, when it is dropped on that
@@ -2425,7 +2430,7 @@ def create_app(watch: bool = False) -> FastAPI:
         safe = re.sub(r"[^\w .()+,&'-]", "_", Path(name).name).strip() or "upload.pdf"
         if not safe.lower().endswith(".pdf"):
             safe += ".pdf"
-        target = cfg.absolute(cfg.dump) / safe
+        target = cfg.absolute(cfg.library) / safe
         number = 2
         while target.exists():                     # never overwrite an existing file
             target = target.with_name(f"{Path(safe).stem}-{number}.pdf")
@@ -2560,12 +2565,12 @@ def create_app(watch: bool = False) -> FastAPI:
             def run_downloads() -> None:
                 said = [bring_mine()] if mine else []
                 got = 0
-                dump_dir = cfg.absolute(cfg.dump)
-                dump_dir.mkdir(parents=True, exist_ok=True)
+                folder = cfg.absolute(cfg.library)
+                folder.mkdir(parents=True, exist_ok=True)
                 for n, target in enumerate(targets, 1):
                     jobs[job_id]["message"] = f"{n} of {len(targets)}: {target['citekey']}"
                     try:
-                        saved = capture.download_first(target["pdf_urls"], dump_dir)
+                        saved = capture.download_first(target["pdf_urls"], folder)
                         if saved is None:
                             continue
                         opts = []

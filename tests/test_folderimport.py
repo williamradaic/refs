@@ -46,8 +46,8 @@ def test_a_large_folder_comes_in_parts(old):
 
 
 def test_private_folders_and_links_are_left_out(old, tmp_path, monkeypatch):
-    monkeypatch.setitem(config.DEFAULTS, "roots", ["papers-dump"])
-    root = config.load().dropbox_root
+    monkeypatch.setitem(config.DEFAULTS, "other_folders", [])
+    root = config.load().base
     for rel in ("phd/referee/report.pdf", "phd/admission/visit.pdf", "phd/ok/x.pdf", "phd/ok/admin/y.pdf", "papers-dump/z.pdf"):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         make_pdf(root / rel, [PAPER[0] + rel, *PAPER[1:]])

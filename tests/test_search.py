@@ -24,7 +24,7 @@ REFEREE = "phd/referee/econometrica-2026/submission.pdf"
 def lib(tmp_path, monkeypatch):
     """A fake Dropbox with three read papers (and one confidential file), scanned."""
     root = tmp_path / "Dropbox"
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "none.toml"))
     (root / "papers-dump").mkdir(parents=True)

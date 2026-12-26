@@ -35,7 +35,8 @@ def pdf(path, text):
 def mac(tmp_path, monkeypatch):
     root = tmp_path / "Dropbox"
     (root / "Papers").mkdir(parents=True)
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    (root / "papers-dump").mkdir()
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "support" / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -55,7 +56,7 @@ def mac(tmp_path, monkeypatch):
 
 
 def setup(mac, auto="all"):
-    (mac.tmp / "config.toml").write_text(f'roots = ["Papers"]\nauto_process = "{auto}"\n')
+    (mac.tmp / "config.toml").write_text(f'library = "papers-dump"\nother_folders = ["Papers"]\nauto_process = "{auto}"\n')
     return config.load()
 
 
@@ -224,7 +225,7 @@ def test_reread_without_a_key_keeps_what_claude_read(mac):
 def test_the_main_list_ends_with_what_is_not_identified(mac):
     pdf(mac.root / "Papers/a.pdf", PAPER)
     pdf(mac.root / "Papers/my-draft.pdf", f"Draft\n{FILLER}")
-    cfg = setup(mac, auto="dump")
+    cfg = setup(mac, auto="library")
     watcher = Watcher(cfg, notifier=None)
     watcher.run_pass()                                           # "only new papers": nothing identified
     client = TestClient(create_app())
@@ -323,7 +324,7 @@ def test_a_paper_is_identified_and_named_though_the_search_model_fails(mac, caps
         raise AttributeError("no such method")
     from refs import embed
     embed.set_encoder(broken)
-    (mac.tmp / "config.toml").write_text('roots = ["Papers"]\ndump = "Papers"\n')
+    (mac.tmp / "config.toml").write_text('library = "Papers"\n')
     pdf(mac.root / "Papers" / "added-26245e9b.pdf", PAPER)
     assert cli.main(["add", str(mac.root / "Papers" / "added-26245e9b.pdf")]) == 0, capsys.readouterr().out
     assert not list(mac.root.rglob("added-*.pdf"))
@@ -368,19 +369,18 @@ def test_nothing_is_written_before_setup(mac):
     watcher.exporter = Exporter(watcher.cfg)
     watcher.run_pass()
     assert not watcher.exporter.run_once(force=True)
-    assert [p.name for p in mac.root.iterdir()] == ["Papers"]
+    assert [p.name for p in mac.root.rglob("*") if p.is_file()] == []
     watcher.reconfigure(setup(mac))
-    assert watcher.exporter.run_once(force=True) and (mac.root / ".refs/library.bib").exists()
+    assert watcher.exporter.run_once(force=True) and (mac.root / "papers-dump/.refs/library.bib").exists()
 
 
-def test_a_private_folder_is_relative_to_the_library_just_chosen(mac, monkeypatch):
+def test_a_folder_is_chosen_from_anywhere(mac, monkeypatch):
     other = mac.tmp / "Other"
     (other / "referee").mkdir(parents=True)
     monkeypatch.setattr("refs.settings.choose_folder", lambda prompt, start=None: other / "referee")
     client = TestClient(create_app())
     ask = {"prompt": "x", "kind": "folders"}
-    assert client.post("/api/settings/folder", headers=H, json=ask).json()["path"] is None
-    assert client.post("/api/settings/folder", headers=H, json={**ask, "library": str(other)}).json() == {"path": "referee"}
+    assert client.post("/api/settings/folder", headers=H, json=ask).json()["path"] == str((other / "referee").resolve())
 
 
 # --- only the paper's own DOI ----------------------------------------------------------
@@ -508,7 +508,7 @@ def test_typed_details_are_yours_not_a_registrys(mac):
 
 def test_nothing_of_a_private_pdf_is_sent_to_a_registry(mac, monkeypatch):
     pdf(mac.root / "Papers/secret/report.pdf", PAPER)
-    (mac.tmp / "config.toml").write_text('roots = ["Papers"]\nno_llm = ["Papers/secret"]\nauto_process = "none"\n')
+    (mac.tmp / "config.toml").write_text('library = "papers-dump"\nother_folders = ["Papers"]\nno_llm = ["Papers/secret"]\nauto_process = "none"\n')
     watcher = Watcher(config.load(), notifier=None)
     watcher.run_pass()
     mac.asked.clear()
@@ -524,10 +524,11 @@ def test_loose_pdfs_in_the_library_folder_are_a_library(mac, monkeypatch):
     pdf(root / "a.pdf", PAPER)
     pdf(root / "io" / "b.pdf", PAPER + "2")
     pdf(root / ".hidden" / "c.pdf", PAPER + "3")
-    (mac.tmp / "config.toml").write_text('roots = ["."]\nauto_process = "none"\n')
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    (mac.tmp / "config.toml").write_text('library = "papers-dump"\nother_folders = ["."]\nauto_process = "none"\n')
+    (root / "papers-dump").mkdir()
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     cfg = config.load()
-    assert cfg.is_watched("a.pdf") and cfg.is_watched("io") and not cfg.is_watched("../x.pdf")
+    assert cfg.is_watched("a.pdf") and cfg.is_watched("io") and not cfg.is_watched("~/x.pdf")
     with index.connect(cfg) as conn:
         assert sorted(scan.scan(cfg, conn).added) == ["a.pdf", "io/b.pdf"]
     tree = onboarding.survey(root.resolve())["tree"]
@@ -536,11 +537,11 @@ def test_loose_pdfs_in_the_library_folder_are_a_library(mac, monkeypatch):
 
 def test_a_refused_library_folder_forgets_nothing(mac, refuse):
     pdf(mac.root / "a.pdf", PAPER)
-    (mac.tmp / "config.toml").write_text('roots = ["."]\nauto_process = "none"\n')
+    (mac.tmp / "config.toml").write_text('library = "papers-dump"\nother_folders = ["."]\nauto_process = "none"\n')
     cfg = config.load()
     with index.connect(cfg) as conn:
         scan.scan(cfg, conn)
-        refuse.add(str(cfg.dropbox_root))
+        refuse.add(str(cfg.base))
         assert scan.scan(cfg, conn).blocked
         assert conn.execute("SELECT COUNT(*) FROM paths").fetchone()[0] == 1
 

@@ -60,8 +60,8 @@ def test_ris():
 def lib(tmp_path, monkeypatch):
     root = tmp_path / "Dropbox"
     (root / "Papers").mkdir(parents=True)
-    (tmp_path / "config.toml").write_text('roots = ["Papers", "Old"]\ndump = "Papers"\nno_llm = ["Private"]\n')
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    (tmp_path / "config.toml").write_text('library = "Papers"\nother_folders = ["Old"]\nno_llm = ["Private"]\n')
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
     monkeypatch.setattr(keys, "get_api_key", lambda *_: None)
@@ -170,7 +170,7 @@ def test_only_whole_pdfs_outside_private_folders(lib, tmp_path):
     (tmp_path / "half.pdf").write_bytes(b"%PDF-1.4 cut")
     find = bibfiles.Finder(lib).find
     assert find(str(secret)) is None and find(str(tmp_path / "link.pdf")) is None
-    assert bibfiles.Finder(lib, str(lib.dropbox_root)).find("report.pdf") is None
+    assert bibfiles.Finder(lib, str(lib.base)).find("report.pdf") is None
     with TestClient(create_app(watch=False), base_url="http://localhost") as page:
         imported(page, entry("nevo", "Measuring Market Power", "Nevo, Aviv"))
     [work] = works.load_all(lib)

@@ -24,8 +24,8 @@ def lib(tmp_path, monkeypatch):
     (root / "Papers").mkdir(parents=True)
     vault = tmp_path / "vault"
     (vault / ".obsidian").mkdir(parents=True)
-    (tmp_path / "config.toml").write_text(f'roots = ["Papers"]\ndump = "Papers"\nobsidian_vault = "{vault}"\n')
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    (tmp_path / "config.toml").write_text(f'library = "Papers"\nobsidian_vault = "{vault}"\n')
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
     monkeypatch.setattr(keys, "get_api_key", lambda *_: None)
@@ -267,7 +267,7 @@ def test_a_failed_check_for_published_versions_keeps_what_was_found(lib, web):
 
 
 def test_lookups_put_off_are_settled_later(lib, web):
-    (lib.dropbox_root / "Papers" / "a.pdf").write_bytes(b"%PDF-1.4")
+    (lib.base / "Papers" / "a.pdf").write_bytes(b"%PDF-1.4")
     from refs import llm, scan
     with index.connect(lib) as conn:
         scan.scan(lib, conn)
@@ -294,7 +294,7 @@ def test_lookups_put_off_are_settled_later(lib, web):
 
 def test_a_confidential_pdf_offline_does_not_stop_the_pass(lib, web):
     web.answer = offline
-    (lib.dropbox_root / "Papers" / "w12345.pdf").write_bytes(pdfs.make(["A manuscript to referee"]))
+    (lib.base / "Papers" / "w12345.pdf").write_bytes(pdfs.make(["A manuscript to referee"]))
     private = dataclasses.replace(lib, no_llm=["Papers"])
     read = pipeline.process_file(private, None, "h", "Papers/w12345.pdf")
     assert read["status"] == "confidential" and "could not reach Crossref" in read["issues"][0]

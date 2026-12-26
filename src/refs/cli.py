@@ -2,7 +2,7 @@
 
     refs init                 set refs up (the first-run questions; the web page asks them too)
     refs doctor               check that everything is in order
-    refs scan                 bring the index in line with Dropbox
+    refs scan                 bring the index in line with your folders
     refs status               what the library holds
     refs find blp             search; add filters like #bets kind:paper
     refs ask "IO paper on ice cream"   let the AI rank the candidates (about $0.0005)
@@ -27,7 +27,7 @@ import sys
 from contextlib import closing
 from pathlib import PurePosixPath
 
-from . import __version__, config, index, providers, query, records, storage
+from . import __version__, config, fulltext, index, providers, query, records, storage
 from . import scan as scanner
 
 
@@ -81,11 +81,16 @@ def cmd_scan(args: argparse.Namespace) -> int:
             if done == total:
                 print(file=sys.stderr)
 
+    def inside(done: int, total: int) -> None:
+        if sys.stderr.isatty() and (done % 5 == 0 or done == total):
+            print(f"\r  reading the text of {done:,}/{total:,} PDFs", end="" if done < total else "\n", file=sys.stderr)
+
     with closing(index.connect(cfg)) as conn:
         report = scanner.scan(cfg, conn, progress)
+        texts = fulltext.refresh(cfg, conn, progress=inside)
 
     if args.json:
-        print(json.dumps(report.__dict__, indent=2))
+        print(json.dumps({**report.__dict__, "texts_read": texts}, indent=2))
         return 0
 
     print(f"Scanned {_plural(report.seen, 'PDF')} in {report.seconds:.1f}s "
@@ -114,6 +119,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print("Nothing changed.")
     if report.embedded:
         print(f"Semantic search: embedded {_plural(report.embedded, 'new or changed text')}.")
+    if texts:
+        print(f"Search inside PDFs: read the text of {_plural(texts, 'PDF')}.")
     if report.embed_error:
         print(f"Semantic search not updated ({report.embed_error}); keyword search is unaffected.",
               file=sys.stderr)
@@ -125,10 +132,9 @@ def cmd_status(args: argparse.Namespace) -> int:
     with closing(index.connect(cfg)) as conn:
         one = lambda sql: conn.execute(sql).fetchone()[0]   # noqa: E731  (tiny helper)
         data = {
-            "dropbox_root": str(cfg.dropbox_root),
-            "roots": cfg.roots,
-            "dump": cfg.dump,                       # the quick-add folder
-            "never_sent_to_ai": cfg.no_llm,         # confidential folders (no_llm)
+            "library": str(cfg.absolute(cfg.library)),
+            "other_folders": [str(cfg.absolute(f)) for f in cfg.other_folders],
+            "never_sent_to_ai": [str(cfg.absolute(f)) for f in cfg.no_llm],     # confidential
             "index": str(cfg.index_db),
             "last_scan": (conn.execute("SELECT value FROM meta WHERE key='last_scan'").fetchone() or [None])[0],
             "locations": one("SELECT COUNT(*) FROM paths"),
@@ -156,13 +162,14 @@ def cmd_status(args: argparse.Namespace) -> int:
     if data["last_scan"] is None:
         print("The index is empty. Run `refs scan` first.")
         return 0
-    print(f"Library at  {data['dropbox_root']}")
-    print(f"Scanning    {', '.join(data['roots'])}")
-    print(f"Quick-add   {data['dump']}")
+    names = lambda folders: ", ".join(config.short_home(f) for f in folders)   # noqa: E731
+    print(f"Library at  {names([data['library']])}")
+    if data["other_folders"]:
+        print(f"Also in     {names(data['other_folders'])}")
     if data["never_sent_to_ai"]:
-        print(f"Private     {', '.join(data['never_sent_to_ai'])} (never sent to an AI)")
+        print(f"Private     {names(data['never_sent_to_ai'])} (never sent to an AI)")
     print(f"Last scan   {data['last_scan']}")
-    print(f"Library     {_plural(data['files'], 'distinct file')} in "
+    print(f"Holds       {_plural(data['files'], 'distinct file')} in "
           f"{_plural(data['locations'], 'location')} "
           f"({data['duplicated_files']:,} stored in more than one place)")
     print("\nBy kind")
@@ -195,24 +202,25 @@ def cmd_find(args: argparse.Namespace) -> int:
         try:
             if mode == "off" or not terms:
                 # Avoid importing anthropic/pydantic for local & --json queries.
-                found = index.search(conn, terms, filters, limit=None, semantic=True)
+                found = index.search(conn, terms, filters, limit=None, semantic=True, inside=True)
                 message = ""
             else:
                 from . import ask
-                outcome = ask.search(cfg, conn, terms, filters, mode=mode)
+                outcome = ask.search(cfg, conn, terms, filters, mode=mode, inside=True)
                 found, message = outcome.results, outcome.message
         except ValueError as error:
             print(f"refs: {error}. Filters: #project, area, in, "
                   "kind, year, author, status, tag, read, queued, has.", file=sys.stderr)
             return 2
-    if not {"kind", "status"} & set(filters):       # what was read and is no paper: only when asked for
-        found = [i for i in found if i["work_id"] or i["status"] != "classified"]
+        if not {"kind", "status"} & set(filters):   # what was read and is no paper: only when asked for
+            found = [i for i in found if i["work_id"] or i["status"] != "classified"]
+        found, _ = fulltext.show(conn, terms, found, economics=conn.economics)
     results = found if args.all else found[:args.limit]
 
     if args.json:
         # Absolute paths included so a script can open the file directly.
         for item in results:
-            for loc in [*item["locations"], *item["appendices"]]:
+            for loc in filter(None, [*item["locations"], *item["appendices"], item.get("passage")]):
                 loc["absolute_path"] = str(cfg.absolute(loc["path"]))
         print(json.dumps(results, indent=2, ensure_ascii=False))
         if message:
@@ -233,6 +241,9 @@ def cmd_find(args: argparse.Namespace) -> int:
         print(f"{_headline(item)}   [{label}]" + (f"  @{item['citekey']}" if item["citekey"] else ""))
         if item.get("why"):
             print(f"    ✦ {item['why']}")
+        if said := item.get("passage"):
+            place = f"{said['appendix']}, p. {said['page']}" if said["appendix"] else f"p. {said['page']}"
+            print(f"    inside, {place}: “{''.join(said['parts'])}”")
         if item["venue"] or item["tags"]:
             print("    " + " · ".join(filter(None, [item["venue"], ", ".join(item["tags"][:6])])))
         for loc in item["locations"]:
@@ -499,7 +510,7 @@ def _new_collection(cfg, args: argparse.Namespace) -> int:
         return 2
     folder = args.folder
     if args.make_folder and not folder:
-        print("Say which folder to make with --folder (relative to the library folder).", file=sys.stderr)
+        print("Say which folder to make with --folder, like ~/Dropbox/bets.", file=sys.stderr)
         return 2
     if args.shared and not folder:
         print("A shared project needs its shared folder: --folder 'Shared with Jane/<name>'.",
@@ -793,7 +804,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
 
 def cmd_add(args: argparse.Namespace) -> int:
-    """Quick add: a link, identifier or local PDF goes into the dump and the library."""
+    """Quick add: a link, identifier or local PDF goes into the library folder and the index."""
     from pathlib import Path
 
     from . import capture, ingest, resolve, works
@@ -801,18 +812,18 @@ def cmd_add(args: argparse.Namespace) -> int:
     cfg = config.load()
     if args.appendix_of:
         return _add_appendix(cfg, args)
-    dump = cfg.absolute(cfg.dump)
+    folder = cfg.absolute(cfg.library)
     thing, source_url, target = args.thing, args.source_url, None
     # What the browser read off the page (the bookmarklet), if anything: the
     # page's DOI, which also helps identify a PDF that does not print one.
     hint_ids = capture.hinted(capture.Target(), doi=args.doi).ids
 
-    # 1. Get a PDF into the dump: copy a local file, or download an open copy.
+    # 1. Get a PDF into the library folder: copy a local file, or download an open copy.
     local = Path(thing).expanduser()
     if local.is_file() and local.suffix.lower() == ".pdf":
-        path = dump / local.name
-        if local.resolve().is_relative_to(cfg.dropbox_root):
-            path = local.resolve()                       # already in Dropbox: use it where it is
+        path = folder / local.name
+        if cfg.is_watched(cfg.relative(local.resolve())):
+            path = local.resolve()                       # refs sees it already: use it where it is
         elif not path.exists():
             storage.copy_file(local, path)
     else:
@@ -821,9 +832,9 @@ def cmd_add(args: argparse.Namespace) -> int:
         target = capture.hinted(capture.parse(thing), doi=args.doi, pdf_url=args.pdf_url)
         target = capture.discover(target, fetch_page=not args.no_page)
         source_url = source_url or target.page_url or target.pdf_url
-        path = capture.download_first(target.pdf_urls, dump)
+        path = capture.download_first(target.pdf_urls, folder)
         if path is None and (doi := target.ids.get("doi")):
-            path = capture.download_first(capture.open_copies(doi), dump)
+            path = capture.download_first(capture.open_copies(doi), folder)
         hint_ids = {**target.ids, **hint_ids}
 
     with closing(index.connect(cfg)) as conn:
@@ -836,7 +847,7 @@ def cmd_add(args: argparse.Namespace) -> int:
                 return 1
             if record is None:
                 print("Could not identify a paper or find an open PDF from that. "
-                      f"Download the PDF yourself and save it into {cfg.dump}.")
+                      f"Download the PDF yourself and save it into {config.short_home(folder)}.")
                 return 1
             work = works.create_stub(cfg, record.to_dict(), source_url)
             if args.queue:
@@ -849,13 +860,13 @@ def cmd_add(args: argparse.Namespace) -> int:
             _collect_on_add(cfg, conn, work, args.to)
             print(f"Saved without a PDF (no open copy found): {record.title} ({record.year})"
                   + ("  [queued]" if args.queue else ""))
-            print(f"  @{work['citekey']} . Save the PDF into {cfg.dump} and it will attach itself.")
+            print(f"  @{work['citekey']} . Save the PDF into {config.short_home(folder)} and it will attach itself.")
             return 0
 
         # 3. Index the new file, then read it, file it under its work and, inside
-        #    the dump, rename it (ingest.py; the folder watcher runs the same steps).
+        #    the library folder, rename it (ingest.py; the folder watcher runs the same steps).
         #    The lock keeps the watcher from reading the same new file in parallel.
-        rel = str(path.relative_to(cfg.dropbox_root))
+        rel = cfg.relative(path)
         with ingest.exclusive(cfg):
             scanner.scan(cfg, conn)
             row = conn.execute("SELECT hash FROM paths WHERE path=?", (rel,)).fetchone()
@@ -897,7 +908,7 @@ def _add_appendix(cfg, args: argparse.Namespace) -> int:
 
     from . import appendices, capture, ingest
 
-    dump = cfg.absolute(cfg.dump)
+    folder = cfg.absolute(cfg.library)
     with closing(index.connect(cfg)) as conn:
         paper = _paper_for(cfg, conn, args.appendix_of)
         if paper is None:
@@ -906,23 +917,23 @@ def _add_appendix(cfg, args: argparse.Namespace) -> int:
         local = Path(args.thing).expanduser()
         if local.is_file() and local.suffix.lower() == ".pdf":
             path = local.resolve()
-            if not path.is_relative_to(cfg.dropbox_root):
-                dump.mkdir(parents=True, exist_ok=True)
-                path, number = dump / local.name, 2
+            if not cfg.is_watched(cfg.relative(path)):
+                folder.mkdir(parents=True, exist_ok=True)
+                path, number = folder / local.name, 2
                 while path.exists():                       # never overwrite another file
-                    path = dump / f"{local.stem}-{number}.pdf"
+                    path = folder / f"{local.stem}-{number}.pdf"
                     number += 1
                 storage.copy_file(local, path)
         elif args.thing.lower().startswith(("http://", "https://")):
             # Only the link itself: the page around it leads to the paper's PDF.
-            path = capture.download(args.thing, dump)
+            path = capture.download(args.thing, folder)
             if path is None:
                 print("That link did not give a PDF. Download the appendix yourself and add the file.")
                 return 1
         else:
             print("An appendix is added from a PDF file or a direct link to one.")
             return 1
-        rel = str(path.relative_to(cfg.dropbox_root))
+        rel = cfg.relative(path)
         with ingest.exclusive(cfg):
             scanner.scan(cfg, conn)
             row = conn.execute("SELECT hash FROM paths WHERE path=?", (rel,)).fetchone()
@@ -955,8 +966,8 @@ def cmd_appendix(args: argparse.Namespace) -> int:
         if wanted:
             rel = wanted
             full = Path(wanted).expanduser()
-            if full.is_file() and full.resolve().is_relative_to(cfg.dropbox_root):
-                rel = str(full.resolve().relative_to(cfg.dropbox_root))
+            if full.is_file():
+                rel = cfg.relative(full.resolve())
             row = conn.execute("SELECT hash FROM paths WHERE path=?", (rel,)).fetchone()
             if row is None:
                 print(f"refs does not know the file {wanted}.", file=sys.stderr)
@@ -1249,7 +1260,7 @@ def cmd_rename(args: argparse.Namespace) -> int:
 
         terms, filters = _split_query(args.query)
         if not terms and not filters:
-            print("Say which files, e.g. `refs rename in:dump`.", file=sys.stderr)
+            print("Say which files, e.g. `refs rename in:library`.", file=sys.stderr)
             return 2
         all_works = works.load_all_readonly(cfg)
         items = index.search(conn, terms, filters, limit=None)
@@ -1332,6 +1343,7 @@ def cmd_service(args: argparse.Namespace) -> int:
 def cmd_init(args: argparse.Namespace) -> int:
     """Set refs up in the terminal: the questions of the first-run page."""
     import getpass
+    import os
     from pathlib import Path
 
     from . import keys, onboarding, service, settings, subjects, zotero
@@ -1357,52 +1369,62 @@ def cmd_init(args: argparse.Namespace) -> int:
     print("Set up refs. Enter takes the [default]; Ctrl-C stops without saving anything.\n")
     try:
         # 1. The library folder.
-        libraries = onboarding.library_candidates()
-        if cfg.dropbox_root != Path.home().resolve() and all(l["path"] != str(cfg.dropbox_root) for l in libraries):
-            libraries.insert(0, {"label": "set now", "path": str(cfg.dropbox_root)})
-        print("Where do you keep your papers? (the library folder)")
-        for i, lib in enumerate(libraries, 1):
-            print(f"  {i}. {lib['label']:<13} {lib['path']}")
-        library = pick(ask("Number, or a path", "1"), [lib["path"] for lib in libraries])[0]
-        library = str(Path(library).expanduser().resolve())
+        places = onboarding.places()
+        if cfg.base != Path.home().resolve() and all(p["path"] != str(cfg.base) for p in places):
+            places.insert(0, {"label": cfg.base.name, "path": str(cfg.base)})
+        print("Which folder should hold your papers? The papers you add are saved in it, and refs gives the PDFs in it")
+        print("tidy names. In Dropbox or iCloud Drive, it is also on your other devices.")
+        for i, p in enumerate(places, 1):
+            print(f"  {i}. New folder in {p['label']:<13} {p['path']}/{config.LIBRARY_NAME}")
+        answer = ask("Number, or a path", "1" if places else f"~/{config.LIBRARY_NAME}")
+        # Not pick(): one path, which can have spaces in it.
+        library = Path(places[int(answer) - 1]["path"]) / config.LIBRARY_NAME \
+            if answer.isdigit() and 0 < int(answer) <= len(places) else Path(answer).expanduser().resolve()
+        if library in onboarding.shared_places():
+            library = library / config.LIBRARY_NAME
 
-        # 2. The folders with papers.
+        # 2. The other folders with papers: in the Dropbox (say) that holds it, or anywhere.
+        place = max((Path(p["path"]) for p in places if library.is_relative_to(p["path"])),
+                    key=lambda path: len(path.parts), default=library)
+        def paths(answer: str) -> list[str]:
+            """Folders, with commas between them, in full."""
+            return [str((place / Path(text.strip()).expanduser()).resolve()) for text in answer.split(",") if text.strip()]
+
         print("\nCounting PDFs …")
-        found = onboarding.survey(Path(library))
+        found = onboarding.survey(place)
         if found["blocked"]:
             print("Could not be read, so their PDFs are not counted:")
             for b in found["blocked"][:10]:
-                print(f"  {b['path'] or library}  ({b['why']})")
+                print(f"  {b['path'] or place}  ({b['why']})")
             print("If System Settings > Privacy & Security > Files and Folders lists your terminal app, "
                   "allow the folder there, then run `refs init` again.")
-        top = sorted((c for c in found["tree"]["children"] if c["pdfs"]), key=lambda c: -c["pdfs"])
-        if not top:
-            print("  no PDFs found in there")
+        own = str(library.relative_to(place))
+        if held := onboarding.pdfs_in(found["tree"], [own]):
+            print(f"{library} has {held:,} PDFs already. refs renames them once they are identified. To keep the names")
+            print("you gave, stop here (Ctrl-C), start again with a new folder, and list this one as another folder.")
+        top = [] if own == "." else sorted((c for c in found["tree"]["children"] if c["pdfs"] and c["path"] != own),
+                                           key=lambda c: -c["pdfs"])
+        loose = 0 if own == "." else found["tree"]["pdfs"] - sum(c["pdfs"] for c in found["tree"]["children"])
         for i, c in enumerate(top, 1):
             print(f"  {i:>2}. {c['pdfs']:>7,}  {c['name']}")
-        loose = found["tree"]["pdfs"] - sum(c["pdfs"] for c in found["tree"]["children"])
         if loose:
-            print(f"   *. {found['tree']['pdfs']:>7,}  everything in it, with {loose:,} PDFs that are in no folder")
-        print("   0.       0  none: start with an empty library")
-        # With one place to look, or none, Enter is the answer to give.
-        usual = "" if len(top) > 1 or (top and loose) else "1" if top else "*" if loose else "0"
-        roots: list[str] = []
-        empty = False
-        while not roots and not empty:
-            answer = ask("Which hold papers? Numbers like `1 3`, or paths inside the library", usual)
-            empty = answer == "0"
-            roots = [] if empty else [config.WHOLE] if answer in {"*", config.WHOLE} \
-                else pick(answer, [c["path"] for c in top])
+            print(f"   *. {found['tree']['pdfs']:>7,}  everything in {place}, with {loose:,} PDFs that are in no folder")
+        print("If you keep papers in other folders too, refs can list them from where they are.")
+        answer = ask(f"Other folders ({'numbers like `1 3`, or ' if top else ''}paths with commas between them; "
+                     "Enter for none)")
+        others = [str(place)] if answer in {"*", config.WHOLE} else []
+        if not others:
+            numbers = answer.replace(",", " ").split()
+            if numbers and all(n.isdigit() and 0 < int(n) <= len(top) for n in numbers):
+                others = [str(place / top[int(n) - 1]["path"]) for n in numbers]
+            else:
+                others = paths(answer)
+        inside = [os.path.relpath(f, place) for f in [str(library), *others]]
 
-        # 3. The quick-add folder.
-        print("\nPapers you add in refs are saved in the quick-add folder (created if new).")
-        dump = ask("Quick-add folder", cfg.dump).strip("/")
-        roots = roots or [dump]
-
-        # 4. Private folders: suggestions from folder names, then any others.
+        # 3. Private folders: suggestions from folder names, then any others.
         exclude: list[str] = []
         no_llm: list[str] = []
-        offered = [s for s in found["suggestions"] if onboarding._under(s["path"], roots)]
+        offered = [s for s in found["suggestions"] if any(config.inside(s["path"], f) for f in inside)]
         if offered:
             print("\nFolders whose names suggest they are private:")
             for i, s in enumerate(offered, 1):
@@ -1412,11 +1434,12 @@ def cmd_init(args: argparse.Namespace) -> int:
             answer = ask("Which to use (numbers; `none` for none)", ticked or "none")
             for path in pick("" if answer == "none" else answer, [s["path"] for s in offered]):
                 kind = next((s["kind"] for s in offered if s["path"] == path), "exclude")
-                (no_llm if kind == "no_llm" else exclude).append(path)
-        exclude += pick(ask("Other folders to leave out entirely (paths, or Enter)"), [])
-        no_llm += pick(ask("Other folders to keep from the AI (paths, or Enter)"), [])
+                (no_llm if kind == "no_llm" else exclude).append(str(place / path))
 
-        # 5. The folder for reading notes.
+        exclude += paths(ask("Other folders to leave out entirely (paths, or Enter)"))
+        no_llm += paths(ask("Other folders to keep from the AI (paths, or Enter)"))
+
+        # 4. The folder for reading notes.
         places = [f"{v}/{settings.NOTES_IN_VAULT}" for v in settings.obsidian_vaults()]
         in_vaults = len(places)
         places.append(f"{library}/{onboarding.NOTES_FOLDER}")
@@ -1428,7 +1451,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         notes_folder = "" if answer == "none" else places[int(answer) - 1] \
             if answer.isdigit() and 0 < int(answer) <= len(places) else answer
 
-        # 6. A Zotero library, once.
+        # 5. A Zotero library, once.
         bring = None
         if (folder := zotero.find()) is not None:
             try:
@@ -1442,10 +1465,10 @@ def cmd_init(args: argparse.Namespace) -> int:
                 print("refs can bring it in now, and only now. Zotero itself is not changed.")
                 if ask("Bring it in? [Y/n]", "y").lower().startswith("y"):
                     bring = {"copy_pdfs": holds["pdfs"] > 0 and ask(
-                        f"Copy PDFs that are only in Zotero into {dump}? (up to {holds['bytes'] / 1e6:,.0f} MB) [Y/n]",
+                        f"Copy PDFs that are only in Zotero into {library}? (up to {holds['bytes'] / 1e6:,.0f} MB) [Y/n]",
                         "y").lower().startswith("y")}
 
-        # 7. The API key and what to read.
+        # 6. The API key and what to read.
         print("\nTo tell what each PDF is, refs sends the text of its first three pages (an image of")
         print("page one for scans) to an AI service, then checks Crossref and OpenAlex. Never file")
         print("names, notes or private folders. It runs on your own API key for the service.")
@@ -1477,20 +1500,20 @@ def cmd_init(args: argparse.Namespace) -> int:
         answer = ask("Which subject?", str(names.index(now) + 1) if now else "keep my own lists")
         subject = subjects.SUBJECTS[int(answer) - 1] if answer.isdigit() and 0 < int(answer) <= len(names) \
             else next((s for s in subjects.SUBJECTS if s.name.lower() == answer.lower()), None)
-        n = onboarding.pdfs_in(found["tree"], roots, exclude) + (holds["pdfs"] if bring and bring["copy_pdfs"] else 0)
+        n = onboarding.pdfs_in(found["tree"], inside, [os.path.relpath(f, place) for f in exclude]) + (holds["pdfs"] if bring and bring["copy_pdfs"] else 0)
         cost = onboarding.estimate(n, choice.per_pdf)
         if settings.api_key_status(cfg) == "missing":
-            answer = ask(f"Look up [a]ll {n:,} PDFs now (free), only papers [d]umped from now on, "
+            answer = ask(f"Look up [a]ll {n:,} PDFs now (free), only papers you a[d]d from now on, "
                          "or [n]othing", "a").lower()[:1]
         else:
-            answer = ask(f"Read [a]ll {n:,} PDFs now (about ${cost['dollars']:.2f}), only papers [d]umped "
+            answer = ask(f"Read [a]ll {n:,} PDFs now (about ${cost['dollars']:.2f}), only papers you a[d]d "
                          "from now on, or [n]othing", "d").lower()[:1]
-        auto = {"a": "all", "n": "none"}.get(answer, "dump")
+        auto = {"a": "all", "n": "none"}.get(answer, "library")
     except (KeyboardInterrupt, EOFError):
         print("\nStopped; nothing was saved.")
         return 1
 
-    changes = {"dropbox_root": library, "roots": roots, "dump": dump, "exclude_paths": exclude,
+    changes = {"library": str(library), "other_folders": others, "exclude_paths": exclude,
                "no_llm": no_llm, "notes_folder": notes_folder, "auto_process": auto,
                "ai_provider": choice.provider.id}
     if subject and subject.name != now:
@@ -1514,10 +1537,9 @@ def cmd_init(args: argparse.Namespace) -> int:
                 f"The import failed: {zotero.status(saved)['error']}. Run `refs init --again` to try once more."]:
             print(f"  {line}")
 
-    # 8. Running in the background: a running refs must restart to see the new settings.
+    # 7. Running in the background: a running refs must restart to see the new settings.
     # The login service reads the default settings file only; with another one
     # (REFS_CONFIG), it is left alone.
-    import os
     if os.environ.get("REFS_CONFIG"):
         print("These settings are not the default file, so the background service was left alone.")
     elif service.is_loaded():
@@ -1630,11 +1652,11 @@ def _project_arguments(p: argparse.ArgumentParser) -> None:
                    help="add/remove: NAME SEARCH...; rename: OLD NEW; new/delete: NAME")
     p.add_argument("--all", action="store_true", help="add/remove every match, not only the best")
     p.add_argument("--json", action="store_true")
-    p.add_argument("--folder", help="its folder, relative to the library folder")
+    p.add_argument("--folder", help="its folder, like ~/Dropbox/bets")
     p.add_argument("--make-folder", action="store_true",
                    help="create the folder")
     p.add_argument("--shared", action="store_true", help="the folder is shared with coauthors")
-    p.add_argument("--bib", help="the project's .bib file (~/... on this Mac, or inside Dropbox)")
+    p.add_argument("--bib", help="the project's .bib file (~/...)")
     p.add_argument("--update-bib", action=argparse.BooleanOptionalAction, default=None,
                    help="keep that .bib file up to date: new papers are added, and entries refs wrote follow their record")
     p.add_argument("--icon", help="its icon on the page, e.g. house, coins, scales")
@@ -1658,11 +1680,11 @@ _WITHOUT_LIBRARY = {"serve", "watch", "service", "setup-key", "doctor", "uninsta
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="refs", description="A folder-aware reference manager on top of Dropbox.")
+        prog="refs", description="A folder-aware reference manager.")
     parser.add_argument("--version", action="version", version=f"refs {__version__}")
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
-    p = sub.add_parser("scan", help="bring the index in line with Dropbox")
+    p = sub.add_parser("scan", help="bring the index in line with your folders")
     p.add_argument("-v", "--verbose", action="store_true", help="list every change")
     p.add_argument("--json", action="store_true")
     p.set_defaults(run=cmd_scan)
@@ -1806,7 +1828,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--port", type=int, default=8377)
     p.add_argument("--open", action="store_true", help="open it in the browser")
     p.add_argument("--no-watch", action="store_true",
-                   help="do not follow Dropbox for new and changed PDFs")
+                   help="do not follow your folders for new and changed PDFs")
     p.add_argument("--with-parent", action="store_true", help=argparse.SUPPRESS)      # the desktop app's
     p.set_defaults(run=cmd_serve)
 
@@ -1860,7 +1882,7 @@ def main(argv: list[str] | None = None) -> int:
         from . import safety
         cfg = config.load()
         if not config.not_set_up(cfg) and safety.library_missing(cfg):
-            print(f"The library folder is not there: {config.short_home(cfg.dropbox_root)}. If it is on a disk, connect it. "
+            print(f"The library folder is not there: {config.short_home(cfg.absolute(cfg.library))}. If it is on a disk, connect it. "
                   "If you moved or renamed it, choose where it is now (`refs init --again`, or the settings page). "
                   "Nothing was changed.", file=sys.stderr)
             return 1

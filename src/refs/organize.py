@@ -17,7 +17,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from . import index, records, rename
+from . import config, index, records, rename
 from .config import Config
 
 
@@ -138,21 +138,23 @@ def _folder_allowed(cfg: Config, folder: str) -> str | None:
 
 
 def make_folder(cfg: Config, folder: str, *, anywhere: bool = False) -> str:
-    """Create `folder` (library-relative), with any missing folders above it,
+    """Create `folder` (a stored path, config.py), with any missing folders above it,
     for a project. Returns the cleaned path.
 
     Only inside the watched folders, never in a managed folder (overleaf, Git
     repositories, ...) or refs' own. Names that start with "." or contain ".."
-    are refused, so nothing can point outside the library.
+    are refused, so nothing can point elsewhere.
     `anywhere` lifts the first limit for a shared project's folder, which
     is watched because it is shared.
     """
-    parts = [p.strip() for p in folder.strip().strip("/").split("/")]
+    folder = config.stored(folder.strip(), cfg.base)
+    top = next((start for start in config.OUTSIDE if folder.startswith(start)), "")
+    parts = [p.strip() for p in folder.removeprefix(top).split("/")]
     if not parts or any(not p or p.startswith(".") for p in parts):
         raise Refused("folder names cannot be empty or start with a dot")
     if any(ch in p for p in parts for ch in ("\\", ":", "\0")):
         raise Refused("folder names cannot contain \\, : or control characters")
-    clean = "/".join(parts)
+    clean = top + "/".join(parts)
     if not anywhere and (clean in cfg.watched or not cfg.is_watched(clean)):
         raise Refused("new folders go inside one of the watched folders")
     if reason := _folder_allowed(cfg, clean):
@@ -178,7 +180,7 @@ def copy_many(cfg: Config, conn: sqlite3.Connection, paths: list[str],
     unique_paths = list(dict.fromkeys(paths))
     if not unique_paths:
         return [], []
-    folder = folder.strip("/")
+    folder = folder.rstrip("/")
 
     # Validate destination folder once instead of per file.
     dest_err: str | None = None

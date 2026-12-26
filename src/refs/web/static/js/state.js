@@ -17,7 +17,7 @@ export const state = {
   marked: new Map(),  // rows selected for a batch action (⌘-click, ⇧-click, x): id → item.
   lastFiled: 0,       // how many files the last papers taken from coauthors copied (u undoes them)
   lastBatch: 0,       // how many renames the last "rename selected" did (for undo)
-  dump: "refs-library", // the library folder's name (config.toml `dump`), from the sidebar
+  library: "", // the library folder (config.toml `library`), from the sidebar
 };
 
 // Record status: squares (filled = confirmed by a registry, framed = by you,

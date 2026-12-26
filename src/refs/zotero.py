@@ -270,24 +270,23 @@ def locate_attachment(cfg: Config, zotero_dir: Path, attachment: dict, known_pat
 
     Linked files: matched by path. The stored path may come from another
     computer, so the part from a scanned folder's name onward is tried too
-    ("…/1-Papers Library/x.pdf" is looked for under the root that ends in
-    "1-Papers Library"). A linked file inside the library folder that refs does
+    ("…/1-Papers Library/x.pdf" is looked for under the watched folder called
+    "1-Papers Library"). A linked file beside the library folder that refs does
     not watch was left out on purpose, so it is not found.
     Everything else is looked up by content, so a copy anywhere in the library matches.
     """
     full = _on_disk(zotero_dir, attachment, base)
     if attachment["linked"]:
         if full is not None:
-            try:
-                rel = unicodedata.normalize("NFC", str(full.resolve().relative_to(cfg.dropbox_root)))
-            except ValueError:
-                pass
-            else:
-                return (known_paths[rel], full, True) if rel in known_paths else (None, None, False)
+            rel = cfg.relative(full.resolve())
+            if rel in known_paths:
+                return known_paths[rel], full, True
+            if config.inside(rel, config.WHOLE):
+                return None, None, False
         parts = Path(unicodedata.normalize("NFC", attachment["path"].removeprefix("attachments:"))).parts
-        for root in cfg.roots:
+        for root in [cfg.library, *cfg.other_folders]:
             whole = root == config.WHOLE
-            anchor = cfg.dropbox_root.name if whole else Path(root).name
+            anchor = cfg.absolute(root).name
             if anchor in parts:
                 rel = "/".join([*([] if whole else [root]), *parts[parts.index(anchor) + 1:]])
                 if rel in known_paths:
@@ -564,7 +563,7 @@ def summary_lines(summary: dict) -> list[str]:
 
     lines = [f"{n('references', 'reference', 'references')} from Zotero"
              + (f", {summary['joined']:,} of them joined to papers already here" if summary["joined"] else "") + "."]
-    pdfs = [text for key, text in (("copied", "copied into your quick-add folder"),
+    pdfs = [text for key, text in (("copied", "copied into your library folder"),
                                    ("linked", "already in your folders")) if summary[key]
             for text in [f"{summary[key]:,} {text}"]]
     if pdfs:

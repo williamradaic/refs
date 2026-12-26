@@ -9,11 +9,11 @@ It lives in refs' own folder in the library (`<state>/library.bib`, next to
 works/ and collections.json). The folder watcher (watch.py) rewrites it a few
 seconds after works or collections change, and checks once a minute for
 changes that arrived from another Mac. It is written only when its text
-changes, so Dropbox stays quiet.
+changes, so a syncing app stays quiet.
 
 The `file` field uses JabRef's format (`:path:PDF`, the one Zotero and
 Mendeley read too) with a path relative to the .bib file, so it holds on
-another Mac whose Dropbox is mounted elsewhere.
+another Mac whose folders are elsewhere.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import bib, collection, config, index, safety, works
+from . import bib, collection, config, index, library, safety, works
 
 if TYPE_CHECKING:
     import sqlite3
@@ -48,13 +48,16 @@ def _escape_jabref(text: str) -> str:
 
 
 def _library_copy(cfg: Config, locations: list[str]) -> str | None:
-    """The PDF the entry points to: the copy in the library (quick-add) folder
+    """The PDF the entry points to: the copy in the library folder
     if there is one, else the first by path."""
     if not locations:
         return None
-    dump = cfg.dump.strip("/") + "/"
-    ordered = sorted(locations)
-    return next((p for p in ordered if p.startswith(dump)), ordered[0])
+    return library.copy_of(cfg, locations) or min(locations)
+
+
+def _from_bib(cfg: Config, rel: str) -> str:
+    """The way to a PDF from the folder library.bib is in."""
+    return os.path.relpath(cfg.absolute(rel), path(cfg).parent)
 
 
 def render(cfg: Config, conn: sqlite3.Connection) -> str:
@@ -76,10 +79,6 @@ def render(cfg: Config, conn: sqlite3.Connection) -> str:
         for n in collection.cleaned(json.loads(row["collections"])):
             names[n] = None
 
-    here = path(cfg).parent
-    # Compute relative prefix from state_dir to dropbox_root once instead of per work.
-    rel_root = os.path.relpath(cfg.dropbox_root, here)
-    rel_prefix = "" if rel_root == "." else rel_root.rstrip("/") + "/"
     entries = []
     for work in sorted(all_works.values(), key=lambda w: w["citekey"]):
         if "meta" not in work:
@@ -91,7 +90,7 @@ def render(cfg: Config, conn: sqlite3.Connection) -> str:
         attached = ([("", pdf)] if pdf else []) + extras.get(work["id"], [])
         if attached:
             extra.append(("file", ";".join(
-                f"{_escape_jabref(label)}:{_escape_jabref(rel_prefix + rel)}:PDF" for label, rel in attached)))
+                f"{_escape_jabref(label)}:{_escape_jabref(_from_bib(cfg, rel))}:PDF" for label, rel in attached)))
         # Index first; explicit memberships of a work the index has not seen yet too.
         indexed = member_of.get(work["id"])
         explicit = collection.explicit(work)
@@ -176,10 +175,11 @@ class Exporter:
     """
 
     def __init__(self, cfg: Config, *, debounce: float = DEBOUNCE_SECONDS,
-                 check: float = CHECK_SECONDS, log=None) -> None:
+                 check: float = CHECK_SECONDS, log=None, on_change=None) -> None:
         self.cfg = cfg
         self.debounce, self.check = debounce, check
         self._log = log or (lambda message: None)
+        self._on_change = on_change or (lambda: None)         # a project's file stopped, or resumed, being kept
         self._wake = threading.Event()
         self._halt = threading.Event()
         self._thread: threading.Thread | None = None
@@ -218,11 +218,14 @@ class Exporter:
         same = not force and seen == self._seen
         if not same or livebib.fingerprint(self.cfg) != self._projects_seen:
             # The projects' own .bib files, each with its own errors.
+            before = livebib.problems(self.cfg)
             conn = index.connect(self.cfg)
             try:
                 livebib.update_all(self.cfg, conn, self._log)
             finally:
                 conn.close()
+            if livebib.problems(self.cfg) != before:
+                self._on_change()
             self._projects_seen = livebib.fingerprint(self.cfg)
         if same:
             return False

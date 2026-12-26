@@ -155,7 +155,7 @@ def test_choosing_a_bib_file_on_the_page(lib, monkeypatch, tmp_path):  # noqa: F
     client = TestClient(create_app())
     body = {"kind": "bib", "prompt": "The .bib file"}
     monkeypatch.setattr(settings, "choose_bib", lambda prompt, start: tmp_path / "home/thesis/refs.bib")
-    assert client.post("/api/settings/folder", json=body, headers=H).json() == {"path": "~/thesis/refs.bib"}
+    assert client.post("/api/settings/folder", json=body, headers=H).json() ["short"] == "~/thesis/refs.bib"
     monkeypatch.setattr(settings, "choose_bib", lambda prompt, start: None)              # cancelled
     assert client.post("/api/settings/folder", json=body, headers=H).json() == {"path": None}
 
