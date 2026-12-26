@@ -38,7 +38,9 @@ spelled-out tags. Filters: `project:<name>` (also written `#<name>`, quoted in a
 `area:`, `in:` (context contains),
 `kind:` (`paper`, `book`, `chapter`; `other` for PDFs that are not papers, which
 are listed only when asked for), `year:`, `author:`, `tag:`, `status:`, `read:` (`read`,
-`reading`, `unread`), `queued:yes`, `has:appendix`, `has:retraction`, `has:correction`.
+`reading`, `unread`), `queued:yes`, `has:appendix`, `has:retraction`, `has:correction`. `year:` takes ranges:
+`year:2010-2015`, `year:2010-`, `'year:>2015'`. A minus leaves something out:
+`-survey`, `'-"field experiment"'`, `-author:smith`, `'-#thesis'`.
 
 Each JSON result has `title`, `authors` (surnames), `year`, `venue`, `doi`,
 `citekey`, `status`, `kind`, `tags`, `description` (a short summary written

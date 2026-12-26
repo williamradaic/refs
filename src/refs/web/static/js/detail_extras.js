@@ -5,6 +5,7 @@ import { esc, fileHref, get, post, say, sayBad } from "./api.js";
 import { openDialog } from "./dialog.js";
 import { ICONS, MARKS } from "./icons.js";
 import { state } from "./state.js";
+import { undoableChange } from "./undo.js";
 
 // From nothing to all of it, so the marks fill up along the way.
 export const READ_ORDER = ["unread", "skimmed", "reading", "read"];
@@ -132,7 +133,7 @@ export function openReadingLog(work, item) {
     if (done.detail) { sayBad(done.detail); return; }
     Object.assign(item, done);
     el.close("done");
-    say("Logged the reading.");
+    say("Logged the reading.", 4000, { actions: undoableChange("logging a reading", done.undo) });
     el.dispatchEvent(new CustomEvent("logged"));
   });
   return el;

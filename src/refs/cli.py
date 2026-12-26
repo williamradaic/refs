@@ -21,6 +21,8 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import re
+import shlex
 import subprocess
 import sys
 from contextlib import closing
@@ -50,20 +52,7 @@ def _headline(item: dict) -> str:
     return f"{authors}{year} {title}".strip() if authors else f"{title}{year}"
 
 
-def _split_query(words: list[str]) -> tuple[list[str], dict[str, str]]:
-    """Separate free text from `key:value` filters. `#220a` names a project;
-    several (`#220a #bets`) must all hold."""
-    terms, filters = [], {}
-    for word in words:
-        key, sep, value = word.partition(":")
-        if len(word) > 1 and word.startswith("#"):
-            name = word[1:].lower()
-            filters["collection"] = f"{filters['collection']},{name}" if "collection" in filters else name
-        elif sep and value and key.isalpha():
-            filters[key.lower()] = value
-        else:
-            terms.append(word)
-    return terms, filters
+_split_query = query.split
 
 
 # --- Commands --------------------------------------------------------------------
@@ -187,7 +176,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 
 def cmd_find(args: argparse.Namespace) -> int:
-    from . import notices
+    from . import notices, suggest
 
     cfg = config.load()
     words, forced = query.strip_force(args.query)
@@ -211,8 +200,11 @@ def cmd_find(args: argparse.Namespace) -> int:
             print(f"refs: {error}. Filters: #project, area, in, "
                   "kind, year, author, status, tag, read, queued, has.", file=sys.stderr)
             return 2
-        if not {"kind", "status"} & set(filters):   # what was read and is no paper: only when asked for
-            found = [i for i in found if i["work_id"] or i["status"] != "classified"]
+        # What was read and is no paper: only when asked for.
+        aside = {"kind", "status"} & set(filters)
+        keep = lambda i: bool(aside or i["work_id"] or i["status"] != "classified")  # noqa: E731
+        found = [i for i in found if keep(i)]
+        better = None if args.json else suggest.better(conn, words, found, keep)
         found, _ = fulltext.show(conn, terms, found, economics=conn.economics)
     results = found if args.all else found[:args.limit]
 
@@ -228,7 +220,11 @@ def cmd_find(args: argparse.Namespace) -> int:
 
     if not results:
         print(f"No matches{f' ({message})' if message else ''}.")
+        if better:
+            print(f"Did you mean: refs find {shlex.join(better['query'].split())}")
         return 1
+    if better:
+        print(f"None has all these words; these are close in meaning. Did you mean: refs find {shlex.join(better['query'].split())}\n")
     for item in results:
         label = item["kind"] + (f", {item['status']}" if item["status"] else ", not processed")
         if item["notices"]:
@@ -1869,7 +1865,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--again", action="store_true", help="ask again although refs is set up")
     p.set_defaults(run=cmd_init)
 
-    args = parser.parse_args(argv)
+    # "-survey" leaves a word out of a search, but argparse takes it for an option:
+    # it goes on with the longer minus sign, which query.split reads the same.
+    # Text given to an option (--note "- see page 3") stays as it is.
+    given = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args([
+        word if " " in word and before.startswith("--") else re.sub(r"^-(?=[^-]{2})", query.MINUS[1], word)
+        for before, word in zip(["", *given], given)])
     if args.command not in _WITHOUT_LIBRARY:
         from . import safety
         cfg = config.load()

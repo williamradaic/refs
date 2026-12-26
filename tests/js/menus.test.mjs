@@ -66,7 +66,7 @@ test("the shortcuts window lists the keys the page knows, no more and no fewer",
   const known = new Set([...source.matchAll(/key === "([^"]+)"/g)].map((m) => m[1]));
   for (const key of ["j", "k"]) if (source.includes(`${key}: `)) known.add(key);
   const listed = new Set(SHORTCUTS.flatMap(([, rows]) => rows.flatMap(([keys]) => keys.split(" "))));
-  const names = { "⏎": "Enter", esc: "Escape", "⌘A": "a" };
+  const names = { "⏎": "Enter", esc: "Escape", "⌘A": "a", "⌘Z": "z" };
   for (const key of listed) {
     if (["⌘", "⇧", "1–4"].includes(key)) continue;        // with a click; and a range
     assert(known.has(names[key] ?? key), `${key} is listed, and does nothing`);

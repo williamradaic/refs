@@ -9,3 +9,6 @@ export function sentence(text) {
   const line = String(text ?? "").split("\n")[0].trim();
   return line ? line[0].toUpperCase() + line.slice(1) + (/[.!?…]$/.test(line) ? "" : ".") : "";
 }
+
+// A search without what a minus leaves out: -survey, -"field experiment", -author:smith.
+export const wordsKept = (query) => query.replace(/(^|\s)[-−](?:["“”„][^"“”„]*["“”„]?|\S+)/g, "$1");

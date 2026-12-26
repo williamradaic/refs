@@ -8,6 +8,8 @@ import { drawBar, search } from "./list.js";
 import { collect, openAddTo } from "./pickers.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
+import { openTag } from "./tags.js";
+import { undoableChange } from "./undo.js";
 import { count } from "./words.js";
 
 // --- batch selection ------------------------------------------------------------------
@@ -41,6 +43,7 @@ export async function batchAct(name) {
   if (name === "clear") { clearMarks(); return; }
   const ids = items.map((i) => i.work_id).filter(Boolean);
   if (name === "collect") { openAddTo(ids); return; }
+  if (name === "tag") { openTag(ids); return; }
   if (name === "uncollect") { collect(ids, state.collection, false); return; }
   if (name === "append-bib" && state.collection) {
     const res = await post("/api/collections/append-bib", { name: state.collection, work_ids: ids });
@@ -59,13 +62,30 @@ export async function batchAct(name) {
     await rereadPdfs({ workIds, paths, label, skipped: items.length - total });
     return;
   }
-  const works = items.filter((i) => i.work_id);
-  for (const item of works) {
-    const done = name === "queue"
-      ? await post(`/api/work/${item.work_id}/queue`, { on: true, for_collection: state.collection })
-      : await post(`/api/work/${item.work_id}/read`, { status: "read", context: state.collection });
-    if (!done.detail) Object.assign(item, done);
+  if (name === "queue") {
+    await changeEach((n) => [`Put ${n} on the queue.`, `putting ${n} on the queue`], "queue", { on: true, for_collection: state.collection });
   }
-  say(name === "queue" ? `Put ${count(works.length, "paper")} on the queue.` : `Marked ${count(works.length, "paper")} read.`);
+  if (name === "read") await markSelected("read");
+}
+
+export const markSelected = (status) => changeEach((n) => [`Marked ${n} ${status}.`, `marking ${n} ${status}`],
+  "read", { status, context: state.collection });
+
+// The same change to every selected paper; undone in one go. `words(n)`: what was done to
+// "3 papers", as a sentence and for "Undo …".
+async function changeEach(words, path, body) {
+  const works = [...state.marked.values()].filter((i) => i.work_id), tokens = [];
+  let n = 0, wrong = "";
+  for (const item of works) {
+    const done = await post(`/api/work/${item.work_id}/${path}`, body);
+    if (done.detail) { wrong = done.detail; continue; }
+    n += 1;
+    tokens.push(done.undo);
+    Object.assign(item, done);
+  }
+  const [said, what] = words(count(n, "paper"));
+  const actions = undoableChange(what, tokens);
+  if (wrong) sayBad(`${said} ${count(works.length - n, "paper")} could not be changed: ${wrong}`, actions);
+  else say(said, 9000, { actions });
   loadSidebar(); search(state.items[state.selected]?.id ?? null);
 }

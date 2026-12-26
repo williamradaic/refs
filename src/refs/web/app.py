@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import copy
 import errno
 import hashlib
 from email.parser import BytesParser
@@ -33,8 +34,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, cite, collection, config, downloads, extract, folderimport,
-                fulltext, highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
-                ris, safety, settings, shared, storage, subjects, updates, venues, works, zotero)
+                fulltext, highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, query, reading, records, rename, resolve,
+                ris, safety, settings, shared, storage, subjects, suggest, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
 from .. import contexts as contexts_mod     # sidebar() has a local named `contexts`
@@ -42,6 +43,7 @@ from .. import scan as scanner
 from ..brand import APP
 from ..cli import _split_query
 from . import peer
+from . import undo as undoing            # an endpoint below is called `undo`
 
 STATIC = Path(__file__).parent / "static"
 
@@ -70,6 +72,7 @@ def create_app(watch: bool = False) -> FastAPI:
         if watcher is not None:
             watcher.stop()
 
+    edits = undoing.Changes()                # what you changed about papers, to undo
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
     # A file written by a newer refs is never overwritten (records.py): say so.
@@ -453,7 +456,7 @@ def create_app(watch: bool = False) -> FastAPI:
         """A work saved without a PDF, shaped like a search result."""
         meta = work["meta"]
         user_tags = work["user"].get("tags") or []
-        tags = list(dict.fromkeys([*(work.get("tags") or []), *user_tags]))
+        tags = works.shown_tags(work)
         citekey = work["citekey"]
         return {
             **date_fields(dates([], work)[0], None, in_refs(None, work)),
@@ -513,15 +516,17 @@ def create_app(watch: bool = False) -> FastAPI:
     # --- reading the library --------------------------------------------------------
 
     @app.get("/api/search")
-    def search(q: str = "", view: str = "all", ask: str = "off", inside: bool = False) -> dict:
-        """`q` uses the same syntax as `refs find`. `view` is a sidebar preset;
+    def search(q: str = "", within: str = "", view: str = "all", ask: str = "off", inside: bool = False) -> dict:
+        """`q` uses the same syntax as `refs find`; `within` has the filters of
+        what is open in the sidebar (a project, a folder, a tag). `view` is a sidebar preset;
         only papers are listed, unless the query has a `kind:` or `status:` filter:
         `kind:other` finds the PDFs refs has set aside as not papers.
         `ask`: "off" while typing (local only); "auto" when Enter is pressed,
         which asks the model if the query reads like a description and the local
         results look unsure, or if it starts with "?" (ask.py).
         `inside`: also the papers that have the words only inside their PDF, last,
-        each with its `passage` (fulltext.py); the answer's `inside` counts them all."""
+        each with its `passage` (fulltext.py); the answer's `inside` counts them all.
+        `better`: what a search that finds nothing probably meant (suggest.py)."""
         all_works = works.load_all_readonly(cfg)
         note_keys = notes.existing_citekeys(cfg)
         if view == "wanted":
@@ -530,6 +535,8 @@ def create_app(watch: bool = False) -> FastAPI:
         user = lambda i: (all_works.get(i["work_id"] or "") or {}).get("user", {})  # noqa: E731
         words, forced = asking.strip_force(q.split())
         terms, filters = _split_query(words)
+        place = _split_query(within.split())[1]
+        filters = query.narrowed(filters, place)
         papers_only = not {"kind", "status"} & set(filters) and view not in {"unprocessed", "aside"}
         if view == "review":
             filters["status"] = "needs-review"
@@ -565,6 +572,9 @@ def create_app(watch: bool = False) -> FastAPI:
                        extra={"why": item.get("why"), "match": item.get("match"), "passage": item.get("passage")})
                  for item in found]
         answer = {"items": items, "asked": outcome.asked, "message": outcome.message, "inside": in_text}
+        if q.strip():                              # nothing with these words: a slip of the keyboard?
+            with db() as conn:
+                answer["better"] = suggest.better(conn, words, outcome.results, keep, place)
         if view == "all" and not filters:
             with db() as conn:
                 answer["unidentified"] = unidentified(conn, terms, all_works, note_keys, inside)
@@ -779,8 +789,9 @@ def create_app(watch: bool = False) -> FastAPI:
         found = works.load_one(cfg, work_id)
         if found is None or status not in reading.RANK:
             raise HTTPException(400)
+        before = copy.deepcopy(found)
         reading.set_status(found, status, context=context, note=note)
-        return save_reading(found)
+        return save_reading(found, before)
 
     @app.post("/api/work/{work_id}/reads")
     def add_read_log(work_id: str, status: str = Body(default="read", embed=True),
@@ -793,6 +804,7 @@ def create_app(watch: bool = False) -> FastAPI:
         found = works.load_one(cfg, work_id)
         if found is None:
             raise HTTPException(404)
+        before = copy.deepcopy(found)
         try:
             reading.log_read(found, status, context=context, note=note, at=at)
         except ValueError as error:
@@ -805,7 +817,7 @@ def create_app(watch: bool = False) -> FastAPI:
             if status == "read":
                 for k in ("queued", "queue_note", "queue_for", "queue_priority"):
                     found["user"].pop(k, None)
-        return save_reading(found)
+        return save_reading(found, before)
 
     @app.post("/api/work/{work_id}/queue")
     def set_queue(work_id: str, on: bool | None = Body(default=None, embed=True),
@@ -818,11 +830,12 @@ def create_app(watch: bool = False) -> FastAPI:
         found = works.load_one(cfg, work_id)
         if found is None:
             raise HTTPException(404)
+        before = copy.deepcopy(found)
         if on is None:
             reading.update_queue(found, note=note, for_collection=for_collection, priority=priority)
         else:
             reading.set_queued(found, on, note=note, for_collection=for_collection, priority=priority)
-        return save_reading(found)
+        return save_reading(found, before)
 
     def queue_known(path: str) -> None:
         """A PDF refs already has, added again for the queue."""
@@ -834,15 +847,17 @@ def create_app(watch: bool = False) -> FastAPI:
             reading.set_queued(found, True)
             save_reading(found)
 
-    def save_reading(found: dict) -> dict:
+    def save_reading(found: dict, before: dict | None = None) -> dict:
         """Write a work's read status or queue change, and copy it into the
-        index so `read:` and `queued:` searches see it (no rescan needed)."""
+        index so `read:` and `queued:` searches see it (no rescan needed).
+        `before`: the work as it was, so that the change can be undone."""
+        token = edits.remember(before, found) if before else None
         records.write_json(works.works_dir(cfg) / f"{found['id']}.json", found)
         with db() as conn:
             conn.execute("UPDATE files SET read_status=?, queued=? WHERE work_id=?",
                          (reading.effective(found)[0], found["user"].get("queued"), found["id"]))
             conn.commit()
-        return read_fields(found)
+        return {**read_fields(found), "undo": token}
 
     @app.post("/api/work/{work_id}/note")
     def save_note(work_id: str, body: str = Body(embed=True), version: str = Body(embed=True),
@@ -860,12 +875,34 @@ def create_app(watch: bool = False) -> FastAPI:
         except FileNotFoundError as error:
             raise HTTPException(404, str(error))
 
-    def save_work(found: dict) -> dict:
-        """Write a work, re-derive its metadata, and refresh its index rows."""
+    def save_work(found: dict, before: dict | None = None) -> dict:
+        """Write a work, re-derive its metadata, and refresh its index rows.
+        `before`: the work as it was, so that the change can be undone."""
+        token = edits.remember(before, found) if before else None
         with db() as conn:
             updated = index.refresh_work(cfg, conn, found)
         library_changed()
-        return {"work": updated}
+        return {"work": updated, "undo": token}
+
+    @app.post("/api/undo-changes")
+    def undo_changes(tokens: list[str] = Body(embed=True), x_refs: str | None = Header(default=None)) -> dict:
+        """Take back changes to papers (undo.py), the last one first. Answers with the
+        papers put back, as their rows show them, and how many changes could not be
+        taken back: `forgotten` since a restart, or `changed` again since."""
+        guard(x_refs)
+        undone, forgotten, changed = {}, 0, 0
+        for token in reversed(tokens):
+            change = edits.take(token)
+            found = change and works.load_one(cfg, change["work"])
+            if not found:
+                forgotten += 1
+            elif undoing.put_back(found, change):
+                work = save_work(found)["work"]
+                undone[work["id"]] = {**read_fields(work), "tags": works.shown_tags(work),
+                                      "user_tags": work["user"].get("tags") or []}
+            else:
+                changed += 1
+        return {"undone": undone, "forgotten": forgotten, "changed": changed}
 
     def library_changed() -> None:
         """Works or collections changed: library.bib follows in a few seconds."""
@@ -1264,11 +1301,12 @@ def create_app(watch: bool = False) -> FastAPI:
         clean = {k: v for k, v in fields.items() if k in works.EDITABLE and v not in ("", None)}
         if "year" in clean:
             clean["year"] = int(clean["year"])
+        before = copy.deepcopy(found)
         found["user"]["overrides"] = clean
         found["user"]["override_source"] = "you"
         found["user"]["confirmed"] = bool(clean)
         works.sync_keys(found)
-        return save_work(found)
+        return save_work(found, before)
 
     @app.post("/api/work/{work_id}/confirm")
     def confirm(work_id: str, x_refs: str | None = Header(default=None)) -> dict:
@@ -1277,8 +1315,9 @@ def create_app(watch: bool = False) -> FastAPI:
         found = works.load_one(cfg, work_id)
         if found is None:
             raise HTTPException(404)
+        before = copy.deepcopy(found)
         found["user"]["confirmed"] = True
-        return save_work(found)
+        return save_work(found, before)
 
     @app.post("/api/work/{work_id}/notices/seen")
     def notices_seen(work_id: str, x_refs: str | None = Header(default=None)) -> dict:
@@ -1287,9 +1326,11 @@ def create_app(watch: bool = False) -> FastAPI:
         found = works.load_one(cfg, work_id)
         if found is None:
             raise HTTPException(404)
+        before = copy.deepcopy(found)
         notices.mark_seen(found, notices.load(cfg))
+        token = edits.remember(before, found)
         records.write_json(works.works_dir(cfg) / f"{work_id}.json", found)
-        return {"ok": True}
+        return {"ok": True, "undo": token}
 
     @app.post("/api/work/{work_id}/doi")
     def set_doi(work_id: str, doi: str = Body(embed=True),
@@ -1306,11 +1347,12 @@ def create_app(watch: bool = False) -> FastAPI:
             raise HTTPException(404, "no registry record for that DOI")
         fields = {k: v for k, v in record.to_dict().items() if k in works.EDITABLE and v}
         fields["venue"] = venues.clean(fields.get("venue"))
+        before = copy.deepcopy(found)
         found["user"]["overrides"] = {**fields, "kind": found["meta"].get("kind")}
         found["user"]["override_source"] = f"{record.source}, DOI given by you"
         found["user"]["confirmed"] = True
         works.sync_keys(found)
-        return save_work(found)
+        return save_work(found, before)
 
     @app.post("/api/work/{work_id}/tags")
     def edit_work_tags(work_id: str, add_user: list[str] = Body(default=[], embed=True),
@@ -1320,14 +1362,56 @@ def create_app(watch: bool = False) -> FastAPI:
                        x_refs: str | None = Header(default=None)) -> dict:
         """Add/remove personal tags (`user.tags`) or hide/restore model tags."""
         guard(x_refs)
-        try:
-            updated = works.edit_tags(cfg, work_id, add_user=add_user, remove_user=remove_user,
-                                      hide_auto=hide_auto, restore_auto=restore_auto)
-        except ValueError as error:
-            raise HTTPException(404, str(error))
+        found = works.load_one(cfg, work_id)
+        if found is None:
+            raise HTTPException(404, f"no work {work_id}")
+        before = copy.deepcopy(found)
+        works.change_tags(cfg, found, add_user=add_user, remove_user=remove_user,
+                          hide_auto=hide_auto, restore_auto=restore_auto)
         with db() as conn:
-            tags = index.update_tags(conn, updated)
-        return {"work": updated, "tags": tags, "user_tags": updated["user"].get("tags") or []}
+            return {"work": found, **save_tags(conn, found, before)}
+
+    def save_tags(conn, found: dict, before: dict) -> dict:
+        token = edits.remember(before, found)
+        records.write_json(works.works_dir(cfg) / f"{found['id']}.json", found)
+        return {"tags": index.update_tags(conn, found), "user_tags": found["user"].get("tags") or [], "undo": token}
+
+    def known_tags() -> list[dict]:
+        """Every tag in use: how many papers have it, and whether you gave it to any."""
+        found: dict[str, dict] = {}
+        for work in works.load_all_readonly(cfg).values():
+            mine = {works.same_tag(t) for t in work["user"].get("tags") or []}
+            for key, name in {works.same_tag(t): t for t in works.shown_tags(work)}.items():
+                tag = found.setdefault(key, {"name": name, "works": 0, "yours": False})
+                tag["works"] += 1
+                tag["yours"] |= key in mine
+        return sorted(found.values(), key=lambda t: (-t["works"], t["name"].lower()))
+
+    @app.get("/api/tags")
+    def all_tags() -> dict:
+        return {"tags": known_tags()}
+
+    @app.post("/api/tags/change")
+    def change_tags(work_ids: list[str] = Body(embed=True), tag: str = Body(embed=True),
+                    add: bool = Body(default=True, embed=True), x_refs: str | None = Header(default=None)) -> dict:
+        """Give papers a tag of yours, or take it off. One the library has is
+        written as it is there, and a paper that shows it already is left alone."""
+        guard(x_refs)
+        same = works.same_tag(tag)
+        if not same:
+            raise HTTPException(400, "a tag needs a name")
+        name = next((t["name"] for t in known_tags() if works.same_tag(t["name"]) == same), " ".join(tag.split()))
+        after: dict[str, dict] = {}
+        with db() as conn:
+            for work_id in dict.fromkeys(work_ids):
+                found = works.load_one(cfg, work_id)
+                mine = [t for t in (found["user"].get("tags") or []) if works.same_tag(t) == same] if found else []
+                if found is None or (any(works.same_tag(t) == same for t in works.shown_tags(found)) if add else not mine):
+                    continue
+                before = copy.deepcopy(found)
+                works.change_tags(cfg, found, add_user=[name] if add else [], remove_user=[] if add else mine)
+                after[work_id] = save_tags(conn, found, before)
+        return {"tag": name, "changed": list(after), "undo": [done.pop("undo") for done in after.values()], "works": after}
 
     @app.post("/api/work/{work_id}/merge")
     def merge_works(work_id: str, other_id: str = Body(embed=True),

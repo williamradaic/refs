@@ -11,8 +11,8 @@ import { chooseImportFolder } from "./folder_import.js";
 import { helper } from "./helper.js";
 import { openImport } from "./importer.js";
 import { say } from "./messages.js";
-import { search } from "./list.js";
-import { clearSearch } from "./searchbar.js";
+import { meant, search } from "./list.js";
+import { clearSearch, searchFor } from "./searchbar.js";
 import { state } from "./state.js";
 import { sentence } from "./words.js";
 
@@ -40,6 +40,10 @@ export function emptyHtml() {
   const narrowed = collection || context || tag || view !== "all";
   if (query && state.searchError) {
     return screen({ title: "This search did not work", text: esc(sentence(state.searchError)), buttons: button("clear", "Clear the search") });
+  }
+  if (query && state.better) {
+    return screen({ says: "nothing", title: "Nothing matches", text: "No paper has these words as you typed them.",
+      buttons: button("better", `Did you mean ${esc(meant())}?`, true) + button("clear", "Clear the search") });
   }
   if (query) {
     return screen({ says: "nothing", title: "Nothing matches",
@@ -76,6 +80,7 @@ $("list").addEventListener("click", (event) => {
   else if (what === "import") openImport(state.collection ?? "");
   else if (what === "import-folder") chooseImportFolder();
   else if (what === "clear") clearSearch();
+  else if (what === "better") searchFor(state.better.query);
   else if (what === "whole") { state.collectionFilter = "all"; search(); }
   else if (what === "everywhere") {
     Object.assign(state, { collection: null, context: null, tag: null, view: "all" });
