@@ -59,7 +59,7 @@ export async function openProject({ name = "", edit = false } = {}) {
     <div data-with-bib${old?.bib_file ? "" : " hidden"}>
       <label class="check"><input type="checkbox" name="bib_live"${old?.bib_live ? " checked" : ""} aria-describedby="ph-bib_live"> <span>Keep it up to date</span></label>
       <p class="small dim" id="ph-bib_live">New papers are added, and entries ${APP} wrote follow their record. What you wrote or edited is never changed.</p>
-      ${old?.bib_problem ? `<p class="small bad">${esc(sentence(old.bib_problem))}</p>` : ""}
+      ${old?.bib_problem ? `<p class="small bad">${esc(`Not up to date: ${old.bib_problem}.`)}</p>` : ""}
     </div>
     <p class="bad" role="alert" data-bad hidden></p>`;
 

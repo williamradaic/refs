@@ -175,10 +175,11 @@ class Exporter:
     """
 
     def __init__(self, cfg: Config, *, debounce: float = DEBOUNCE_SECONDS,
-                 check: float = CHECK_SECONDS, log=None) -> None:
+                 check: float = CHECK_SECONDS, log=None, on_change=None) -> None:
         self.cfg = cfg
         self.debounce, self.check = debounce, check
         self._log = log or (lambda message: None)
+        self._on_change = on_change or (lambda: None)         # a project's file stopped, or resumed, being kept
         self._wake = threading.Event()
         self._halt = threading.Event()
         self._thread: threading.Thread | None = None
@@ -217,11 +218,14 @@ class Exporter:
         same = not force and seen == self._seen
         if not same or livebib.fingerprint(self.cfg) != self._projects_seen:
             # The projects' own .bib files, each with its own errors.
+            before = livebib.problems(self.cfg)
             conn = index.connect(self.cfg)
             try:
                 livebib.update_all(self.cfg, conn, self._log)
             finally:
                 conn.close()
+            if livebib.problems(self.cfg) != before:
+                self._on_change()
             self._projects_seen = livebib.fingerprint(self.cfg)
         if same:
             return False

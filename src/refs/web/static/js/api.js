@@ -18,6 +18,9 @@ export const shortDay = (iso) => new Date(iso).toLocaleDateString([], {
   day: "numeric", month: "short",
 });
 
+// The address of a PDF, opened at a page (from 1) if there is one.
+export const fileHref = (path, page = null) => `/file?path=${encodeURIComponent(path)}${page ? `#page=${page}` : ""}`;
+
 export function proxyUrl(proxy, url) {
   if (!proxy || !url) return url || "";
   return proxy + (/qurl=$/i.test(proxy) ? encodeURIComponent(url) : url);

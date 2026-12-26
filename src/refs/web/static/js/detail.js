@@ -1,10 +1,11 @@
 // The details panel: one paper, in four tabs.
 
-import { $, clock, esc, get, proxyUrl, shortDay } from "./api.js";
+import { $, clock, esc, fileHref, get, proxyUrl, shortDay } from "./api.js";
 import { APP } from "./brand.js";
 import { appendBibTarget, citeTitle, preferredCitekey } from "./cite.js";
 import { collectionsHtml } from "./collections.js";
-import { appendicesHtml, highlightsHtml, queueHtml, readingHtml, readingLogHtml, tagsHtml } from "./detail_extras.js";
+import { searchWords } from "./columns.js";
+import { appendicesHtml, highlightsHtml, passagesHtml, queueHtml, readingHtml, readingLogHtml, tagsHtml } from "./detail_extras.js";
 import { noteConflict, noteHtml, noteSaved } from "./notes.js";
 import { noticeText, state } from "./state.js";
 import { drawTriagePanel, triageChoicesHtml, triageHeadHtml } from "./triage.js";
@@ -52,9 +53,11 @@ async function drawDetail() {
 
   // Full metadata (first names, volume, pages, BibTeX, highlights, backlinks) exists only for works.
   let work = null, bibtex = "", citations = null, noteData = null, copies = [], hlItems = [], backlinks = [], extras = [], parent = null, paperNotices = [], noticesSeen = true;
+  const controller = new AbortController();
+  detailAbort = controller;
+  const inside = searchWords() && item.locations?.length
+    ? get(`/api/passages?id=${encodeURIComponent(item.id)}&q=${encodeURIComponent(state.query)}`, controller.signal).catch(() => null) : null;
   if (item.work_id) {
-    const controller = new AbortController();
-    detailAbort = controller;
     let data;
     try {
       data = await get(`/api/work/${item.work_id}`, controller.signal);
@@ -68,6 +71,8 @@ async function drawDetail() {
     extras = data.appendices ?? []; parent = data.appendix_of;
     paperNotices = data.notices ?? []; noticesSeen = data.notices_seen ?? true;
   }
+  const passages = await inside;
+  if (token !== state.detailToken) return;
   const copyAt = Object.fromEntries(copies.map((c) => [c.path, c]));
   const meta = work?.meta ?? {};
   const authors = meta.authors?.length
@@ -94,7 +99,8 @@ async function drawDetail() {
   if (where) head += `<p class="dim">${esc(where)}</p>`;
   const proxied = !firstPath && state.proxy && (work?.user?.source_url || (meta.doi ? `https://doi.org/${meta.doi}` : ""));
   const deciding = item.tkind === "review";       // ⏎ and the main button take the first choice then
-  const open = firstPath ? `<a class="btn${deciding ? "" : " main"}" href="/file?path=${encodeURIComponent(firstPath)}" target="_blank">Open PDF${deciding ? "" : " <kbd>⏎</kbd>"}</a>`
+  const open = firstPath ? `<a class="btn${deciding ? "" : " main"}" href="${fileHref(item.passage?.path ?? firstPath, item.passage?.page)}" target="_blank">${
+    item.passage ? `Open at p. ${item.passage.page}` : "Open PDF"}${deciding ? "" : " <kbd>⏎</kbd>"}</a>`
     : proxied ? `<a class="btn" href="${esc(proxyUrl(state.proxy, proxied))}" target="_blank" rel="noreferrer">Get it at the library</a>`
     : `<span class="dim nopdf">No PDF yet</span>`;
   const copying = [citations && `<button data-act="cite" title="${citeTitle()}">Citation</button>`,
@@ -119,6 +125,7 @@ async function drawDetail() {
 
   // 1 overview: why it was found, where it belongs, what it is about, and the record in short.
   let html = section("Why it matches", item.why ? `<p>${esc(item.why)}</p>` : "");
+  html += passagesHtml(passages);
   const places = (work ? row("In", collectionsHtml(item)) : "") + (work || item.tags?.length ? row("Tags", tagsHtml(work, item)) : "");
   if (places) html += `<dl class="facts">${places}</dl><div class="picker" id="collpicker"></div>`;
   html += section("About", (work?.description ?? item.description) ? `<p>${esc(work?.description ?? item.description)}</p>` : "");

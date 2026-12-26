@@ -33,7 +33,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, cite, collection, config, downloads, extract, folderimport,
-                highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
+                fulltext, highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
                 ris, safety, settings, shared, storage, subjects, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
@@ -513,13 +513,15 @@ def create_app(watch: bool = False) -> FastAPI:
     # --- reading the library --------------------------------------------------------
 
     @app.get("/api/search")
-    def search(q: str = "", view: str = "all", ask: str = "off") -> dict:
+    def search(q: str = "", view: str = "all", ask: str = "off", inside: bool = False) -> dict:
         """`q` uses the same syntax as `refs find`. `view` is a sidebar preset;
         only papers are listed, unless the query has a `kind:` or `status:` filter:
         `kind:other` finds the PDFs refs has set aside as not papers.
         `ask`: "off" while typing (local only); "auto" when Enter is pressed,
         which asks the model if the query reads like a description and the local
-        results look unsure, or if it starts with "?" (ask.py)."""
+        results look unsure, or if it starts with "?" (ask.py).
+        `inside`: also the papers that have the words only inside their PDF, last,
+        each with its `passage` (fulltext.py); the answer's `inside` counts them all."""
         all_works = works.load_all_readonly(cfg)
         note_keys = notes.existing_citekeys(cfg)
         if view == "wanted":
@@ -552,23 +554,32 @@ def create_app(watch: bool = False) -> FastAPI:
             keep = lambda i: not papers_only or bool(i["work_id"])  # noqa: E731
         with db() as conn:
             try:
-                outcome = asking.search(cfg, conn, terms, filters, mode=mode, keep=keep)
+                outcome = asking.search(cfg, conn, terms, filters, mode=mode, keep=keep, inside=inside)
             except ValueError as error:
                 return {"items": [], "error": str(error)}
-        found = outcome.results
+            found, in_text = fulltext.show(conn, terms, outcome.results, economics=conn.economics)
         if view == "queue" and not terms:          # up-next first, then oldest queued first
             found = sorted(found, key=lambda i: (user(i).get("queue_priority") != "next",
                                                  user(i).get("queued") or ""))
         items = [shape(item, all_works, note_keys,
-                       extra={"why": item.get("why"), "match": item.get("match")})
+                       extra={"why": item.get("why"), "match": item.get("match"), "passage": item.get("passage")})
                  for item in found]
-        answer = {"items": items, "asked": outcome.asked, "message": outcome.message}
+        answer = {"items": items, "asked": outcome.asked, "message": outcome.message, "inside": in_text}
         if view == "all" and not filters:
             with db() as conn:
-                answer["unidentified"] = unidentified(conn, terms, all_works, note_keys)
+                answer["unidentified"] = unidentified(conn, terms, all_works, note_keys, inside)
         return answer
 
-    def unidentified(conn, terms: list[str], all_works: dict, note_keys: set[str]) -> dict | None:
+    @app.get("/api/passages")
+    def passages(id: str, q: str) -> dict:
+        """Where the words of a search are inside one paper's PDF: `passages`,
+        each a page and its sentence, and on how many `pages` they are."""
+        terms, _ = _split_query(asking.strip_force(q.split())[0])
+        with db() as conn:
+            return fulltext.of_paper(conn, terms, id, economics=conn.economics)
+
+    def unidentified(conn, terms: list[str], all_works: dict, note_keys: set[str],
+                     inside: bool = False) -> dict | None:
         """The PDFs refs has not identified (yet), for the end of the main list,
         and what can be done about them. Matched by words only: nothing about
         them is known but their names, which are never sent to the model."""
@@ -577,8 +588,10 @@ def create_app(watch: bool = False) -> FastAPI:
         if not left:
             return None
         tried = ingest.looked_up(conn)
-        found = index.search(conn, terms, {"status": "unprocessed"}, limit=None)
-        return {"items": [shape(item, all_works, note_keys) for item in found[:300]],
+        found = index.search(conn, terms, {"status": "unprocessed"}, limit=None, inside=inside)
+        found, _ = fulltext.show(conn, terms, found, economics=conn.economics)
+        return {"items": [shape(item, all_works, note_keys, extra={"match": item.get("match"), "passage": item.get("passage")})
+                          for item in found[:300]],
                 "matching": len(found), "total": len(left),
                 # Not looked up by their printed identifiers yet (only that is done without a key).
                 "untried": sum(h not in tried for h in left),
@@ -664,7 +677,7 @@ def create_app(watch: bool = False) -> FastAPI:
                 # (listed under projects instead).
                 "contexts": [{"key": key, "count": len(ids), "area": areas.get(key), "collection": stands_for(key)}
                              for key, ids in sorted(contexts.items())],
-                "collections": collection.listing(cfg, conn, all_works),
+                "collections": listed(conn, all_works),
                 "fields": sorted(fields.items(), key=lambda kv: -kv[1])[:12],
                 # The library folder, for the page's hints ("save it into …").
                 "library": cfg.library,
@@ -867,9 +880,12 @@ def create_app(watch: bool = False) -> FastAPI:
     def collections_list() -> dict:
         """Every collection, for the picker and the sidebar."""
         with db() as conn:
-            rows = collection.listing(cfg, conn)
+            return {"collections": listed(conn)}
+
+    def listed(conn, all_works: dict | None = None) -> list[dict]:
+        """collection.listing, and why a project's .bib file is not up to date (`bib_problem`)."""
         wrong = livebib.problems(cfg)
-        return {"collections": [row | {"bib_problem": wrong.get(row["name"])} for row in rows]}
+        return [row | {"bib_problem": wrong.get(row["name"])} for row in collection.listing(cfg, conn, all_works)]
 
     @app.post("/api/collections/change")
     def collections_change(work_ids: list[str] = Body(embed=True), name: str = Body(embed=True),

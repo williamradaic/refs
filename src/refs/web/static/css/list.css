@@ -35,6 +35,12 @@
 /* The searched words, in a title. */
 .row mark { padding: 1px 2px; margin: 0 -2px; border-radius: 3px; background: var(--sel); color: var(--selfg); }
 .row.sel mark { background: none; padding: 0; margin: 0; text-decoration: underline; text-underline-offset: 3px; }
+/* Found inside its PDF: a second line, with the page and the sentence. */
+.row:has(> .said) { height: 44px; align-content: center; }
+.row > .said { font: 13px/20px var(--sans); color: var(--dim); }
+.said b { margin-right: 8px; font: 500 12px/20px var(--mono); }
+.row > .said mark { background: none; padding: 0; margin: 0; font-weight: 600; color: var(--fg); }
+.row.sel > .said mark { color: inherit; }
 /* What a title says before itself (retracted, to check, no PDF), and the reason after it. */
 .flag { display: inline-block; margin-right: 8px; padding: 0 4px; border: 1px solid var(--edge); border-radius: 3px; color: var(--dim);
         font: 500 10.5px/14px var(--mono); letter-spacing: .04em; text-transform: uppercase; vertical-align: 1px; }

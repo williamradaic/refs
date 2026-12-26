@@ -7,6 +7,7 @@ import { markRow, paintMarks } from "./batch.js";
 import { APP } from "./brand.js";
 import { COLUMNS, applyLayout, hasParts, last, layout, searchWords, visibleColumns } from "./columns.js";
 import { renderDetail } from "./detail.js";
+import { partsHtml } from "./detail_extras.js";
 import { emptyHtml, listAlerts } from "./empty.js";
 import { ICONS } from "./icons.js";
 import { pickedPaper } from "./panels.js";
@@ -56,7 +57,7 @@ export async function search(keepId = null, ask = "off") {
   // The typed query goes first, so a leading "?" (always ask the AI) stays leading.
   if (state.query) parts.unshift(parts.pop());
   const url = `/api/search?q=${encodeURIComponent(parts.join(" "))}&view=${state.view}` +
-    `&ask=${ask}`;
+    `&ask=${ask}&inside=1`;
   const controller = new AbortController();
   searchAbort = controller;
   // Asking the AI takes a few seconds: say so if the answer is slow to come.
@@ -82,6 +83,7 @@ export async function search(keepId = null, ask = "off") {
   const main = state.view === "all" && !state.collection && !state.context && !state.tag;
   state.unidentified = main ? data.unidentified ?? null : null;
   state.asked = Boolean(data.asked);      // the AI chose this order: keep it unsorted
+  state.insideTotal = data.inside ?? 0;   // papers with the words only inside their PDF
   state.searchError = data.error ?? "";
   if (data.error) sayBad(data.error);
   else if (data.message) say(sentence(data.message), 9000);
@@ -128,6 +130,8 @@ export function sortItems() {
     decorated.sort((a, b) => (a.k < b.k ? -direction : a.k > b.k ? direction
       : COLLATOR.compare(a.who, b.who) || (a.item.year ?? 9999) - (b.item.year ?? 9999)));
     state.items = decorated.map((d) => d.item);
+    // Those found only inside their PDF keep their place, after the others.
+    state.items = [...state.items.filter((i) => !insideOnly(i)), ...state.items.filter(insideOnly)];
   } else if (state.collection && state.collectionFilter === "queued" && !state.query) {
     state.items = [...raw].sort((a, b) =>
       Number(a.queue_priority !== "next") - Number(b.queue_priority !== "next")
@@ -142,6 +146,21 @@ export function sortItems() {
     state.items = [...raw];
   }
   if (state.unidentified) state.items = [...state.items, ...state.unidentified.items];
+}
+
+// Found only by the words inside its PDF (fulltext.py): listed after the others, with the sentence.
+export const insideOnly = (item) => item.match === "text";
+// What "all" means for a search: those found by title, summary or subject, if there are any.
+export function mainItems() {
+  const main = listed().filter((i) => !insideOnly(i));
+  return main.length ? main : listed();
+}
+// The list without its last part, the PDFs not identified yet.
+const listed = () => state.items.slice(0, state.items.length - (state.unidentified?.items.length ?? 0));
+function insideHead() {
+  const shown = listed().filter(insideOnly).length, reading = watchStatus?.texts;
+  return `<div class="topic">Inside the PDFs · ${papers(state.insideTotal)}${
+    state.insideTotal > shown ? `, the best ${shown} listed` : ""}${reading ? ` · ${(reading.total - reading.done).toLocaleString()} PDFs still to read` : ""}</div>`;
 }
 
 // The heading of that last part of the list: how many, why, and what to do.
@@ -199,12 +218,14 @@ function topBar() {
       <button class="btn" data-batch="clear">Clear <kbd>esc</kbd></button>`);
   }
   if (state.query) {
-    const by = (kinds) => state.items.filter((i) => kinds.includes(i.match)).length;
+    const by = (kinds) => listed().filter((i) => kinds.includes(i.match)).length;
     const words = by(["words", "both"]), meaning = by(["meaning"]);
     const how = state.asked ? `ranked by ${esc(aiName())}`
       : words && meaning ? `${words} with the words, ${meaning} on the subject` : meaning ? "on the subject, without the words" : "";
-    return barHtml(`<strong>${papers(state.items.length)}</strong>`,
-      [state.collection && `in ${esc(state.collection)}`, how].filter(Boolean).join(", "),
+    const inside = by(["text"]), main = listed().length - inside;
+    const also = inside && (main ? `${state.insideTotal.toLocaleString()} more inside the PDFs` : "with the words inside the PDF");
+    return barHtml(`<strong>${papers(main || state.insideTotal)}</strong>`,
+      [state.collection && `in ${esc(state.collection)}`, how, also].filter(Boolean).join(", "),
       (state.items.length ? citeAllHtml : "") + `<button class="btn" data-ws="clear-search">Clear <kbd>esc</kbd></button>`);
   }
   return state.collection ? renderCollectionBar(state) : "";
@@ -220,6 +241,10 @@ function drawCount() {
   $("count").textContent = state.marked.size ? `${state.marked.size} selected · . for the full menu`
     : `${papers(n)}${unid?.matching ? ` · ${unid.matching.toLocaleString()} not identified` : ""}`;
 }
+
+// Under a paper found inside its PDF: the page and the sentence, from the title's column on.
+const saidHtml = (said, column) => `<span class="said" style="grid-column: ${column} / -1"><b>${
+  said.appendix ? `${esc(said.appendix)}, ` : ""}p. ${said.page}</b>${partsHtml(said.parts)}</span>`;
 
 // A long list is drawn a part at a time, as you scroll: `drawRest` draws rows up to a number.
 const PART = 400;
@@ -242,13 +267,14 @@ export function renderList() {
   const inQueue = (state.view === "queue" || state.collectionFilter === "queued") && !state.query && !layout.sort;
   const hasUpNext = inQueue && items.some((i) => i.queue_priority === "next");
   const grouped = !inQueue && !state.query && !layout.sort && hasParts();
-  const cols = visibleColumns().map((id) => COLUMNS[id]);
+  const cols = visibleColumns().map((id) => COLUMNS[id]), titleAt = visibleColumns().indexOf("title") + 1;
   let lastTopic;
   const rows = (upTo) => {
     const chunks = [];
     for (let i = drawn; i < upTo; i++) {
       const item = items[i];
       if (i === firstUnid) chunks.push(unidentifiedHead(unid));
+      if (i !== firstUnid && !(unid && i > firstUnid) && insideOnly(item) && !(i && insideOnly(items[i - 1]))) chunks.push(insideHead());
       const heading = i >= firstUnid && unid ? lastTopic
         : hasUpNext ? (item.queue_priority === "next" ? "Up next" : "Later") : grouped ? groupOf(item).heading : lastTopic;
       if (heading !== lastTopic) {
@@ -260,6 +286,7 @@ export function renderList() {
         row += column.cell ? column.cell(item)
           : `<span class="${column.cls} ${column.align ?? "left"}">${esc(column.text(item))}</span>`;
       }
+      if (item.passage) row += saidHtml(item.passage, titleAt);
       chunks.push(row + `</div>`);
     }
     drawn = upTo;

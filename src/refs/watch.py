@@ -10,7 +10,8 @@ followed by `refs add` would do:
   2. ingest any PDF the pipeline has never read (ingest.py): read and look it
      up, file it under its work and, inside the library folder, rename it.
 
-The watching process also keeps library.bib current (librarybib.py).
+The watching process also keeps library.bib current (librarybib.py), and reads
+the text of the PDFs so that they can be searched inside (fulltext.py).
 
 When the watcher starts it does one such pass straight away, which catches
 whatever changed while refs was not running.
@@ -33,7 +34,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Callable
 
-from . import access, budget, index, ingest, library, librarybib, notes, notices, providers, safety, works, zotero
+from . import access, budget, fulltext, index, ingest, library, librarybib, livebib, notes, notices, providers, safety, works, zotero
 from . import scan as scanner
 from .brand import APP
 from .config import Config
@@ -145,6 +146,8 @@ class Watcher:
         self.exporter: librarybib.Exporter | None = None
         # Asks Crossref about retractions and corrections, in the same way.
         self.checker: notices.Checker | None = None
+        # Reads the text inside the PDFs for search, in the same way.
+        self.texts: fulltext.Reader | None = None
 
     def _use(self, cfg: Config) -> None:
         """Take these settings: what to watch, and what to ignore."""
@@ -168,6 +171,8 @@ class Watcher:
             self.exporter.cfg = cfg
         if getattr(self, "checker", None) is not None:
             self.checker.cfg = cfg
+        if getattr(self, "texts", None) is not None:
+            self.texts.cfg = cfg
 
     def _schedule(self) -> None:
         """Ask FSEvents for changes in the watched folders and the notes folder."""
@@ -275,10 +280,12 @@ class Watcher:
 
         self._wake.set()                     # first pass now: catch up on changes made while off
         threading.Thread(target=self._loop, name="refs-watch", daemon=True).start()
-        self.exporter = librarybib.Exporter(self.cfg, log=_log)
+        self.exporter = librarybib.Exporter(self.cfg, log=_log, on_change=self._bib_changed)
         self.exporter.start()
         self.checker = notices.Checker(self.cfg, on_change=self._noticed, log=_log)
         self.checker.start()
+        self.texts = fulltext.Reader(self.cfg, log=_log)
+        self.texts.start()
         return True
 
     def stop(self) -> None:
@@ -288,6 +295,8 @@ class Watcher:
             self.exporter.stop()
         if self.checker is not None:
             self.checker.stop()
+        if self.texts is not None:
+            self.texts.stop()
         if self._observer is not None:
             self._observer.stop()
             self._observer.join(timeout=2.0)
@@ -416,6 +425,8 @@ class Watcher:
             self.exporter.poke()
         if self.checker is not None:             # papers just added are asked about now
             self.checker.poke()
+        if self.texts is not None:
+            self.texts.poke()
         return results
 
     def _stage(self, stage: str, done: int, total: int, file: str | None = None) -> None:
@@ -520,6 +531,14 @@ class Watcher:
                        f"{sorted(new)[0]}" + (f" and {len(new) - 1} more" if len(new) > 1 else "")
                        + f". Open {APP} to see how to allow it.")
 
+    def _bib_changed(self) -> None:
+        """A project's .bib file can no longer be kept up to date, or can again:
+        the page reloads, and says which and why."""
+        wrong = livebib.problems(self.cfg)
+        self.last_message = "; ".join(f"the .bib file of {name} is not up to date: {why}" for name, why in wrong.items()) \
+            or "the projects' .bib files are up to date again"
+        self.generation += 1
+
     def _noticed(self, result: dict) -> None:
         """Crossref lists notices refs did not know of: the page reloads its
         list. Only a retraction or an expression of concern is worth interrupting for."""
@@ -562,5 +581,6 @@ class Watcher:
                 "reader": self.reader, "blocked": self.blocked, "program": access.program(),
                 "held": self.held, "limit_reached": self.limit_reached,
                 "zotero": zotero.status(self.cfg),
+                "texts": self.texts.progress if self.texts is not None else None,
                 "library_bib": None if self.exporter is None else
                 {"written": self.exporter.last_written, "error": self.exporter.error}}

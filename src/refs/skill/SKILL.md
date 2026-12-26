@@ -58,6 +58,11 @@ and job market papers, but say so when it matters); `imported` came from
 Zotero or a .bib or RIS file and no registry has confirmed it; `needs-review` means
 something did not add up, so double-check before citing.
 
+Papers whose title, summary or notes do not match, but whose PDF has all the
+words on one page, come last, with `"match": "text"` and a `passage`: its
+`page`, `absolute_path`, and `parts` (the sentence; join them). Put words in
+quotes to find them exactly as they stand: `refs find '"selective labels"' --json`.
+
 `refs find --json` never calls a model. When a description finds nothing
 convincing, `refs ask <description> --json` has a small AI model rank a shortlist
 of about 40 local candidates (about $0.0005 a question, on the user's API key;

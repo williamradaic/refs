@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from refs import cli, collection, librarybib, livebib, records, scan, works
+from refs.watch import Watcher
 from refs.web.app import create_app
 
 from test_research_upgrades import _write_read, env  # noqa: F401
@@ -137,6 +138,27 @@ def test_a_file_it_cannot_trust_is_not_touched(bets, content, why):
     target.write_text("")
     livebib.update(cfg, conn, "bets")
     assert not livebib.problems(cfg)
+
+
+def test_the_page_hears_why_a_file_is_not_up_to_date(bets):
+    cfg, _, target, _, _ = bets
+    client = TestClient(create_app(watch=False))
+    watcher = Watcher(cfg)
+    exporter = librarybib.Exporter(cfg, on_change=watcher._bib_changed)
+
+    def shown():                                                      # what the menus and windows read
+        return next(c for c in client.get("/api/sidebar").json()["collections"] if c["name"] == "bets")["bib_problem"]
+
+    exporter.run_once()
+    assert shown() is None and watcher.generation == 0
+    target.write_text("<<<<<<< HEAD\n")
+    exporter.run_once()
+    assert "git conflict" in shown() and watcher.generation == 1 and "bets" in watcher.last_message
+    exporter.run_once(force=True)
+    assert watcher.generation == 1                                    # said once
+    target.write_text("")
+    exporter.run_once()
+    assert shown() is None and watcher.generation == 2
 
 
 def test_an_entry_whose_braces_do_not_close_is_not_replaced(bets):

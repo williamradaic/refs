@@ -81,6 +81,13 @@ textarea.note { display: block; field-sizing: content; min-height: 300px; max-he
 .hl { display: grid; grid-template-columns: 32px 3px minmax(0, 1fr); gap: 0 8px; }
 .hl > i { border-radius: 2px; }
 
+/* Where the searched words are in the PDF. */
+.passages { display: grid; gap: 4px; }
+.passage { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 0 8px; margin: 0 -6px; padding: 4px 6px; border-radius: 6px;
+           color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.passage:hover { background: var(--soft); }
+.passage mark { padding: 1px 2px; margin: 0 -2px; border-radius: 3px; background: var(--sel); color: var(--selfg); }
+
 /* --- BibTeX --- */
 pre.bib { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--fg);
           font: 12px/18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
