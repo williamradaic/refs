@@ -43,6 +43,13 @@ def test_a_part_looks_like_its_project():
     assert dealt["bets"] == dealt["bets/lit"] == ("cat", "pink-dark")
 
 
+def test_a_part_can_have_its_own_icon_or_color():
+    dealt = looks.deal([row("cw/220a/iv"), row("cw/220a", color="teal"), row("cw/230a", icon="cat", color="red"),
+                        row("cw", color="gray", icon="key")])
+    assert dealt["cw/220a"] == dealt["cw/220a/iv"] == ("key", "teal")    # the rest from what it is in
+    assert dealt["cw/230a"] == ("cat", "red")
+
+
 def test_a_chosen_hue_is_not_dealt_again():
     dealt = looks.deal([row("a", at=1), row("b", at=2, color="red-light")])
     assert dealt["a"][1] == "amber"
@@ -75,8 +82,12 @@ def test_choosing_a_look_and_going_back_to_the_default(lib):  # noqa: F811
         with pytest.raises(collection.Invalid):
             collection.set_look(lib.cfg, "220a", lib.conn, **wrong)
     collection.change(lib.cfg, [lib.work[SALIENCE]], "bets/lit")
-    with pytest.raises(collection.Invalid, match="#bets"):
-        collection.set_look(lib.cfg, "bets/lit", lib.conn, color="teal")
+    of_bets = shown(lib)["bets"]
+    assert collection.set_look(lib.cfg, "bets/lit", lib.conn, color="teal") == (of_bets[0], "teal")
+    assert shown(lib)["bets"] == of_bets
+    collection.set_look(lib.cfg, "bets", lib.conn, icon="cat", color="pink")
+    assert shown(lib)["bets/lit"] == ("cat", "teal")
+    assert collection.set_look(lib.cfg, "bets/lit", lib.conn, icon="", color="") == ("cat", "pink")
 
 
 def test_other_projects_keep_their_color_whatever_happens(lib):  # noqa: F811
@@ -133,6 +144,9 @@ def test_the_window_shows_the_look_a_new_project_would_get(lib):  # noqa: F811
     made = client.post("/api/collections/new", json={"name": "housing"}, headers=H).json()["name"]
     assert shown(lib)[made] == ("house", "cyan")                                         # and it is what it gets
     assert client.get("/api/collections/default-look").json()["color"] not in {"red", "amber", "cyan"}
+    # A part: what its project has, or would get.
+    assert ask(name="housing/lit") == ask(name="housing/") | {"icon": "house", "color": "cyan"} == {"icon": "house", "color": "cyan"}
+    assert ask(name="energy/lit") == ask(name="energy")
 
 
 def test_choosing_a_bib_file_on_the_page(lib, monkeypatch, tmp_path):  # noqa: F811

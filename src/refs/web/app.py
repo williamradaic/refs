@@ -928,7 +928,20 @@ def create_app(watch: bool = False) -> FastAPI:
         with db() as conn:
             rows = [c | {"icon": c["icon_chosen"] and c["icon"], "color": c["color_chosen"] and c["color"]}
                     for c in collection.listing(cfg, conn)]
-        new = {"name": name.replace("/", "-") or "new", "created_at": None}
+        # A part looks like what it is in, if that is there; else like the
+        # project its name would make.
+        within, slash, _ = name.rpartition("/")
+        try:
+            within = collection.clean_name(within) if slash else None
+        except collection.Invalid:                                 # half typed
+            within = None
+        now = looks.deal(rows)
+        while within:
+            if within in now:
+                icon, color = now[within]
+                return {"icon": icon, "color": color}
+            within = collection.parent(within)
+        new = {"name": name.split("/")[0] or "new", "created_at": None}
         icon, color = looks.deal([c for c in rows if c["name"] != new["name"]] + [new])[new["name"]]
         return {"icon": icon, "color": color}
 
@@ -992,9 +1005,11 @@ def create_app(watch: bool = False) -> FastAPI:
 
     @app.post("/api/collections/rename")
     def collections_rename(old: str = Body(embed=True), new: str = Body(embed=True),
+                           order: int | None = Body(default=None, embed=True),
                            x_refs: str | None = Header(default=None)) -> dict:
         """`refs collection rename` on the page: the collection, its parts and
-        every paper's membership. Papers in it by their folder stay as they are."""
+        every paper's membership. Papers in it by their folder stay as they are.
+        A name in another project moves it there, to the place `order` if given."""
         guard(x_refs)
         try:
             old, new = existing(old), collection.clean_name(new)
@@ -1004,7 +1019,7 @@ def create_app(watch: bool = False) -> FastAPI:
                 if any(collection.matches(c["name"], new) for c in collection.listing(cfg, conn)):
                     raise collection.Invalid(f"#{new} exists already")
             with db() as conn:
-                count = collection.rename(cfg, old, new, conn)
+                count = collection.rename(cfg, old, new, conn, order)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
         with db() as conn:

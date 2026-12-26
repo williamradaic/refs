@@ -20,9 +20,10 @@ const MANY = 4;            // more icons than this after the first name become "
 
 export const projectInfo = (name) => state.collectionInfo?.[name] ?? {};
 const topOf = (name) => name.split("/")[0];
+const parentOf = (name) => name.slice(0, Math.max(0, name.lastIndexOf("/")));      // "" for a project
 // A name nothing knows gets the gray cap. Before the sidebar has loaded nothing
 // is known, so its place stays empty until repaintLooks().
-export const lookOf = (name) => state.collectionInfo?.[name] ?? state.collectionInfo?.[topOf(name)]
+export const lookOf = (name) => state.collectionInfo?.[name] ?? state.collectionInfo?.[parentOf(name)] ?? state.collectionInfo?.[topOf(name)]
   ?? { icon: state.collectionInfo ? "graduation-cap" : "", color: "gray" };
 
 // --- icons ---------------------------------------------------------------------------------
@@ -45,7 +46,7 @@ export function drawLook({ icon, color }, size = 14, name = "") {
     `<use href="#pi-${esc(icon)}${size >= 20 ? "-l" : ""}"/></svg>`;
 }
 
-// A project's icon in its color; a part has its project's.
+// A project's icon in its color; a part has its project's unless it was given its own.
 export const projectIcon = (name, size = 14) => drawLook(lookOf(name), size, name);
 
 // Give everything on the page the look its project has now: after a change, and
@@ -83,8 +84,8 @@ export function projectChip(name) {
 // nothing else does. The icon is a button that opens the picker.
 export function projectTitle(name, { read = 0, total = 0 } = {}) {
   const look = lookOf(name), of = `${read} of ${total} read`;
-  return `<h1 class="ptitle pc-${esc(look.color)}" data-look-of="${esc(name)}"><button class="picon" type="button" data-project-look="${esc(topOf(name))}"
-      aria-label="Icon and color of ${esc(topOf(name))}" title="Icon and color">${drawLook(look, 20, name)}</button><span>${esc(name)}</span></h1>` +
+  return `<h1 class="ptitle pc-${esc(look.color)}" data-look-of="${esc(name)}"><button class="picon" type="button" data-project-look="${esc(name)}"
+      aria-label="Icon and color of ${esc(name)}" title="Icon and color">${drawLook(look, 20, name)}</button><span>${esc(name)}</span></h1>` +
     (total ? `<span class="pprog pc-${esc(look.color)}" data-look-of="${esc(name)}"><span class="pbar" role="img" aria-label="${of}"><i style="width: ${
       Math.round(100 * read / total)}%"></i></span>${of}</span>` : "");
 }
@@ -118,12 +119,16 @@ export function openPicker(anchor, name, use = null) {
       style="grid-area: ${i % 3 + 1} / ${Math.floor(i / 3) + 1}" title="${label}" aria-label="${label}"><i></i></button>`).join("");
   const icons = Object.entries(ICONS).map(([icon, [label]]) => `<button type="button" class="pickicon" data-icon="${icon}"
       title="${label}" aria-label="${label}">${drawLook({ icon, color: "now" }, 24)}</button>`).join("");
-  box.innerHTML = `<h2 class="heading" id="pickcolor">Color</h2><div class="swatches" role="group" aria-labelledby="pickcolor">${cells}</div>
+  // A part can have the look of what it is in, now and when that changes.
+  const inside = state.collectionInfo?.[parentOf(name)] ? parentOf(name) : null;
+  const inherit = inside ? `<button type="button" class="btn picksame" data-inherit>Same as ${esc(inside)}</button>` : "";
+  box.innerHTML = `${inherit}<h2 class="heading" id="pickcolor">Color</h2><div class="swatches" role="group" aria-labelledby="pickcolor">${cells}</div>
     <h2 class="heading" id="pickicon">Icon</h2><div class="pickicons" role="group" aria-labelledby="pickicon">${icons}</div>`;
 
   // Show what is chosen; one button per group is in the tab order, arrows do the rest.
   function mark() {
     const look = now();
+    box.querySelector("[data-inherit]")?.setAttribute("aria-pressed", String(!look.icon_chosen && !look.color_chosen));
     box.querySelector(".pickicons").className = `pickicons pc-${look.color}`;
     for (const [key, value] of [["color", look.color], ["icon", look.icon]]) {
       const group = [...box.querySelectorAll(`[data-${key}]`)];
@@ -137,7 +142,8 @@ export function openPicker(anchor, name, use = null) {
   box.addEventListener("click", (event) => {
     const b = event.target.closest("button");
     if (!b) return;
-    if (b.dataset.color) set({ color: b.dataset.color });
+    if (b.dataset.inherit !== undefined) set({ icon: "", color: "" });
+    else if (b.dataset.color) set({ color: b.dataset.color });
     else set({ icon: b.dataset.icon });
   });
   box.addEventListener("keydown", (event) => {
@@ -198,12 +204,16 @@ async function saveLook(name, change) {
   }
 }
 
-// Redraw what shows this project: its parts look like it, so theirs too.
+// Redraw what shows this project, and the parts that take their look from it.
 function repaint(name, was) {
   const c = state.collectionInfo[name];
   if (was.icon === c.icon && was.color === c.color) return;
-  for (const part of Object.values(state.collectionInfo)) {
-    if (part.name.startsWith(name + "/")) Object.assign(part, { icon: c.icon, color: c.color });
+  const parts = Object.values(state.collectionInfo).filter((p) => p.name.startsWith(name + "/"))
+    .sort((a, b) => a.name.split("/").length - b.name.split("/").length);        // the outer ones first
+  for (const part of parts) {
+    const from = state.collectionInfo[parentOf(part.name)] ?? c;
+    if (!part.icon_chosen) part.icon = from.icon;
+    if (!part.color_chosen) part.color = from.color;
   }
   repaintLooks();
 }
