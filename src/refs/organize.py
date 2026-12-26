@@ -19,8 +19,6 @@ never moved or trashed, and nothing is ever moved into them.
 
 from __future__ import annotations
 
-import os
-import shutil
 import sqlite3
 from pathlib import Path, PurePosixPath
 
@@ -198,9 +196,8 @@ def move(cfg: Config, conn: sqlite3.Connection, rel: str, folder: str) -> str:
     if reason := rename.blocked_reason(cfg, rel):
         raise Refused(f"this file is left alone: {reason}")
     file_hash, source, target = _target(cfg, conn, rel, folder)
-    os.rename(source, target)
     new_rel = f"{folder}/{source.name}"
-    rename.journal(cfg, rel, new_rel, file_hash, action="move")
+    rename.relocate(cfg, rel, new_rel, file_hash, "move")
     return new_rel
 
 
@@ -214,9 +211,8 @@ def copy(cfg: Config, conn: sqlite3.Connection, rel: str, folder: str) -> str:
     """
     folder = folder.strip("/")
     file_hash, source, target = _target(cfg, conn, rel, folder)
-    shutil.copy2(source, target)                   # keeps the modification time
     new_rel = f"{folder}/{source.name}"
-    rename.journal(cfg, rel, new_rel, file_hash, action="copy")
+    rename.relocate(cfg, rel, new_rel, file_hash, "copy")
     keep_copies(cfg, file_hash)
     return new_rel
 
@@ -258,9 +254,6 @@ def file_many(cfg: Config, conn: sqlite3.Connection, paths: list[str], folder: s
     own, so one refusal (a name already there, say) does not stop the rest.
     Returns ([(path, new path)], [(path, why it was refused)]). Every success
     is one journal entry, so undoing len(done) steps reverses the batch."""
-    import json
-    from datetime import datetime, timezone
-
     unique_paths = list(dict.fromkeys(paths))
     if not unique_paths:
         return [], []
@@ -287,7 +280,6 @@ def file_many(cfg: Config, conn: sqlite3.Connection, paths: list[str], folder: s
         f"SELECT path, hash FROM paths WHERE path IN ({placeholders})", unique_paths
     ).fetchall())
     blocked_cache: dict[str, str | None] = {}
-    journal_lines: list[str] = []
     kept_hashes: list[str] = []
     done, refused = [], []
 
@@ -306,23 +298,16 @@ def file_many(cfg: Config, conn: sqlite3.Connection, paths: list[str], folder: s
             target = target_dir / source.name
             if target.exists():
                 raise Refused(f"{folder} already has a file called {source.name}")
-            if mode == "copy":
-                shutil.copy2(source, target)
-                kept_hashes.append(file_hash)
-            else:
-                os.rename(source, target)
             new_rel = f"{folder}/{source.name}"
-            journal_lines.append(json.dumps({
-                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "from": rel, "to": new_rel, "hash": file_hash, "action": mode,
-            }, ensure_ascii=False) + "\n")
+            rename.relocate(cfg, rel, new_rel, file_hash, mode)
+            if mode == "copy":
+                kept_hashes.append(file_hash)
             done.append((rel, new_rel))
         except Refused as error:
             refused.append((rel, str(error)))
         except OSError as error:                     # e.g. the file vanished meanwhile
             refused.append((rel, f"{type(error).__name__}: {error}"))
 
-    rename.journal_many(cfg, journal_lines)
     if kept_hashes:
         keep_copies_many(cfg, kept_hashes)
     return done, refused

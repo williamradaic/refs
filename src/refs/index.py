@@ -305,6 +305,41 @@ def _ancestors(file_hash: str, supersedes: dict[str, str | None]) -> list[str]:
     return chain
 
 
+# An annotated PDF is a new file to the computer; `supersedes` ties it to the
+# version that was read. The index can be deleted, and another Mac has its own, so
+# the work remembers this too: `versions`, {content on disk: content in `files`}.
+VERSIONS_KEPT = 20
+
+
+def _versions_from_works(conn: sqlite3.Connection, all_works: dict[str, dict]) -> None:
+    """Tell a new index which PDFs are annotated versions of which."""
+    known = [(older, newer) for w in all_works.values() for newer, older in (w.get("versions") or {}).items()]
+    if known:
+        conn.executemany("UPDATE files SET supersedes=? WHERE hash=? AND supersedes IS NULL AND hash<>?",
+                         [(older, newer, older) for older, newer in known])
+
+
+def _versions_to_works(cfg: Config, all_works: dict[str, dict], file_to_work: dict[str, str],
+                       versions_by_hash: dict[str, list[str]]) -> None:
+    """Note the annotated versions on disk on their works."""
+    found: dict[str, dict[str, str]] = {}
+    for file_hash, chain in versions_by_hash.items():
+        if file_hash in file_to_work or len(chain) == 1:
+            continue
+        filed = next((h for h in chain if h in file_to_work), None)
+        if filed is not None:
+            found.setdefault(file_to_work[filed], {})[file_hash] = filed
+    for work_id, versions in found.items():
+        work = all_works.get(work_id)
+        before = (work or {}).get("versions") or {}
+        if work is None or all(before.get(new) == old for new, old in versions.items()):
+            continue
+        work = all_works[work_id] = copy.deepcopy(work)
+        kept = {k: v for k, v in before.items() if k not in versions}
+        work["versions"] = dict([*kept.items(), *versions.items()][-VERSIONS_KEPT:])
+        records.write_json(works.works_dir(cfg) / f"{work_id}.json", work)
+
+
 def _reading_rank(e: tuple[int, int, int]) -> tuple[int, int]:
     return (reading.RANK.get(reading.detect(e[0], e[1]), -1), e[1])
 
@@ -441,8 +476,9 @@ def _refresh_derived_with_aux(
 
     # 2. Per file: metadata from its read record if the pipeline has processed it,
     #    otherwise the most informative file name among its paths.
-    supersedes = dict(conn.execute("SELECT hash, supersedes FROM files").fetchall())
     file_to_work, all_works, all_reads = works.sync_with_state(cfg)
+    _versions_from_works(conn, all_works)
+    supersedes = dict(conn.execute("SELECT hash, supersedes FROM files").fetchall())
     note_text = notes.bodies(cfg)           # your reading notes, by citekey
     hl_text = highlights.all_text_by_hash(conn)
 
@@ -455,6 +491,7 @@ def _refresh_derived_with_aux(
         h: next((file_to_work[v] for v in versions if v in file_to_work), None)
         for h, versions in versions_by_hash.items()
     }
+    _versions_to_works(cfg, all_works, file_to_work, versions_by_hash)
     from_folders: dict[str, dict[str, None]] = {}       # work id (or hash) -> names, in order
     for file_hash, located in by_hash.items():
         names = from_folders.setdefault(work_of_hash[file_hash] or file_hash, {})

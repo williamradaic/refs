@@ -15,7 +15,8 @@ export async function undoBatch(count) {
   const result = await post("/api/undo", { count });
   state.lastBatch = 0;
   state.lastFiled = 0;
-  say(`Undone: ${result.restored} of ${count}.`);
+  if (result.problem) say(`Undone: ${result.restored} of ${count}. ${result.problem}`, 15000, { tone: "warn" });
+  else say(`Undone: ${result.restored} of ${count}.`);
   loadSidebar(); search();
 }
 

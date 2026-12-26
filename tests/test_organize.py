@@ -142,7 +142,8 @@ def test_undo_never_trashes_a_copy_whose_original_is_gone(lib):
     scan.scan(lib.cfg, index.connect(lib.cfg))
     lib.client.post("/api/copy", json={"path": DUMP_NAME, "folder": READINGS}, headers=H)
     (lib.root / DUMP_NAME).unlink()                  # the copy is now the only one
-    assert lib.client.post("/api/undo", json={"count": 1}, headers=H).json() == {"restored": 0}
+    answer = lib.client.post("/api/undo", json={"count": 1}, headers=H).json()
+    assert answer["restored"] == 0 and "the only copy left" in answer["problem"]
     assert (lib.root / READINGS / "w4264.pdf").exists()
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import errno
 import hashlib
 from email.parser import BytesParser
 from email.policy import default as email_policy
@@ -27,18 +28,20 @@ from pathlib import Path
 
 from fastapi import Body, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .. import (about, access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads, folderimport,
                 highlights, inbox, index, ingest, keys, library, looks, notes, notices, onboarding, organize, providers, reading, records, rename, resolve,
-                ris, settings, shared, subjects, updates, venues, works, zotero)
+                ris, safety, settings, shared, storage, subjects, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
 from .. import contexts as contexts_mod     # sidebar() has a local named `contexts`
 from .. import scan as scanner
 from ..brand import APP
 from ..cli import _split_query
+from . import peer
 
 STATIC = Path(__file__).parent / "static"
 
@@ -73,6 +76,20 @@ def create_app(watch: bool = False) -> FastAPI:
     @app.exception_handler(records.NewerData)
     async def newer_data(_request, error: records.NewerData):
         return JSONResponse({"error": str(error), "detail": str(error)}, status_code=409)
+
+    @app.exception_handler(records.Unreadable)
+    async def unreadable(_request, error: records.Unreadable):
+        return JSONResponse({"error": str(error), "detail": str(error)}, status_code=409)
+
+    # The disk said no: which file and why, rather than a bare 500.
+    @app.exception_handler(OSError)
+    async def disk_trouble(_request, error: OSError):
+        full = error.errno in {errno.ENOSPC, errno.EDQUOT}
+        said = ("The disk is full, so nothing was saved. Free some space and try again." if full else
+                f"The disk did not allow that: {error.strerror or error}"
+                + (f" ({Path(os.fsdecode(error.filename)).name})" if error.filename else ""))
+        return JSONResponse({"error": said, "detail": said}, status_code=507 if full else 500)
+
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     # --- who may talk to this server -----------------------------------------------
@@ -83,6 +100,28 @@ def create_app(watch: bool = False) -> FastAPI:
         client = request.client.host if request.client else ""
         if client not in {"127.0.0.1", "::1", "testclient"}:
             return PlainTextResponse(f"{APP} only answers this computer.", status_code=403)
+        # ... and only you: other accounts on this Mac reach 127.0.0.1 too (peer.py).
+        server = request.scope.get("server")
+        if client != "testclient" and server and not await run_in_threadpool(peer.mine, request.client.port, server[1]):
+            return PlainTextResponse(f"This {APP} belongs to another account on this computer.", status_code=403)
+        response = await call_next(request)
+        # Another website may not show refs inside its own page, where it could
+        # trick you into pressing refs' buttons.
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+        return response
+
+    # While the library folder is not there (a disk not connected, a folder
+    # moved), nothing in it can be changed; settings can.
+    _WITHOUT_LIBRARY = ("/api/settings", "/api/access", "/api/onboarding", "/api/preferences", "/api/safety",
+                        "/api/capture-prefs", "/api/scan")
+
+    @app.middleware("http")
+    async def library_there(request, call_next):
+        if request.method == "POST" and not request.url.path.startswith(_WITHOUT_LIBRARY) \
+                and not config.not_set_up(cfg) and safety.library_missing(cfg):
+            said = f"The library folder is not there: {config.short_home(cfg.dropbox_root)}. Nothing was changed."
+            return JSONResponse({"error": said, "detail": said}, status_code=409)
         return await call_next(request)
 
     # 3. Only from refs' own page. A browser names the site a request comes from
@@ -217,11 +256,32 @@ def create_app(watch: bool = False) -> FastAPI:
     def changes() -> dict:
         """What the folder watcher last did. The page polls this and reloads the
         list when `generation` moves, so a PDF saved in Finder shows up by itself."""
+        said = safety.messages(cfg)
         if watcher is None:
-            return {"watching": False, "generation": 0, "last_pass": None, "message": "",
+            return {"safety": said, "blocked": gone(), "program": access.program(), "library": library_name(),
+                    "watching": False, "generation": 0, "last_pass": None, "message": "",
                     "progress": None, "pending": False, "recent": [], "openalex": settings.openalex(),
                     "ai": providers.of(cfg).about()}
-        return {**watcher.status(), "openalex": settings.openalex(), "ai": providers.of(cfg).about()}
+        status = watcher.status()
+        return {**status, "safety": said, "blocked": gone() or [b for b in status["blocked"] if b["path"]],
+                "library": library_name(), "openalex": settings.openalex(), "ai": providers.of(cfg).about()}
+
+    def library_name() -> str:
+        return config.short_home(cfg.dropbox_root)
+
+    def gone() -> list[dict]:
+        """The library folder itself, when it is not there: asked each time, as
+        a folder that is gone tells nobody."""
+        if config.not_set_up(cfg) or not safety.library_missing(cfg):
+            return []
+        return [{"path": "", "by": "missing", "why": "not found"}]
+
+    @app.post("/api/safety/seen")
+    def safety_seen(x_refs: str | None = Header(default=None)) -> dict:
+        """You read what refs said about damaged or conflicting records."""
+        guard(x_refs)
+        safety.dismiss(cfg)
+        return {"ok": True}
 
     @app.get("/api/job/{job_id}")
     def job(job_id: str) -> dict:
@@ -497,7 +557,7 @@ def create_app(watch: bool = False) -> FastAPI:
                                                  user(i).get("queued") or ""))
         items = [shape(item, all_works, note_keys,
                        extra={"why": item.get("why"), "match": item.get("match")})
-                 for item in found[:800]]
+                 for item in found]
         answer = {"items": items, "asked": outcome.asked, "message": outcome.message}
         if view == "all" and not filters:
             with db() as conn:
@@ -1060,7 +1120,7 @@ def create_app(watch: bool = False) -> FastAPI:
         if added:
             from .. import bibkeys
             added_ids = {a["id"] for a in added}
-            mutable = {wid: dict(w) for wid, w in all_works.items()}
+            mutable = works.load_all(cfg)
             bibkeys.learn(cfg, mutable)
             for wid in added_ids:
                 if wid in mutable:
@@ -1350,9 +1410,13 @@ def create_app(watch: bool = False) -> FastAPI:
         """Reverse the last `count` renames or moves (the journal is shared with the CLI)."""
         guard(x_refs)
         with ingest.exclusive(cfg), db() as conn:
-            restored = rename.undo(cfg, max(0, min(count, 500)))
+            problem = None
+            try:
+                restored = rename.undo(cfg, max(0, min(count, 500)))
+            except rename.CannotUndo as error:
+                restored, problem = error.restored, str(error)
             scanner.scan(cfg, conn)
-        return {"restored": len(restored)}
+        return {"restored": len(restored), **({"problem": problem} if problem else {})}
 
     @app.get("/api/copies")
     def copies() -> dict:
@@ -2279,7 +2343,7 @@ def create_app(watch: bool = False) -> FastAPI:
         while target.exists():                     # never overwrite an existing file
             target = target.with_name(f"{Path(safe).stem}-{number}.pdf")
             number += 1
-        target.write_bytes(body)
+        storage.write_file(body, target)
         return start_add(str(target), target.name, queue, collections=names, appendix_of=appendix_of or None)
 
     # --- published updates (updates.py) & batch import (batch.py) ----------------------
