@@ -435,7 +435,7 @@ def identify(cfg: Config, file_hash: str, rel: str, *, kind: str | None = None,
         if what is None:
             label = {"doi": "DOI ", "arxiv": "arXiv ", "nber": "NBER w", "jstor": "JSTOR "}[key]
             refused = refused or (f"{label}{value} is registered as \"{record.title}\", "
-                                  "and that title and its authors are not at the top of this PDF")
+                                  "and this PDF does not clearly show that title and its authors at the top")
             continue
         if not any(record.doi and record.doi == other.doi for _, _, other, _, _ in own):
             own.append((key, value, record, what, retitled))
