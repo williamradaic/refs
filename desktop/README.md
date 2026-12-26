@@ -1,6 +1,6 @@
 # The desktop app
 
-refs as an app, with [Electron](https://www.electronjs.org): a window of its own around the page that `refs serve` gives a browser, with Python and refs inside. For the Mac first. It is not signed and does not update itself yet.
+refs as an app, with [Electron](https://www.electronjs.org): a window of its own around the page that `refs serve` gives a browser, with Python and refs inside. For the Mac first. It has no Apple signature (`npm run pack` seals it with an ad hoc one) and does not update itself yet.
 
 ```sh
 cd desktop

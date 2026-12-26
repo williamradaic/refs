@@ -114,6 +114,7 @@ class Watcher:
         self._warned_no_key = False
         # Read by the web page to know when to reload the list.
         self.generation = 0
+        self._had = None                   # what the index held after the last pass (_holds)
         self.last_pass: str | None = None
         self.last_message = ""
         # The pass in progress: {"stage": scanning|zotero|indexing|reading|filing, "done",
@@ -332,6 +333,11 @@ class Watcher:
                 _log("pass failed:\n" + traceback.format_exc())
                 self._tell(f"{APP}: watcher error", "A pass failed; details in ~/Library/Logs/refs.log.")
 
+    @staticmethod
+    def _holds(conn) -> tuple:
+        """How many PDFs the index holds, and in how many places."""
+        return tuple(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in ("files", "paths"))
+
     def run_pass(self) -> list[ingest.Ingested]:
         """One scan-and-ingest pass. Public so it can be run directly (and tested)."""
         cfg = self.cfg
@@ -341,6 +347,8 @@ class Watcher:
             self._stage("scanning", 0, 0)
             conn = index.connect(cfg)
             try:
+                # `refs add` in a terminal files its PDF itself, so the scan finds nothing new.
+                elsewhere = self._had is not None and self._holds(conn) != self._had
                 report = scanner.scan(cfg, conn, progress=self._scanning)
                 self._remember_scan(report)
                 self.blocked = report.blocked
@@ -399,6 +407,7 @@ class Watcher:
                 if time.monotonic() >= self._look_up_at:
                     self._look_up_at = time.monotonic() + LOOK_UP_EVERY
                     again = ingest.look_up_again(cfg, conn)
+                self._had = self._holds(conn)
             finally:
                 conn.close()
                 self.progress = None
@@ -406,7 +415,11 @@ class Watcher:
                     self.last_pass_seconds = round(time.time() - self.pass_started, 1)
                 self.pass_started = None
         self.last_pass = datetime.now().isoformat(timespec="seconds")
+        before = self.generation
         self._report(report, results)
+        if elsewhere and self.generation == before:
+            self.generation += 1
+            self.last_message = ""             # whoever did it has said so
         if again:
             self.generation += 1
             self.last_message = f"checked {again} paper{'s' if again != 1 else ''} with the registries again"

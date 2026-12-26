@@ -24,7 +24,7 @@
     "icon": "icon.png",
     "publish": null,
     "directories": { "output": "dist" },
-    "mac": { "target": "dir", "category": "public.app-category.education" },
+    "mac": { "target": "dir", "category": "public.app-category.education", "identity": "-", "hardenedRuntime": false },
     "linux": { "target": "dir", "category": "Education" }
   }
 }

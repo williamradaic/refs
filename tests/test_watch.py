@@ -200,3 +200,15 @@ def test_every_pass_asks_for_library_bib_even_without_changes(lib):
     watcher.run_pass()
     watcher.run_pass()                   # nothing changed in between
     assert len(pokes) == 2
+
+
+def test_the_page_reloads_after_a_pdf_was_added_from_the_terminal(lib):
+    watcher = lib.watcher()
+    watcher.run_pass()
+    seen = watcher.generation
+    lib.write("papers-dump/w4264.pdf")
+    lib.watcher().run_pass()                         # as `refs add` does: another process files it
+    watcher.run_pass()
+    assert watcher.generation == seen + 1
+    watcher.run_pass()                               # and only once
+    assert watcher.generation == seen + 1
