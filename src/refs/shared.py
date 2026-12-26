@@ -5,7 +5,7 @@ A project shared with coauthors has a Dropbox shared folder (collections.json:
 the paper and the shared folder gets a copy:
 
 * Putting a paper in a shared collection copies its library file into the
-  collection's folder (organize.copy: journaled, undoable).
+  collection's folder (organize.copy_many: journaled, undoable).
 * Taking it out never deletes anything by itself; the page asks whether the
   shared copy should go to the Trash.
 * A PDF a coauthor adds to the shared folder is offered under Triage
@@ -101,7 +101,7 @@ def copy_in(cfg: Config, conn: sqlite3.Connection, work_ids: list[str], name: st
         wid_by_source: dict[str, list[str]] = {}
         for wid, src in to_copy:
             wid_by_source.setdefault(src, []).append(wid)
-        done, failed = organize.file_many(cfg, conn, [src for _, src in to_copy], folder, mode="copy")
+        done, failed = organize.copy_many(cfg, conn, [src for _, src in to_copy], folder)
         for src, new_path in done:
             for wid in wid_by_source.get(src, ()):
                 copied.append((wid, new_path))

@@ -212,12 +212,14 @@ def test_project_new_registers_and_makes_the_folder(lib, capsys):
 
 
 def test_collection_add_remove_and_list(lib, capsys):
-    assert cli.main(["collection", "add", "thesis", "salience"]) == 0
+    assert cli.main(["project", "add", "thesis", "salience"]) == 0
     assert "added to thesis" in capsys.readouterr().out
     assert works.load_all(lib.cfg)[lib.work[SALIENCE]]["user"]["collections"] == ["thesis"]
     assert titles(index.search(lib.conn, [], {"collection": "thesis"})) == ["Salience and Taxation"]
 
-    assert cli.main(["collection", "list", "--json"]) == 0
+    assert cli.main(["collection", "list"]) == 0           # its older name
+    assert "thesis" in capsys.readouterr().out
+    assert cli.main(["project", "list", "--json"]) == 0
     names = {r["name"] for r in json.loads(capsys.readouterr().out)}
     assert {"220a", "bets", "thesis"} <= names
 
@@ -353,7 +355,7 @@ def test_names_imported_as_written_are_read_cleaned_and_can_be_deleted(lib):
     assert works.load_all(lib.cfg)[salience]["user"]["collections"] == ["card-dahl-style"]
     # A name no collection has is refused, not reported as deleted.
     answer = client.post("/api/collections/delete", json={"name": "suburbia"}, headers=H)
-    assert answer.status_code == 400 and "no collection" in answer.json()["detail"]
+    assert answer.status_code == 400 and "no project" in answer.json()["detail"]
 
 
 def test_zotero_import_cleans_collection_names(lib):

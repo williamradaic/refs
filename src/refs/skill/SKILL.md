@@ -17,8 +17,8 @@ already in the library.
 
 To learn this library: `refs status --json` gives the library folder, the
 watched folders (`roots`), the quick-add folder (`dump`), the folders whose
-text must never go to an AI (`never_sent_to_ai`) and totals; `refs collection
-list --json` lists the projects (collections). If `refs` says it is not set up, tell
+text must never go to an AI (`never_sent_to_ai`) and totals; `refs project
+list --json` lists the projects. If `refs` says it is not set up, tell
 the user to run `refs init` (or open the page); do not set it up for them.
 
 ## Finding papers
@@ -26,18 +26,17 @@ the user to run `refs init` (or open the page); do not set it up for them.
 ```sh
 refs find <words> [filters] --json          # best matches first; default limit 50
 refs find berry levinsohn pakes --json --limit 3
-refs find collection:<name> kind:paper --json --all
+refs find project:<name> kind:paper --json --all
 ```
 
 Words match title, authors, author initials ("blp"), citekeys, file names,
 tags, descriptions and the user's reading notes, as prefixes. A query of
 several words is also matched by meaning (a local embedding model, free), so a
 description works: `refs find paper on misperceived nonlinear tax schedules
---json`. Field abbreviations such as `IO`, `PF`, `RDD` match their spelled-out
-tags. Filters: `collection:<name>` (also written `#<name>`, quoted in a shell:
-a project; `thesis` includes its parts such as `thesis/tax-salience`),
-`project:` (a collection, or a folder name),
-`area:`, `in:` (context contains), `topic:`,
+--json`. In an economics library, abbreviations such as `IO`, `PF`, `RDD` match their
+spelled-out tags. Filters: `project:<name>` (also written `#<name>`, quoted in a shell;
+`thesis` includes its parts such as `thesis/tax-salience`),
+`area:`, `in:` (context contains),
 `kind:` (`paper`, `book`, `chapter`; `other` for PDFs that are not papers, which
 are listed only when asked for), `year:`, `author:`, `tag:`, `status:`, `read:` (`read`,
 `reading`, `unread`), `queued:yes`, `has:appendix`, `has:retraction`, `has:correction`.
@@ -47,7 +46,7 @@ Each JSON result has `title`, `authors` (surnames), `year`, `venue`, `doi`,
 from the paper itself), `read_status` (set by the user, or detected from their
 highlights in the PDF), `queued` (when they put it on their reading queue, or
 null), `collections` (the projects it belongs to) and `locations`
-(`path` relative to the library folder, plus `context` and `topic`) and `appendices` (the
+(`path` relative to the library folder, plus `context`) and `appendices` (the
 paper's online appendices: `path`, `label`, `pages`; they are not the paper and have
 no citekey: cite the paper) and `notices` (retractions, expressions of concern and
 corrections Crossref lists, worst first; empty for most papers. Tell the user before
@@ -71,7 +70,7 @@ Other read-only commands:
 ```sh
 refs path <query>       # absolute path of the best match (to read the PDF)
 refs open <query>       # open it in the default PDF viewer (only when asked to show it)
-refs collection list --json   # collections: name, folder, shared, bib_file, works
+refs project list --json      # projects: name, folder, shared, bib_file, works
 refs appendix <query> --json  # a paper's online appendices and their absolute paths
 refs notices --json     # the library's retracted and corrected papers
 refs wanted             # papers saved without a PDF yet
@@ -84,8 +83,8 @@ refs doctor --offline   # whether refs is set up and working
 ```sh
 refs bib <query>                       # BibTeX of the best match
 refs bib <query> --limit 5             # several matches
-refs bib collection:<name>             # every work in a collection
-refs bib collection:<name> --append    # into the collection's own .bib file, if it has one
+refs bib project:<name>                # every work in a project
+refs bib project:<name> --append       # into the project's own .bib file, if it has one
 refs bib <query> --append path/to/references.bib
 ```
 
@@ -134,25 +133,25 @@ its first page; to file one yourself (free, nothing is read):
 refs add <file.pdf | direct PDF link> --appendix-of <citekey> [--label "Data appendix"]
 ```
 
-## Collections
+## Projects
 
-A paper belongs to any number of collections (projects), whatever
+A paper belongs to any number of projects, whatever
 folder its PDF is in. Put a paper in one when the user asks (for instance "add
 this to my bets reading list"):
 
 ```sh
-refs collection add <name> <search>      # the best match; --all for every match
-refs collection remove <name> <search>
+refs project add <name> <search>      # the best match; --all for every match
+refs project remove <name> <search>
 refs project new <name> [--folder F] [--shared] [--bib F]
 ```
 
-A new name makes a new collection, so check the existing names first
-(`refs collection list --json`) rather than inventing a near-duplicate.
-`refs add <link> --to <name>` adds a paper straight into a collection. A
+A new name makes a new project, so check the existing names first
+(`refs project list --json`) rather than inventing a near-duplicate.
+`refs add <link> --to <name>` adds a paper straight into a project. A
 paper's first location is its library copy: read and cite that one. Putting a
-paper in a *shared* collection copies its PDF into a folder coauthors see;
+paper in a *shared* project copies its PDF into a folder coauthors see;
 do that only when asked.
-`library.bib` in refs' folder holds every paper with its PDF and collections;
+`library.bib` in refs' folder holds every paper with its PDF and projects;
 it is for the user's other reference managers, not for citing (use `refs bib`).
 
 ## The reading queue
@@ -171,7 +170,7 @@ only when asked for exactly that: `refs rename ... --apply` and
 `refs init`, `refs service ...`, `refs setup-key` and
 `refs uninstall`. Never move, rename or delete PDFs in the library folders
 yourself; refs keeps an undo journal for the changes it makes, and the web
-page has Review views for renames, copies and filing papers.
+page has Triage views for renames and copies.
 
 Folders listed in `never_sent_to_ai` (`refs status --json`) hold confidential
 documents: refs indexes them but never sends their text to a model, and

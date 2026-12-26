@@ -2,8 +2,7 @@
 
 A literature review often ends with a pile of PDFs in ~/Downloads. The page's
 Downloads view lists them, and takes the ones you tick into the quick-add
-folder or straight into a project folder, after which they are read
-like any other new PDF (`refs add`, run by the web server).
+folder, after which they are read like any other new PDF (`refs add`, run by the web server).
 
 Downloads also holds receipts, tickets, bank statements and forms, so each PDF
 is first sorted, on this Mac and for free (no model, nothing sent anywhere),
@@ -345,26 +344,12 @@ def warm(cfg: Config) -> None:
 
 # --- Taking in ----------------------------------------------------------------------------
 
-def destination(cfg: Config, folder_rel: str | None) -> tuple[str, Path]:
-    """Check where PDFs from Downloads may go: the quick-add folder (None), or
-    a folder refs scans, the same ones "file to…" accepts. Returns (rel, path)."""
-    if folder_rel is None or folder_rel.strip("/") == cfg.dump.strip("/"):
-        rel = cfg.dump.strip("/")
-        path = cfg.absolute(rel)
-        path.mkdir(parents=True, exist_ok=True)      # the dump may not exist yet
-        return rel, path
-    rel = folder_rel.strip().strip("/")
-    if not rel or ".." in PurePosixPath(rel).parts or rel.startswith("."):
-        raise Refused("not a folder in the library")
-    in_dump = rel.startswith(cfg.dump.strip("/") + "/")
-    if not in_dump and not cfg.is_watched(rel):
-        raise Refused("that folder is outside the watched folders")
-    if reason := organize._folder_allowed(cfg, rel):
-        raise Refused(f"cannot put PDFs in that folder: {reason}")
-    path = cfg.absolute(rel)
-    if not path.is_dir():
-        raise Refused("that folder does not exist")
-    return rel, path
+def destination(cfg: Config) -> tuple[str, Path]:
+    """Where PDFs taken in go: the quick-add folder, made if it is not there yet."""
+    rel = cfg.dump.strip("/")
+    target = cfg.absolute(rel)
+    target.mkdir(parents=True, exist_ok=True)
+    return rel, target
 
 
 def _free_name(target_dir: Path, name: str) -> Path:
@@ -388,9 +373,8 @@ def _source(where: Path, name: str) -> Path | str:
     return source
 
 
-def take(cfg: Config, conn: sqlite3.Connection, names: list[str], folder_rel: str | None,
-         mode: str = "move") -> dict:
-    """Move (or copy) the named PDFs from Downloads into the library.
+def take(cfg: Config, conn: sqlite3.Connection, names: list[str], mode: str = "move") -> dict:
+    """Move (or copy) the named PDFs from Downloads into the quick-add folder.
 
     Each file is tried on its own. A file the library already has, byte for
     byte, is left in Downloads and reported under `known`; so is the second
@@ -403,7 +387,7 @@ def take(cfg: Config, conn: sqlite3.Connection, names: list[str], folder_rel: st
     where = folder(cfg)
     if where is None:
         raise Refused("no Downloads folder is set (settings)")
-    rel_dir, target_dir = destination(cfg, folder_rel)
+    rel_dir, target_dir = destination(cfg)
     taken, known, refused = [], [], []
     candidates: list[tuple[str, Path, str]] = []
     for name in dict.fromkeys(names):               # each name once, in order

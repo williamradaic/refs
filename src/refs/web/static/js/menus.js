@@ -27,7 +27,7 @@ import { openImport } from "./importer.js";
 import { search, select } from "./list.js";
 import { SEP, closeMenu, dragFrom, menuOpen, menuOwner, openMenu, toggleMenu } from "./menu.js";
 import { panelShows, revealDetails, togglePanel } from "./panels.js";
-import { collect, openAddTo, openMoveTo } from "./pickers.js";
+import { collect, openAddTo } from "./pickers.js";
 import { pref, setPref } from "./prefs.js";
 import { openChooser, openPicker as openLook, openProject } from "./projects.js";
 import { deleteProject, removePapers, renameProject, trashCopy } from "./questions.js";
@@ -99,8 +99,6 @@ export function paperMenu(row) {
     SEP,
     w && { label: "Add to a project…", key: "#", run: () => openAddTo([w]) },
     here && { label: `Take out of ${state.collection}`, run: () => collect([w], state.collection, false) },
-    has && { label: "Move to folder…", key: "F", run: () => openMoveTo([path], "move") },
-    has && { label: "Copy to folder…", key: "C", run: () => openMoveTo([path], "copy") },
     SEP,
     w && { label: "Write a note", key: "n", run: inDetails(focusNote) },
     w && { label: "Edit the record…", run: inDetails(showEditor) },
@@ -160,8 +158,6 @@ export function selectionMenu() {
     { label: "Add to a project…", key: "#", off: none, run: () => batchAct("collect") },
     state.collection && { label: `Take out of ${state.collection}`, run: () => batchAct("uncollect") },
     bib && { label: `Add to ${bib.split("/").pop()}`, off: none, run: () => batchAct("append-bib") },
-    { label: "Move to folder…", key: "F", off: noPdf, run: () => batchAct("move") },
-    { label: "Copy to folder…", key: "C", off: noPdf, run: () => batchAct("copy") },
     SEP,
     { label: "Read the PDFs again…", off: noPdf, run: () => batchAct("reread") },
     SEP,
@@ -281,9 +277,6 @@ function fileMenu(el) {
     { label: "Show in Finder", run: () => post("/api/open", { path, reveal: true }) },
     { label: "Copy the file name", run: () => copyText(name, `Copied ${name}.`) },
     SEP,
-    { label: "Move to folder…", run: () => openMoveTo([path], "move") },
-    { label: "Copy to folder…", run: () => openMoveTo([path], "copy") },
-    SEP,
     extra && { label: "Rename the appendix…", run: () => renameAppendix(extra) },
     extra && { label: "Not an appendix of this paper", run: () => detachAppendix(path) },
     !extra && several && item?.work_id && { label: "This is the appendix", run: () => attachAppendix(item.work_id, { path }) },
@@ -400,7 +393,7 @@ const BAR = {
     { label: "Settings…", key: ",", run: press(",") },
   ],
   Edit: () => [
-    { label: "Undo the last move", key: "u", off: !state.lastFiled && "nothing to undo", run: press("u") },
+    { label: "Undo the last copies", key: "u", off: !state.lastFiled && "nothing to undo", run: press("u") },
     SEP,
     { label: "Find", key: "/", run: press("/") },
     SEP,

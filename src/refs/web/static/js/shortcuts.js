@@ -10,7 +10,7 @@ export const SHORTCUTS = [
   ["Open", [["⏎", "the PDF"], ["p", "in Preview"], ["f", "in Finder"], ["A", "its appendix"]]],
   ["Read", [["q", "queue"], ["Q", "queue, with a reason"], ["r", "next reading status"], ["n", "write a note"], ["1–4", "the tabs"]]],
   ["Copy", [["c", "citation"], ["b", "BibTeX"], ["y", "key"]]],
-  ["Organize", [["#", "add to a project"], ["F", "move to folder"], ["C", "copy to folder"],
+  ["Organize", [["#", "add to a project"], 
     ["u", "undo the last move"]]],
   ["Select", [["x", "this paper"], ["⌘A", "every paper"], ["⌘", "with a click: one more"], ["⇧", "with a click: a range"]]],
   ["Window", [["[ ]", "the library, the details"], ["a", "add a paper"], [".", "the paper’s menu"], ["F10", "the menu bar"],
@@ -25,7 +25,7 @@ export const FILTERS = [
   ["status:needs-review", "to check"], ["has:retraction", "retracted"],
 ];
 export const MORE_FILTERS = [
-  ["#thesis/lit", "one part of a project"], ["project:lit", "every project or part with that name"], ["topic:demand", "a topic folder"],
+  ["#thesis/lit", "one part of a project"], ["project:lit", "every project or part with that name"],
   ["kind:book", "books only"], ["kind:other", "PDFs that are not papers"], ["has:appendix", "with an online appendix"], ["has:correction", "corrected since"],
 ];
 

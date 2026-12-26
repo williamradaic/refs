@@ -24,7 +24,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
-from . import appendices, budget, collection, contexts, embed, highlights, naming, notes, notices, query, reading, records, works
+from . import appendices, budget, collection, contexts, embed, highlights, naming, notes, notices, query, reading, records, subjects, works
 from .config import Config
 
 # Bump when the tables change. An older index is simply dropped and rebuilt.
@@ -77,10 +77,7 @@ CREATE TABLE IF NOT EXISTS paths (
     last_seen   TEXT,
     context     TEXT,               -- e.g. Research/bets
     area        TEXT,
-    slug        TEXT,
-    section     TEXT,
-    topic       TEXT,
-    topic_order INTEGER
+    slug        TEXT
 );
 CREATE INDEX IF NOT EXISTS paths_hash ON paths(hash);
 CREATE INDEX IF NOT EXISTS paths_context ON paths(context);
@@ -137,7 +134,12 @@ def _setting_up(db_path: Path) -> Iterator[None]:
         yield
 
 
-def connect(cfg: Config) -> sqlite3.Connection:
+class Index(sqlite3.Connection):
+    """The index's connection, which also knows how to read a search."""
+    economics = True               # expand what economists abbreviate ("IO", "RDD")?
+
+
+def connect(cfg: Config) -> Index:
     """Open (and if needed create) the index."""
     db_path = cfg.index_db
     db_key: tuple[str, int, int] | None = None
@@ -146,7 +148,8 @@ def connect(cfg: Config) -> sqlite3.Connection:
         db_key = (str(db_path), st.st_dev, st.st_ino)
     except OSError:
         db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=30)
+    conn = sqlite3.connect(db_path, timeout=30, factory=Index)
+    conn.economics = subjects.economics(cfg.fields)
     conn.row_factory = sqlite3.Row            # rows behave like dictionaries
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA temp_store = MEMORY")
@@ -433,8 +436,8 @@ def guess_kind(rel: str, ctx: contexts.Context, guess: naming.NameGuess) -> str:
         if _NOT_PAPER_RE.search(text):
             return "other"
 
-    # Anything inside a readings/<topic>/ folder, or named like "Author 2017".
-    if ctx.topic or guess.looks_like_paper:
+    # Anything inside a folder of a readings folder, or named like "Author 2017".
+    if ctx.in_readings or guess.looks_like_paper:
         return "paper"
     return "unknown"
 
@@ -455,23 +458,17 @@ def _refresh_derived_with_aux(
     layout = contexts.layout_for(cfg)
     path_updates = []
     for row in conn.execute(
-        "SELECT path, hash, context, area, slug, section, topic, topic_order FROM paths"
+        "SELECT path, hash, context, area, slug FROM paths"
     ).fetchall():
         rel_path = row["path"]
         ctx = layout.derive(rel_path)
         if (row["context"] != ctx.key or row["area"] != ctx.area
-                or row["slug"] != ctx.slug or row["section"] != ctx.section
-                or row["topic"] != ctx.topic or row["topic_order"] != ctx.topic_order):
-            path_updates.append((
-                ctx.key, ctx.area, ctx.slug, ctx.section, ctx.topic,
-                ctx.topic_order, rel_path,
-            ))
+                or row["slug"] != ctx.slug):
+            path_updates.append((ctx.key, ctx.area, ctx.slug, rel_path))
         by_hash.setdefault(row["hash"], []).append((rel_path, ctx))
     if path_updates:
         conn.executemany(
-            "UPDATE paths SET context=?, area=?, slug=?, section=?, topic=?, "
-            "topic_order=? WHERE path=?",
-            path_updates,
+            "UPDATE paths SET context=?, area=?, slug=? WHERE path=?", path_updates,
         )
 
     # 2. Per file: metadata from its read record if the pipeline has processed it,
@@ -545,7 +542,7 @@ def _refresh_derived_with_aux(
             ids.update(guess.ids)
 
         # Defaults: guessed from names and folders.
-        kind_ctx = next((ctx for _, _, ctx in guesses if ctx.topic), best_ctx)
+        kind_ctx = next((ctx for _, _, ctx in guesses if ctx.in_readings), best_ctx)
         title, authors, year = best.title, best.authors, best.year
         kind, kind_source = guess_kind(best_path, kind_ctx, best), "path"
         status = venue = doi = description = None
@@ -619,7 +616,7 @@ def _refresh_derived_with_aux(
             " ".join(filter(None, [initials, citekey, *ids.values()])),
             " ".join([*(_stem(p) for p, _ in located),
                       *(_stem(n) for n in former_names), *extra_names.get(work_id, ())]),
-            " ".join([*(f"{ctx.key} {ctx.topic or ''} {ctx.section or ''}" for _, ctx in located),
+            " ".join([*(f"{ctx.key} {ctx.below}" for _, ctx in located),
                       *cols]),
             venue or "",
             " ".join(tags),
@@ -786,7 +783,7 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
         conn.execute("UPDATE files SET notices=? WHERE hash=?",
                      (json.dumps(found_notices, ensure_ascii=False) if found_notices else None, file_hash))
         locs = conn.execute(
-            "SELECT path, context, topic, section FROM paths WHERE hash=?", (file_hash,)
+            "SELECT path FROM paths WHERE hash=?", (file_hash,)
         ).fetchall() if not is_stub else []
         hl_rows = conn.execute(
             "SELECT quote, comment FROM highlights WHERE hash=? ORDER BY idx", (file_hash,)
@@ -795,6 +792,7 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
             " ".join(p for p in (r["quote"], r["comment"]) if p)
             for r in hl_rows if r["quote"] or r["comment"]
         )
+        layout = contexts.layout_for(cfg)
         conn.execute("DELETE FROM search WHERE hash=?", (file_hash,))
         conn.execute(
             "INSERT INTO search (hash, title, authors, aliases, filename, context, venue, tags, "
@@ -808,7 +806,7 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
                 " ".join([*(() if is_stub else [*(PurePosixPath(r["path"]).stem for r in locs),
                                                 *(PurePosixPath(n).stem for n in former_names)]),
                           *extra_names]),
-                " ".join([*(f"{r['context'] or ''} {r['topic'] or ''} {r['section'] or ''}" for r in locs),
+                " ".join([*(f"{ctx.key} {ctx.below}" for ctx in (layout.derive(r["path"]) for r in locs)),
                           *cols]),
                 venue or "",
                 " ".join(tags),
@@ -868,7 +866,7 @@ def update_collections(conn: sqlite3.Connection, work: dict) -> list[str]:
 # `#220a` is `collection:220a` (cli._split_query). project: (and course:, its older name) is a
 # collection too, and also still match the folder's own name (slug).
 FILTER_ALIASES = {"in": "context"}
-PATH_FILTERS = {"slug", "area", "context", "topic", "section"}
+PATH_FILTERS = {"slug", "area", "context"}
 FILE_FILTERS = {"kind", "year", "author", "status", "tag", "read", "queued", "collection",
                 "course", "project", "has"}
 
@@ -905,8 +903,7 @@ def _file_dict(row: sqlite3.Row, locations: list[sqlite3.Row]) -> dict:
         "locations": [
             {
                 "path": loc["path"], "context": loc["context"], "area": loc["area"],
-                "slug": loc["slug"], "section": loc["section"],
-                "topic": loc["topic"], "topic_order": loc["topic_order"],
+                "slug": loc["slug"],
                 "mtime": loc["mtime"], "birthtime": loc["birthtime"],
             }
             for loc in locations
@@ -950,14 +947,14 @@ def surnames(conn: sqlite3.Connection) -> set[str]:
     return names
 
 
-def _match_expression(terms: list[str], any_word: bool = False) -> str:
+def _match_expression(terms: list[str], any_word: bool = False, *, economics: bool = True) -> str:
     """The FTS5 query for the words: each quoted (so punctuation is harmless) and
-    prefix-matched; a known abbreviation also matches its expansion ("IO" finds
-    "industrial organization")."""
+    prefix-matched; in an economics library, a known abbreviation also matches
+    its expansion ("IO" finds "industrial organization")."""
     parts = []
     for term in terms:
         word = '"' + term.replace('"', '""') + '"*'
-        if full := query.abbreviation(term):
+        if economics and (full := query.abbreviation(term)):
             word = f'({word} OR "{full}")'
         parts.append(word)
     return (" OR " if any_word else " AND ").join(parts)
@@ -999,7 +996,7 @@ def search(
     filter_items = list(filters.items())
     collection_filters = [(key, wanted.split(",")) for key, wanted in filter_items
                           if key in {"collection", "course", "project"}]
-    path_filters = [(key, wanted, key in {"context", "topic"}) for key, wanted in filter_items
+    path_filters = [(key, wanted, key == "context") for key, wanted in filter_items
                     if key in PATH_FILTERS]
     tag_wanted = filters["tag"].replace("-", " ") if "tag" in filters else None
     queued_wanted = filters["queued"] in {"yes", "true", "1"} if "queued" in filters else None
@@ -1035,7 +1032,8 @@ def search(
             # A wide search leaves out describing words ("paper", "on"), which
             # would otherwise match nearly everything once any word may match.
             (_match_expression([t for t in terms if t.lower() not in query.FILLER] or terms,
-                               any_word=wide) if wide else _match_expression(terms),),
+                               any_word=wide, economics=conn.economics)
+             if wide else _match_expression(terms, economics=conn.economics),),
         ).fetchall()
         if report is not None:
             report["keyword_hits"] = len(rows)
@@ -1219,11 +1217,9 @@ def search(
     if not terms:   # no relevance ranking available: order like the folder tree
         def folder_order(r: dict) -> tuple:
             if not r["locations"]:
-                return ("~", 999, r["title"] or "")          # no file: after everything else
+                return ("~", r["title"] or "")          # no file: after everything else
             first = r["locations"][0]
-            return (first["context"] or "",
-                    first["topic_order"] if first["topic_order"] is not None else 999,
-                    first["path"])
+            return (first["context"] or "", first["path"])
         results.sort(key=folder_order)
     # Then the library copy (in the quick-add folder, area "dump") first among
     # each result's locations: the one opened, cited and handed to agents.

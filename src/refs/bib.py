@@ -196,22 +196,6 @@ def read_entries(text: str) -> list[dict]:
     return entries
 
 
-def already_in(work: dict, entries: list[dict]) -> str | None:
-    """The key under which a .bib file already holds this work, or None.
-
-    Same key, same DOI, or the same title (ignoring case, braces and punctuation).
-    """
-    meta = work.get("meta") or {}
-    doi = (meta.get("doi") or "").lower()
-    title = _norm_title(meta.get("title") or "")
-    citekey = work["citekey"]
-    for existing in entries:
-        if existing["key"] == citekey or (doi and existing["doi"] == doi) \
-                or (title and existing["title"] == title):
-            return existing["key"]
-    return None
-
-
 def append(path, works: list[dict]) -> tuple[list[dict], list[tuple[dict, str]]]:
     """Add the works that are not in the .bib file yet, at its end.
 

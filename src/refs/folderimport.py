@@ -116,7 +116,7 @@ def take(cfg: Config, conn: sqlite3.Connection, folder: str, paths: list[str]) -
     Returns {"taken": [new path], "known": [(path, library path)], "refused": [(path, why)]}.
     The caller holds the ingest lock and starts the reading."""
     top = _top(cfg, folder)
-    rel_dir, target_dir = downloads.destination(cfg, None)
+    rel_dir, target_dir = downloads.destination(cfg)
     there = {str(path): st for path, st in _pdfs(cfg, top)}
     taken, known, refused, batch = [], [], [], set()
     for path in dict.fromkeys(paths):

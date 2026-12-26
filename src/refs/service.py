@@ -4,7 +4,7 @@
 ~/Library/LaunchAgents and hands it to launchd, the macOS service manager.
 From then on launchd starts `refs serve` when you log in and restarts it if it
 ever stops. `refs service uninstall` removes it again. Nothing here needs
-admin rights; it is the same mechanism the bCourses sync uses.
+admin rights.
 """
 
 from __future__ import annotations

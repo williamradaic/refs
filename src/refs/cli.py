@@ -6,12 +6,11 @@
     refs status               what the library holds
     refs find blp             search; add filters like #bets kind:paper
     refs ask "IO paper on ice cream"   let the AI rank the candidates (about $0.0005)
-    refs collection           projects; add papers to them
-    refs project new bets     a new project (a collection, optionally with a folder)
-    refs dupes                files stored in more than one place
+    refs project              your projects; add papers to them, rename them, ...
+    refs project new bets     a new project (optionally with a folder)
+    refs dupes                the same file stored twice
     refs open blp             open the best match in the default PDF viewer
     refs path blp             print its full path (handy inside scripts)
-    refs watch                follow Dropbox for new PDFs (`refs serve` already does)
 
 `find`, `status` and `dupes` accept --json, which is what lets
 coding agents use the library.
@@ -51,19 +50,8 @@ def _headline(item: dict) -> str:
     return f"{authors}{year} {title}".strip() if authors else f"{title}{year}"
 
 
-def _where(loc: dict) -> str:
-    """"Research/bets · 3. Demand estimation II"."""
-    text = loc["context"] or ""
-    if loc["topic"]:
-        order = f"{loc['topic_order']}. " if loc["topic_order"] is not None else ""
-        text += f" · {order}{loc['topic']}"
-    elif loc["section"]:
-        text += f" · {loc['section']}"
-    return text
-
-
 def _split_query(words: list[str]) -> tuple[list[str], dict[str, str]]:
-    """Separate free text from `key:value` filters. `#220a` names a collection;
+    """Separate free text from `key:value` filters. `#220a` names a project;
     several (`#220a #bets`) must all hold."""
     terms, filters = [], {}
     for word in words:
@@ -213,8 +201,8 @@ def cmd_find(args: argparse.Namespace) -> int:
                 outcome = ask.search(cfg, conn, terms, filters, mode=mode)
                 found, message = outcome.results, outcome.message
         except ValueError as error:
-            print(f"refs: {error}. Filters: #project, area, in, topic, "
-                  "section, kind, year, author, status, tag, read, queued, has.", file=sys.stderr)
+            print(f"refs: {error}. Filters: #project, area, in, "
+                  "kind, year, author, status, tag, read, queued, has.", file=sys.stderr)
             return 2
     if not {"kind", "status"} & set(filters):       # what was read and is no paper: only when asked for
         found = [i for i in found if i["work_id"] or i["status"] != "classified"]
@@ -247,7 +235,7 @@ def cmd_find(args: argparse.Namespace) -> int:
         if item["venue"] or item["tags"]:
             print("    " + " · ".join(filter(None, [item["venue"], ", ".join(item["tags"][:6])])))
         for loc in item["locations"]:
-            print(f"    {_where(loc)}")
+            print(f"    {loc['context'] or ''}")
             print(f"      {loc['path']}")
         for extra in item["appendices"]:
             print(f"    + {extra['label']}")
@@ -325,7 +313,7 @@ def cmd_bib(args: argparse.Namespace) -> int:
 
     # --append: add to a project's .bib, skipping papers it already holds
     # under any key (matched by key, DOI or title). With no file named, the
-    # .bib of the collection the query names (`refs bib #bets --append`).
+    # .bib of the project the query names (`refs bib #bets --append`).
     from pathlib import Path
 
     from . import collection
@@ -335,7 +323,7 @@ def cmd_bib(args: argparse.Namespace) -> int:
         registry = collection.load(cfg)
         target = next((path for n in names if (path := collection.bib_path(cfg, registry.get(n)))), None)
         if target is None:
-            print("Say which .bib file (--append FILE.bib), or name a collection that has one "
+            print("Say which .bib file (--append FILE.bib), or name a project that has one "
                   "(`refs project new <name> --bib FILE.bib`).", file=sys.stderr)
             return 2
     else:
@@ -405,8 +393,9 @@ def _print_collections(rows: list[dict]) -> None:
 
 
 def cmd_collection(args: argparse.Namespace) -> int:
-    """`refs collection`: list collections. `add`/`remove` a paper (the best
-    match of a search, or every match with --all), `rename`, `new` or `delete` one."""
+    """`refs project`: list projects (called collections in the code). `add`/`remove`
+    a paper (the best match of a search, or every match with --all), `rename`,
+    `new` or `delete` one. `refs collection` is its older name, and still works."""
     from . import collection, works
 
     cfg = config.load()
@@ -420,13 +409,13 @@ def cmd_collection(args: argparse.Namespace) -> int:
             elif rows:
                 _print_collections(rows)
             else:
-                print("No collections yet. `refs project new <name>` makes one; "
-                      "`refs collection add <name> <search>` puts a paper in one.")
+                print("No projects yet. `refs project new <name>` makes one; "
+                      "`refs project add <name> <search>` puts a paper in one.")
             return 0
         try:
             if args.action == "delete":
                 if len(args.words) != 1:
-                    print("Usage: refs collection delete NAME", file=sys.stderr)
+                    print("Usage: refs project delete NAME", file=sys.stderr)
                     return 2
                 count = collection.delete(cfg, args.words[0], conn)
                 index.refresh_derived(cfg, conn)
@@ -436,7 +425,7 @@ def cmd_collection(args: argparse.Namespace) -> int:
                 return 0
             if args.action == "rename":
                 if len(args.words) != 2:
-                    print("Usage: refs collection rename OLD NEW", file=sys.stderr)
+                    print("Usage: refs project rename OLD NEW", file=sys.stderr)
                     return 2
                 count = collection.rename(cfg, *args.words, conn=conn)
                 index.refresh_derived(cfg, conn)
@@ -446,7 +435,7 @@ def cmd_collection(args: argparse.Namespace) -> int:
                 return 0
             # add / remove NAME SEARCH...
             if len(args.words) < 2:
-                print(f"Usage: refs collection {args.action} NAME SEARCH...", file=sys.stderr)
+                print(f"Usage: refs project {args.action} NAME SEARCH...", file=sys.stderr)
                 return 2
             name = collection.clean_name(args.words[0])
         except collection.Invalid as error:
@@ -477,7 +466,7 @@ def cmd_collection(args: argparse.Namespace) -> int:
 
 
 def _after_collect(cfg, conn, work_ids: list[str], name: str, adding: bool, changed) -> None:
-    """A shared collection (shared.py): adding copies each paper into its
+    """A shared project (shared.py): adding copies each paper into its
     folder; taking out leaves the copies there, and says so."""
     from . import ingest, shared
 
@@ -498,7 +487,7 @@ def _after_collect(cfg, conn, work_ids: list[str], name: str, adding: bool, chan
 
 
 def _new_collection(cfg, args: argparse.Namespace) -> int:
-    """`refs project new` / `refs collection new`: register a collection, and
+    """`refs project new`: register a project, and
     with --make-folder create its folder."""
     from . import collection, organize
 
@@ -512,7 +501,7 @@ def _new_collection(cfg, args: argparse.Namespace) -> int:
         print("Say which folder to make with --folder (relative to the library folder).", file=sys.stderr)
         return 2
     if args.shared and not folder:
-        print("A shared collection needs its shared folder: --folder 'Shared with Jane/<name>'.",
+        print("A shared project needs its shared folder: --folder 'Shared with Jane/<name>'.",
               file=sys.stderr)
         return 2
     try:
@@ -536,21 +525,15 @@ def _new_collection(cfg, args: argparse.Namespace) -> int:
         if not any(entry["folder"] == r or entry["folder"].startswith(r.rstrip("/") + "/") for r in cfg.roots):
             print("  (refs does not watch this folder: it is outside the watched folders)")
     if entry["bib_file"]:
-        print(f"  bib     {entry['bib_file']}  (`refs bib collection:{name} --append` adds to it)")
-    print(f"Add papers with `refs collection add {name} <search>`, or on the page.")
+        print(f"  bib     {entry['bib_file']}  (`refs bib '#{name}' --append` adds to it)")
+    print(f"Add papers with `refs project add {name} <search>`, or on the page.")
     return 0
-
-
-def cmd_project(args: argparse.Namespace) -> int:
-    """`refs project new <name>`: the plan's name for making a collection."""
-    cfg = config.load()
-    return _new_collection(cfg, args)
 
 
 def cmd_marks(args: argparse.Namespace) -> int:
     """`refs marks <search>`: each copy of the best match, with whose marks it
     holds; `--pull FROM` brings one copy's marks into the library copy
-    (FROM: a shared collection, #bets, or a path)."""
+    (FROM: a shared project, #bets, or a path)."""
     from . import annotations, ingest, works
 
     cfg = config.load()
@@ -592,9 +575,11 @@ def cmd_marks(args: argparse.Namespace) -> int:
 
 
 def cmd_dupes(args: argparse.Namespace) -> int:
+    from . import organize
+
     cfg = config.load()
     with closing(index.connect(cfg)) as conn:
-        results = [r for r in index.search(conn, [], {}, limit=None) if len(r["locations"]) > 1]
+        results, kept = organize.copies_split(cfg, conn)          # as under Copies on the page
     if args.json:
         print(json.dumps(results, indent=2, ensure_ascii=False))
         return 0
@@ -602,7 +587,8 @@ def cmd_dupes(args: argparse.Namespace) -> int:
         print(f"{_headline(item)}   [{item['kind']}]")
         for loc in item["locations"]:
             print(f"    {loc['path']}")
-    print(f"\n{_plural(len(results), 'file')} stored in more than one place.")
+    print(f"\n{_plural(len(results), 'file')} stored in more than one place."
+          + (f" {len(kept)} more kept on purpose." if kept else ""))
     return 0
 
 
@@ -736,72 +722,6 @@ def _process_free(cfg, conn, files: list[dict]) -> int:
     found = sum(item.processed_now for item in results)
     print(f"\nIdentified {found:,} of {_plural(len(files), 'file')}."
           + ("" if found == len(files) else " With an API key (`refs setup-key`), the AI can read the rest."))
-    return 0
-
-
-def cmd_eval(args: argparse.Namespace) -> int:
-    """Compare pipeline results with file names that already follow the convention.
-
-    The model never sees file names, so a well-named file is independent ground
-    truth for surname, year and title words.
-    """
-    from . import naming, pipeline
-
-    cfg = config.load()
-    with closing(index.connect(cfg)) as conn:
-        terms, filters = _split_query(args.query)
-        files = index.search(conn, terms, filters, limit=None)
-
-    counts: dict[str, int] = {}
-    problems: list[str] = []
-    year_notes: list[str] = []
-    for f in files:
-        read = pipeline.load_read(cfg, f["hash"])
-        name = f["locations"][0]["path"].rsplit("/", 1)[-1]
-        truth = naming.parse_filename(name)
-        if read is None or truth.style != "convention" or not truth.authors:
-            continue
-        counts["checkable"] = counts.get("checkable", 0) + 1
-        counts[f"status: {read['status']}"] = counts.get(f"status: {read['status']}", 0) + 1
-        kind = (read.get("reading") or {}).get("kind")
-        meta = pipeline.final_metadata(read)
-
-        # Surnames: compare on slug pieces, so "Scott Morton" matches "scott-morton".
-        got = {piece for s in meta["surnames"] for piece in naming.slugify(s).split("-")}
-        named = [a for a in truth.authors if a not in {"et", "al"}]
-        # Registries sometimes file "Scott Morton" under "Morton": allow one in four.
-        authors_ok = bool(named) and sum(a in got for a in named) / len(named) >= 0.75
-        # Title: the name holds a shortened title; its longer words should appear.
-        words = [w for w in (truth.title or "").split() if len(w) > 3]
-        have = set(naming.slugify(meta["title"] or "").split("-"))
-        title_ok = not words or sum(w in have for w in words) / len(words) >= 0.6
-        kind_ok = kind in pipeline.LIBRARY_KINDS
-        year_ok = meta["year"] == truth.year
-
-        for label, ok in (("kind", kind_ok), ("authors", authors_ok), ("title", title_ok), ("year", year_ok)):
-            counts[f"{label} ok"] = counts.get(f"{label} ok", 0) + ok
-        if not (kind_ok and authors_ok and title_ok):
-            problems.append(
-                f"  {name}\n      got [{read['status']}, {kind}] {meta['surnames']} "
-                f"({meta['year']}) {meta['title']!r}  issues={read['issues']}")
-        elif not year_ok:
-            year_notes.append(f"  {name}: file name says {truth.year}, record says "
-                              f"{meta['year']} ({meta['venue']})")
-
-    if not counts:
-        print("No processed files with convention-style names in that selection.")
-        return 1
-    total = counts["checkable"]
-    print(f"Checked {total} files whose names follow the convention.\n")
-    for label in sorted(k for k in counts if k.startswith("status")):
-        print(f"  {counts[label]:>3}  {label}")
-    print()
-    for label in ("kind ok", "authors ok", "title ok", "year ok"):
-        print(f"  {counts.get(label, 0):>3}/{total}  {label}")
-    print(f"\nWrong or missing kind, authors or title: {len(problems)}")
-    print("\n".join(problems))
-    print(f"\nYear differs only (often working paper vs published, or the name is off): {len(year_notes)}")
-    print("\n".join(year_notes))
     return 0
 
 
@@ -1053,7 +973,7 @@ def cmd_appendix(args: argparse.Namespace) -> int:
 
 
 def _collect_on_add(cfg, conn, work: dict, names: list[str] | None) -> None:
-    """`refs add ... --to 220a --to bets`: put the new paper in those collections."""
+    """`refs add ... --to 220a --to bets`: put the new paper in those projects."""
     from . import collection, works
 
     for raw in names or []:
@@ -1378,31 +1298,6 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_watch(args: argparse.Namespace) -> int:
-    """Follow Dropbox in the foreground, without the web interface (watch.py)."""
-    import time
-
-    from .watch import Watcher, notify
-
-    cfg = config.load()
-    if problem := config.not_set_up(cfg):
-        print(problem, file=sys.stderr)
-        return 1
-    watcher = Watcher(cfg, notifier=None if args.quiet else notify)
-    if args.once:
-        watcher.run_pass()
-        return 0
-    if not watcher.start():
-        return 1
-    print("Watching for changes (Ctrl-C to stop).", flush=True)
-    try:
-        while True:
-            time.sleep(3600)
-    except KeyboardInterrupt:
-        watcher.stop()
-    return 0
-
-
 def cmd_service(args: argparse.Namespace) -> int:
     """Install, remove or check the background service that runs refs at login."""
     from . import service
@@ -1699,7 +1594,13 @@ def cmd_setup_key(args: argparse.Namespace) -> int:
 
 # --- Entry point -----------------------------------------------------------------
 
-def _collection_options(p: argparse.ArgumentParser) -> None:
+def _project_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("action", nargs="?", default="list",
+                   choices=["list", "add", "remove", "rename", "new", "delete"])
+    p.add_argument("words", nargs="*",
+                   help="add/remove: NAME SEARCH...; rename: OLD NEW; new/delete: NAME")
+    p.add_argument("--all", action="store_true", help="add/remove every match, not only the best")
+    p.add_argument("--json", action="store_true")
     p.add_argument("--folder", help="its folder, relative to the library folder")
     p.add_argument("--make-folder", action="store_true",
                    help="create the folder")
@@ -1707,13 +1608,14 @@ def _collection_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--bib", help="the project's .bib file (~/... on this Mac, or inside Dropbox)")
     p.add_argument("--icon", help="its icon on the page, e.g. house, coins, scales")
     p.add_argument("--color", help="its color, e.g. teal, teal-light or teal-dark")
+    p.set_defaults(run=_collection_entry)
 
 
 def _collection_entry(args: argparse.Namespace) -> int:
-    """`refs collection new NAME` takes the name from the words."""
+    """`refs project new NAME` takes the name from the words."""
     if args.action == "new":
         if len(args.words) != 1:
-            print("Usage: refs collection new NAME [--folder ...]", file=sys.stderr)
+            print("Usage: refs project new NAME [--folder ...]", file=sys.stderr)
             return 2
         args.name = args.words[0]
     return cmd_collection(args)
@@ -1727,7 +1629,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="refs", description="A folder-aware reference manager on top of Dropbox.")
     parser.add_argument("--version", action="version", version=f"refs {__version__}")
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     p = sub.add_parser("scan", help="bring the index in line with Dropbox")
     p.add_argument("-v", "--verbose", action="store_true", help="list every change")
@@ -1759,7 +1661,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("query", nargs="*", help="words and key:value filters, as in `find`")
     p.add_argument("--limit", type=int, default=1, help="how many matches when searching by words")
     p.add_argument("--library", action="store_true",
-                   help="write library.bib (every paper, with its PDF and collections) now")
+                   help="write library.bib (every paper, with its PDF and projects) now")
     p.add_argument("--append", metavar="FILE.bib", nargs="?", const="",
                    help="add the entries to this .bib file instead of printing them "
                         "(papers already in it, under any key, are skipped)")
@@ -1778,30 +1680,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--limit", type=int, default=1, help="how many matches when searching by words")
     p.set_defaults(run=cmd_cite)
 
-    p = sub.add_parser("collection",
-                       help="projects: list, add, remove, rename, new, delete")
-    p.add_argument("action", nargs="?", default="list",
-                   choices=["list", "add", "remove", "rename", "new", "delete"])
-    p.add_argument("words", nargs="*",
-                   help="add/remove: NAME SEARCH...; rename: OLD NEW; new/delete: NAME")
-    p.add_argument("--all", action="store_true", help="add/remove every match, not only the best")
-    _collection_options(p)
-    p.add_argument("--json", action="store_true")
-    p.set_defaults(run=_collection_entry)
-
-    p = sub.add_parser("project", help="`refs project new <name>`: a new project")
-    p.add_argument("action", choices=["new"])
-    p.add_argument("name")
-    _collection_options(p)
-    p.set_defaults(run=cmd_project)
+    # `refs collection` is the older name: it works, and is not in the help.
+    for p in (sub.add_parser("project", help="projects: list, add, remove, rename, new, delete"),
+              sub.add_parser("collection")):
+        _project_arguments(p)
 
     p = sub.add_parser("marks", help="a paper's copies and whose marks each holds; --pull merges them")
     p.add_argument("query", nargs="+", help="words and key:value filters; the best match")
     p.add_argument("--pull", metavar="FROM",
-                   help="bring this copy's marks into the library copy: a shared collection (#bets) or a path")
+                   help="bring this copy's marks into the library copy: a shared project (#bets) or a path")
     p.set_defaults(run=cmd_marks)
 
-    p = sub.add_parser("dupes", help="files stored in more than one place")
+    p = sub.add_parser("dupes", help="the same file stored twice (copies for coauthors do not count)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(run=cmd_dupes)
 
@@ -1816,7 +1706,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("add", help="quick add: a URL, DOI, arXiv id, NBER number or PDF file")
     p.add_argument("thing")
     p.add_argument("--queue", action="store_true", help="also put it on the reading queue")
-    p.add_argument("--to", action="append", metavar="COLLECTION",
+    p.add_argument("--to", action="append", metavar="PROJECT",
                    help="also put it in this project; repeatable")
     # Passed by the page when the bookmarklet has read the paper's page already.
     p.add_argument("--doi", help="the paper's DOI, as its page gives it")
@@ -1840,7 +1730,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("query", nargs="*", help="words and key:value filters; the best match is queued")
     p.add_argument("--remove", action="store_true", help="take the match off the queue instead")
     p.add_argument("--note", help="short reason for queuing this paper")
-    p.add_argument("--for", dest="for_collection", help="collection this paper is queued for")
+    p.add_argument("--for", dest="for_collection", help="project this paper is queued for")
     p.add_argument("--next", action="store_true", help="pin to 'up next' at the top of the queue")
     p.add_argument("--json", action="store_true")
     p.set_defaults(run=cmd_queue)
@@ -1881,21 +1771,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--yes", action="store_true", help="do not ask before reading many PDFs")
     p.set_defaults(run=cmd_process)
 
-    p = sub.add_parser("eval", help="check results against convention-style file names")
-    p.add_argument("query", nargs="*")
-    p.set_defaults(run=cmd_eval)
-
     p = sub.add_parser("serve", help="start the web interface")
     p.add_argument("--port", type=int, default=8377)
     p.add_argument("--open", action="store_true", help="open it in the browser")
     p.add_argument("--no-watch", action="store_true",
                    help="do not follow Dropbox for new and changed PDFs")
     p.set_defaults(run=cmd_serve)
-
-    p = sub.add_parser("watch", help="follow Dropbox for new PDFs (already part of `serve`)")
-    p.add_argument("--once", action="store_true", help="one scan-and-read pass, then stop")
-    p.add_argument("--quiet", action="store_true", help="no macOS notifications")
-    p.set_defaults(run=cmd_watch)
 
     p = sub.add_parser("service", help="run refs in the background, starting at login")
     p.add_argument("action", choices=["install", "uninstall", "restart", "status"])
