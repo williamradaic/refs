@@ -251,6 +251,7 @@ const SCREENS = {
         body: `<p id="ob-now"></p><div class="progress" id="ob-bar" role="progressbar" aria-label="Progress"><span></span></div><p class="dim" id="ob-left"></p>` };
     }
     const login = { running: `${APP} runs in the background and starts at login.`, installed: `${APP} is set to start at login.`,
+                    app: `${APP} follows your folders while it is open, even with its window closed. To start it at login, choose Open at Login in the ${APP} menu.`,
                     none: "Run <code>refs service install</code> in Terminal to start at login." }[ob.info.service];
     const key = (k, what) => `<dt><kbd>${k}</kbd></dt><dd>${what}</dd>`;
     return { title: "Your library is ready", says: status.zotero?.state === "failed" || status.blocked?.length || library?.unprocessed || !library?.all ? "" : "ready", next: "Open my library",

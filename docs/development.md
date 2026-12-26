@@ -92,10 +92,11 @@ linked by that commit, and taken out in the next.
 | `downloads.py` | PDFs in ~/Downloads: which look like papers (read on this Mac, free), taking them into the library, trashing copies refs has |
 | `capture.py` | quick add: reading links and identifiers, finding a PDF, the bookmarklet's key |
 | `ask.py` | the model ranks a shortlist when local search is unsure |
+| `host.py`, `js/host.js` | whether the desktop app or the `refs` command runs refs: how to restart, update and remove it |
 | `doctor.py`, `agents.py`, `service.py`, `keys.py` | `refs doctor` and `uninstall`, the agent skill, the login service, the Keychain |
 | `web/app.py`, `web/static/` | the local server and JSON API; the page (plain HTML, CSS and JavaScript, no build step; see [interface.md](interface.md)); `bookmarklet.html` builds the bookmarklet, `capture.html` is the window it opens |
 | `cli.py` | the `refs` command |
-| `desktop/` | the trial desktop app (Electron), a window around the page; see its [README](../desktop/README.md) |
+| `desktop/` | the desktop app (Electron): a window around the page, with Python and refs inside; see its [README](../desktop/README.md) |
 
 ## How it identifies files
 

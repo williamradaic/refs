@@ -33,7 +33,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, cite, collection, config, downloads, extract, folderimport,
-                highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
+                highlights, host, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
                 ris, safety, settings, shared, storage, subjects, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
@@ -478,7 +478,8 @@ def create_app(watch: bool = False) -> FastAPI:
         """One of refs' pages, with the look chosen in settings written on its
         <html> tag, so it is drawn right from the start (prefs.js changes it)."""
         look = (f'data-theme="{cfg.theme}" data-mode="{cfg.mode}" '
-                f'data-helper="{"on" if cfg.helper else "off"}" data-cite-style="{cfg.cite_style}"')
+                f'data-helper="{"on" if cfg.helper else "off"}" data-cite-style="{cfg.cite_style}"'
+                + (' data-host="app"' if host.app() else ""))
         text = (STATIC / name).read_text(encoding="utf-8")
         return HTMLResponse(re.sub(r'<html lang="en"[^>]*>', f'<html lang="en" {look}>', text, count=1))
 
@@ -1834,7 +1835,8 @@ def create_app(watch: bool = False) -> FastAPI:
             "subjects": subjects.listing(),
             "subject": subjects.matching(cfg.fields, cfg.methods),   # None: lists of your own
             "watching": watcher is not None,
-            "service": "running" if service.is_loaded() else "installed" if service.PLIST.exists() else "none",
+            "service": "app" if host.app() else "running" if service.is_loaded()
+            else "installed" if service.PLIST.exists() else "none",
             "read_cap": cfg.read_monthly_cap,
         }
 
