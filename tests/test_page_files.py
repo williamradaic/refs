@@ -77,3 +77,14 @@ def test_only_the_page_says_the_new_name():
     """And what a chat app shows (chatapps.py, mcp_server.py). While the name is being tried, everything technical is still called refs."""
     says = {p.name for p in Path(app.__file__).parents[1].rglob("*.py") if re.search(rf"\b(APP|{brand.APP})\b", p.read_text(encoding="utf-8"))}
     assert says == {"brand.py", "app.py", "settings.py", "watch.py", "chatapps.py", "mcp_server.py"}
+
+
+def test_what_a_row_of_the_list_shows_stays_on_one_line():
+    """text-wrap also undoes white-space: nowrap, so a rule for `.hint` or `.flag` anywhere
+    (they are in dialogs too) makes a title take two lines, over the rows around it."""
+    wrapping = [f"{file.name}: {selector.strip()}"
+                for file in (STATIC / "css").glob("*.css")
+                for selectors, rules in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", file.read_text(encoding="utf-8"), flags=re.S))
+                if re.search(r"text-wrap|white-space: *(normal|pre-wrap)", rules)
+                for selector in selectors.split(",") if re.match(r"\.(row|hint|flag)\b", selector.strip())]
+    assert wrapping == []
