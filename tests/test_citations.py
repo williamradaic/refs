@@ -316,3 +316,89 @@ def test_the_openalex_key_is_stored_never_shown(lib, web, monkeypatch):
     assert "oa-1234567" not in client.get("/api/settings").text
     client.post("/api/settings/openalex-key", json={"key": ""}, headers=H)
     assert stored == {} and client.get("/api/settings").json()["openalex"]["key"] == "missing"
+
+
+# --- your version of a book stays --------------------------------------------------------
+
+THOMPSON = """@book{thompson63, author = {Thompson, E. P.}, year = 1963, publisher = {Gollancz},
+  title = {The Making of the English Working Class}}"""
+
+
+@pytest.mark.parametrize("theirs", [
+    {"type": "journal-article", "author": [{"given": "A.", "family": "Reviewer"}], "container-title": ["Past & Present"]},
+    {"type": "journal-article", "author": [{"given": "E. P.", "family": "Thompson"}]},
+])
+def test_a_book_is_not_swapped_for_its_review(lib, web, theirs):
+    record = crossref(**{"title": ["The Making of the English Working Class"], "DOI": "10.1/review",
+                         "published-print": {"date-parts": [[1963]]}, **theirs})
+    web.answer = lambda r: found(record) if r.url.host == CROSSREF else httpx.Response(200, json={"results": []})
+    _, by_key = import_bib(lib, THOMPSON)
+    meta = by_key["thompson63"]["meta"]
+    assert (meta["type"], meta["doi"], meta["publisher"], meta["year"]) == ("book", None, "Gollancz", 1963)
+    assert meta["authors"][0]["family"] == "Thompson"
+
+
+def test_a_reprint_is_said_and_your_year_is_kept(lib, web):
+    record = crossref(type="book", title=["The Making of the English Working Class"], DOI="10.1/reprint",
+                      author=[{"given": "E. P.", "family": "Thompson"}], **{"published-print": {"date-parts": [[2002]]}})
+    web.answer = lambda r: httpx.Response(200, json={"message": record}) if "/works/10.1" in str(r.url) else (
+        found(record) if r.url.host == CROSSREF else httpx.Response(200, json={"results": []}))
+    preview, by_key = import_bib(lib, THOMPSON.replace("year =", "doi = {10.1/reprint}, year ="))
+    assert "from 2002" in preview["items"][0]["note"] and by_key["thompson63"]["meta"]["year"] == 1963
+
+
+def test_the_end_of_a_page_range_is_kept(lib, web):
+    web.answer = lambda r: found(crossref(page="307")) if r.url.host == CROSSREF else httpx.Response(200, json={"results": []})
+    _, by_key = import_bib(lib, NEVO.replace("year =", "pages = {307--342}, year ="))
+    assert by_key["Nevo2001"]["meta"]["pages"] == "307-342" and by_key["Nevo2001"]["meta"]["doi"] == "10.1/cereal"
+
+
+MISC = r"""
+@misc{pre, author={Lee, Ann}, title={A Preprint}, year=2020, eprint={2001.00001}, archivePrefix={arXiv}}
+@online{web, author={{Destatis}}, title={Population}, year=2021, url={https://example.org/pop}}
+@misc{box, author={Lee, Ann}, title={Letters}, year=1925, howpublished={Bundesarchiv, R 43/1234}}
+@techreport{wp, author={Lee, Ann}, title={A Working Paper}, year=2019, institution={NBER Working Paper Series}}
+"""
+
+
+def test_preprints_websites_and_archives_go_by_their_names(lib, web):
+    from refs import ris, venues
+    _, by_key = import_bib(lib, MISC, resolve_online=False)
+    natures = {key: venues.nature(work["meta"]) for key, work in by_key.items()}
+    assert natures == {"pre": "preprint", "web": "website", "box": "archive document", "wp": "working paper"}
+    assert bib.entry(by_key["box"]).startswith("@misc{box,") and "Bundesarchiv" in bib.entry(by_key["box"])
+    assert bib.entry(by_key["wp"]).startswith("@techreport{")
+    assert ris.entry(by_key["web"]).startswith("TY  - ELEC") and ris.entry(by_key["box"]).startswith("TY  - MANSCPT")
+
+
+# --- finding a paper by what you typed -----------------------------------------------------
+
+@pytest.mark.parametrize("text, isbn", [
+    ("978-0-521-29499-7", "9780521294997"), ("ISBN 0 521 29499 1", "0521294991"), ("080442957X", "080442957X"),
+    ("978-0-521-29499-8", None), ("0521294992", None), ("States and Social Revolutions 1979", None),
+])
+def test_an_isbn_is_known_by_its_last_digit(text, isbn):
+    assert resolve.isbn_in(text) == isbn
+
+
+def test_an_isbn_lists_the_book_before_its_chapters(web):
+    web.answer = lambda r: found(crossref(type="book-chapter", title=["Preface"]), crossref(type="book", title=["The Book"]))
+    assert [r.title for r in resolve.candidates("9780521294997")[0]] == ["The Book", "Preface"]
+    assert "isbn" in str(web.asked[0].url)
+
+
+def test_a_title_search_goes_on_when_one_registry_fails(web):
+    web.answer = lambda r: found(crossref(), crossref(title=["Something Else Entirely"], DOI="10.1/other")) \
+        if r.url.host == CROSSREF else httpx.Response(503)
+    records_found, trouble = resolve.candidates("market power cereal nevo")
+    assert [r.doi for r in records_found] == ["10.1/cereal"] and len(trouble) == 1
+    web.answer = offline
+    with pytest.raises(resolve.Unavailable):
+        resolve.candidates("another title altogether")
+
+
+def test_a_pubmed_number_leads_to_crossrefs_record(web):
+    web.answer = lambda r: httpx.Response(200, json={"message": crossref()}) if r.url.host == CROSSREF else httpx.Response(
+        200, json={"title": "x", "doi": "https://doi.org/10.1/cereal", "type": "article", "authorships": []})
+    record, via = resolve.by_ids({"pmid": "19621072"})
+    assert record.doi == "10.1/cereal" and record.source == "crossref" and via == "pmid"

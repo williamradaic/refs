@@ -7,11 +7,17 @@ local folder for the Dropbox API later without rewriting the rest.
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import mmap
 import os
+import re
+import shutil
 import stat
+import threading
 import unicodedata
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterator
 
 from . import access
@@ -123,3 +129,69 @@ def sha256(cfg: Config, rel: str) -> str:
     """Content hash of a file: the file's identity, independent of its name."""
     with cfg.absolute(rel).open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+# How much of the end of a PDF to search for its end marker first.
+TAIL_BYTES = 4096
+
+
+_END_RE = re.compile(rb"startxref\s+(\d{1,12})\s+%%EOF")
+
+
+def whole_pdf(path: Path) -> bool:
+    """Is a PDF fully written? It starts as one and has the end marker "%%EOF"
+    at its end. Some programs and websites add data after it, so one further up
+    counts too if it says where the file's table is. (A PDF made for the web has
+    a marker near its start, in a download cut short as well, that says 0.)"""
+    try:
+        with path.open("rb") as handle:
+            if handle.read(5) != b"%PDF-":
+                return False
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - TAIL_BYTES))
+            if b"%%EOF" in handle.read():
+                return True
+            with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as content:
+                return any(int(m[1]) > 0 for m in _END_RE.finditer(content))
+    except (OSError, ValueError):
+        return False
+
+
+# --- Putting files in place ----------------------------------------------------------
+# A PDF appears in a folder whole or not at all, also when the disk fills up or
+# refs is stopped halfway: it is written under a hidden name first.
+
+def _hidden(target: Path) -> Path:
+    return target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+
+
+def write_file(content: bytes, target: Path) -> None:
+    temporary = _hidden(target)
+    try:
+        temporary.write_bytes(content)
+        temporary.replace(target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def copy_file(source: Path, target: Path) -> None:
+    """Copy a file, keeping its modification time."""
+    temporary = _hidden(target)
+    try:
+        shutil.copy2(source, temporary)
+        temporary.replace(target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def move_file(source: Path, target: Path) -> None:
+    """Move a file; to another disk, that is a copy and then a removal."""
+    try:
+        os.rename(source, target)
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+        copy_file(source, target)
+        source.unlink()

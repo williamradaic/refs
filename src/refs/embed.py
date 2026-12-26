@@ -147,14 +147,6 @@ def unit_texts(
     hl_text: dict[str, str] | None = None,
 ) -> dict[str, list[str]]:
     """The texts to embed for every item in the index, part 0 first."""
-    topics: dict[str, set[str]] = {}
-    for loc in conn.execute("SELECT hash, topic, section FROM paths"):
-        # Every file on disk gets an entry, even without a topic: it marks the file as present.
-        bucket = topics.setdefault(loc["hash"], set())
-        if loc["topic"]:
-            bucket.add(loc["topic"])
-        if loc["section"]:
-            bucket.add(loc["section"])
     if note_text is None:
         note_text = notes.bodies(cfg)
     if hl_text is None:
@@ -182,7 +174,6 @@ def unit_texts(
             ", ".join(authors),
             " ".join(filter(None, [row["venue"], str(row["g_year"] or "")])),
             ", ".join(tags),
-            ", ".join(sorted(topics.get(row["hash"], ()))),
             row["description"],
         ]))
         parts = [record]

@@ -1,9 +1,11 @@
 """The first run without surprises: papers identified without an API key, PDFs
 that are not identified shown, refused folders said, nothing written too early."""
 
+import dataclasses
 import errno
 import os
 import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -379,3 +381,183 @@ def test_a_private_folder_is_relative_to_the_library_just_chosen(mac, monkeypatc
     ask = {"prompt": "x", "kind": "folders"}
     assert client.post("/api/settings/folder", headers=H, json=ask).json()["path"] is None
     assert client.post("/api/settings/folder", headers=H, json={**ask, "library": str(other)}).json() == {"path": "referee"}
+
+
+# --- only the paper's own DOI ----------------------------------------------------------
+
+BOOK = resolve.Record(title="Capital in the Twenty-First Century", year=2014, venue="", type="book",
+                      authors=[{"given": "Thomas", "family": "Piketty"}], doi="10.4159/9780674369542", source="crossref")
+
+
+def registry(monkeypatch, *known):
+    monkeypatch.setattr(resolve, "by_ids", lambda ids, refresh=False:
+                        next(((r, "doi") for r in known if r.doi == ids.get("doi")), (None, None)))
+
+
+def test_a_doi_split_over_two_lines_is_read_whole(mac):
+    text = PAPER.replace(BLP.doi, "10.2307/\n2171802\nReceived 3 May 1993")
+    assert identify(mac, text)[0]["registry"]["record"]["doi"] == BLP.doi
+
+
+@pytest.mark.parametrize("text, ways", [
+    ("doi: 10.1257/aer.\n20220276", ["10.1257/aer.20220276", "10.1257/aer"]),
+    ("10.1371/journal-\npmed.1000097", ["10.1371/journal-pmed.1000097", "10.1371/journalpmed.1000097"]),
+    ("10.1086/230603\nReceived in May", ["10.1086/230603"]),
+])
+def test_the_ways_to_read_a_doi_at_a_line_end(text, ways):
+    from refs import extract
+    assert [w for w in extract.find_dois(text)[0] if w != "10.1371/journal-"] == ways
+
+
+def test_the_papers_own_doi_is_found_after_one_it_cites(mac, monkeypatch):
+    cited = dataclasses.replace(BLP, title="Estimating Discrete-Choice Models of Product Differentiation", doi="10.2307/2555829",
+                                authors=[{"given": "Steven", "family": "Berry"}])
+    registry(monkeypatch, cited, BLP)
+    read, _ = identify(mac, f"{PAPER.replace('doi: ', f'We extend doi: {cited.doi} . Ours: ')}")
+    assert read["registry"]["record"]["doi"] == BLP.doi
+
+
+def test_two_dois_that_both_fit_are_left_to_you(mac, monkeypatch):
+    registry(monkeypatch, BLP, dataclasses.replace(BLP, doi="10.1234/reprint", year=2003))
+    read, why = identify(mac, PAPER + " and 10.1234/reprint")
+    assert read is None and "you decide" in why and "10.1234/reprint" in why
+
+
+@pytest.mark.parametrize("top", ["", "Book Review\n"])
+def test_a_review_that_prints_the_books_doi_is_not_the_book(mac, monkeypatch, top):
+    registry(monkeypatch, BOOK)
+    read, _ = identify(mac, f"{top}CAPITAL IN THE TWENTY-FIRST CENTURY\nThomas Piketty\n{FILLER}\n{BOOK.doi}")
+    assert read is None
+
+
+def test_a_later_author_alone_does_not_make_it_the_paper(mac):
+    read, _ = identify(mac, f"AUTOMOBILE PRICES IN MARKET EQUILIBRIUM\nAriel Pakes\n{FILLER}\n{BLP.doi}")
+    assert read is None
+
+
+# --- why not, and saying it yourself ---------------------------------------------------
+
+def test_the_page_says_why_and_a_registry_out_of_reach_stops_only_its_own(mac, monkeypatch):
+    pdf(mac.root / "Papers/a.pdf", f"Something\n{FILLER}\narXiv:1608.00060v6 [stat.ML] 12 Dec 2017")
+    pdf(mac.root / "Papers/b.pdf", PAPER)
+    good = resolve.by_ids
+
+    def partly(ids, refresh=False):
+        if "arxiv" in ids:
+            raise resolve.Unavailable("export.arxiv.org", "offline")
+        return good(ids)
+    monkeypatch.setattr(resolve, "by_ids", partly)
+    watcher = Watcher(setup(mac), notifier=None)
+    assert sorted(bool(r.processed_now) for r in watcher.run_pass()) == [False, True]
+    client = TestClient(create_app())
+    said = client.get("/api/unidentified").json()
+    assert said["put_off"] == 1 and "arXiv" in said["why"]
+    assert client.get("/api/unidentified?path=Papers/a.pdf").json()["why"] == said["why"]
+    assert client.get("/api/unidentified?path=Papers/b.pdf").json()["why"] is None
+
+
+def wait_for(client, job):
+    for _ in range(100):
+        state = client.get(f"/api/job/{job}").json()
+        if state["state"] != "running":
+            return state
+        time.sleep(0.05)
+    raise AssertionError("still running")
+
+
+def test_you_say_what_a_pdf_is_and_it_stays(mac, monkeypatch):
+    pdf(mac.root / "Papers/draft.pdf", f"Draft\n{FILLER}")
+    watcher = Watcher(setup(mac), notifier=None)
+    watcher.run_pass()
+    monkeypatch.setattr(resolve, "candidates", lambda words, limit=8: ([BLP], []))
+    client = TestClient(create_app())
+    seen = client.post("/api/find", headers=H, json={"words": "automobile prices"}).json()
+    [match] = seen["matches"]
+    assert match["title"] == BLP.title and match["work_id"] is None
+    assert works.load_all(watcher.cfg) == {}                     # a search files nothing
+    ask = {"path": "Papers/draft.pdf", "record": match["record"]}
+    assert client.post("/api/identify/as", json=ask).status_code == 403
+    assert client.post("/api/identify/as", headers=H, json={**ask, "record": {"title": " "}}).status_code == 400
+    assert client.post("/api/identify/as", headers=H, json={**ask, "path": "Papers/gone.pdf"}).status_code == 404
+    done = wait_for(client, client.post("/api/identify/as", headers=H, json=ask).json()["job"])
+    assert done["state"] == "done", done
+    [work] = works.load_all(watcher.cfg).values()
+    assert work["meta"]["doi"] == BLP.doi and work["meta"]["status"] == "verified"
+    # A later reading with a key adds a summary, and keeps your word on what it is.
+    [file_hash] = work["files"]
+    read = records.load_read(watcher.cfg, file_hash)
+    assert pipeline.by_you(read)
+    other = llm.Reading(**{**read["reading"], "title": "Another Paper", "description": "What it finds."})
+    monkeypatch.setattr(llm, "read", lambda *a, **k: (other, {"input_tokens": 5}))
+    again = pipeline.process_file(watcher.cfg, object(), file_hash, "Papers/draft.pdf", previous=read)
+    assert again["registry"]["record"]["doi"] == BLP.doi and pipeline.by_you(again)
+
+
+def test_typed_details_are_yours_not_a_registrys(mac):
+    pdf(mac.root / "Papers/draft.pdf", f"Draft\n{FILLER}")
+    watcher = Watcher(setup(mac), notifier=None)
+    watcher.run_pass()
+    client = TestClient(create_app())
+    record = {"title": "Letters home", "authors": [{"given": "Ann", "family": "Lee"}], "year": "1901", "type": "archive",
+              "source": "a made-up registry"}
+    done = wait_for(client, client.post("/api/identify/as", headers=H, json={"path": "Papers/draft.pdf", "record": record}).json()["job"])
+    assert done["state"] == "done", done
+    [work] = works.load_all(watcher.cfg).values()
+    assert (work["meta"]["title"], work["meta"]["year"], work["meta"]["source"]) == ("Letters home", 1901, "you")
+
+
+def test_nothing_of_a_private_pdf_is_sent_to_a_registry(mac, monkeypatch):
+    pdf(mac.root / "Papers/secret/report.pdf", PAPER)
+    (mac.tmp / "config.toml").write_text('roots = ["Papers"]\nno_llm = ["Papers/secret"]\nauto_process = "none"\n')
+    watcher = Watcher(config.load(), notifier=None)
+    watcher.run_pass()
+    mac.asked.clear()
+    monkeypatch.setattr(resolve, "candidates", lambda *a, **k: pytest.fail("searched"))
+    answer = TestClient(create_app()).post("/api/find", headers=H, json={"path": "Papers/secret/report.pdf"}).json()
+    assert answer["confidential"] and answer["matches"] == [] and mac.asked == []
+
+
+# --- one folder of loose PDFs ----------------------------------------------------------
+
+def test_loose_pdfs_in_the_library_folder_are_a_library(mac, monkeypatch):
+    root = mac.root / "Papers"
+    pdf(root / "a.pdf", PAPER)
+    pdf(root / "io" / "b.pdf", PAPER + "2")
+    pdf(root / ".hidden" / "c.pdf", PAPER + "3")
+    (mac.tmp / "config.toml").write_text('roots = ["."]\nauto_process = "none"\n')
+    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    cfg = config.load()
+    assert cfg.is_watched("a.pdf") and cfg.is_watched("io") and not cfg.is_watched("../x.pdf")
+    with index.connect(cfg) as conn:
+        assert sorted(scan.scan(cfg, conn).added) == ["a.pdf", "io/b.pdf"]
+    tree = onboarding.survey(root.resolve())["tree"]
+    assert onboarding.pdfs_in(tree, ["."]) == 2
+
+
+def test_a_refused_library_folder_forgets_nothing(mac, refuse):
+    pdf(mac.root / "a.pdf", PAPER)
+    (mac.tmp / "config.toml").write_text('roots = ["."]\nauto_process = "none"\n')
+    cfg = config.load()
+    with index.connect(cfg) as conn:
+        scan.scan(cfg, conn)
+        refuse.add(str(cfg.dropbox_root))
+        assert scan.scan(cfg, conn).blocked
+        assert conn.execute("SELECT COUNT(*) FROM paths").fetchone()[0] == 1
+
+
+def test_threads_load_the_keyring_one_at_a_time(monkeypatch):
+    import builtins
+    inside, most, real = [], [], builtins.__import__
+
+    def slow(name, *a, **k):
+        if name == "keyring":
+            inside.append(1)
+            most.append(len(inside))
+            time.sleep(0.02)
+            inside.pop()
+        return real(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", slow)
+    threads = [threading.Thread(target=keys._load_keyring) for _ in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(most) == 4 and max(most) == 1

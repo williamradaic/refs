@@ -389,6 +389,9 @@ def _reading_from(record: resolve.Record, what: str):
         description=None, fields=[], methods=[], topics=[], confidence="high", notes=None)
 
 
+CANNOT_OPEN = "the PDF could not be opened"
+
+
 def identify(cfg: Config, file_hash: str, rel: str, *, kind: str | None = None,
              hint_ids: dict[str, str] | None = None) -> tuple[dict | None, str | None]:
     """Identify a PDF without the model, by an identifier it prints (or that its
@@ -403,7 +406,7 @@ def identify(cfg: Config, file_hash: str, rel: str, *, kind: str | None = None,
         return None, "its name or folder suggests it is not a paper"
     info = extract.read_pdf(cfg.absolute(rel))
     if info.error:
-        return None, f"could not open the PDF ({info.error})"
+        return None, f"{CANNOT_OPEN}: {info.error.removeprefix('PdfError: ')}"
     given = {**(hint_ids or {}), **naming.parse_filename(rel.rsplit("/", 1)[-1]).ids}
     tries = _identifiers(info, given)
     if not tries:
@@ -435,7 +438,7 @@ def identify(cfg: Config, file_hash: str, rel: str, *, kind: str | None = None,
         if what is None:
             label = {"doi": "DOI ", "arxiv": "arXiv ", "nber": "NBER w", "jstor": "JSTOR "}[key]
             refused = refused or (f"{label}{value} is registered as \"{record.title}\", "
-                                  "and that title and its authors are not at the top of this PDF")
+                                  "and this PDF does not clearly show that title and its authors at the top")
             continue
         if not any(record.doi and record.doi == other.doi for _, _, other, _, _ in own):
             own.append((key, value, record, what, retitled))

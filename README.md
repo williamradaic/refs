@@ -2,13 +2,13 @@
 
 A local-first, research-first reference manager for macOS that sits on top of the folders you already sync — Dropbox, iCloud Drive, Google Drive, OneDrive, or any local directory.
 
-`refs` gives you one clean library folder for your PDFs, flexible project collections (including shared coauthor folders), registry-verified metadata, hybrid keyword + local semantic + LLM search, Markdown notes in any folder (Obsidian included), searchable PDF highlights, LaTeX/BibTeX workflows, and native support for coding agents (Claude Code, Codex).
+`refs` gives you one clean library folder for your PDFs, flexible projects (including shared coauthor folders), registry-verified metadata, hybrid keyword + local semantic + LLM search, Markdown notes in any folder (Obsidian included), searchable PDF highlights, LaTeX/BibTeX workflows, and native support for coding agents (Claude Code, Codex).
 
 - **Your files stay yours**: plain PDFs on disk, human-readable JSON records synced alongside them, a rebuildable local index, and a live `library.bib` export. Zero lock-in.
 - **Research-first workspaces**: every project gets its own workspace with reading progress, status filters, BibTeX append, batch import, and shared coauthor folder sync.
 - **Keyboard-driven local web UI** at `http://refs.localhost:8377`, paired with a fast CLI (`--json` ready).
 
-![The refs library: sidebar with collections and review queues, the list of papers with their reading marks, journals and projects, and the details of the selected one](docs/screenshots/library.png)
+![The refs library: sidebar with projects and review queues, the list of papers with their reading marks, journals and projects, and the details of the selected one](docs/screenshots/library.png)
 
 > **A name on trial.** The app's window now calls itself **Lampion**, with its own logo. Only what you see there has changed: the command, the package, this repository, the settings and your files are still `refs`.
 
@@ -36,11 +36,11 @@ On top of that, everyday academic workflows have quirks that most managers ignor
 
 ## Design & Architecture Philosophy
 
-### 1. One canonical library, many collections (research-first)
-Every paper you care about lives **once** in a flat central library folder (your quick-add folder, e.g. `refs-library` or `papers-dump`) under a tidy canonical filename (`surname-year-short-title.pdf`). Projects are lightweight **collections** (with nested parts such as `thesis/tax-salience`): a paper you are writing, a course, a reading group, not competing folders. A paper can belong to any number of projects without duplicating files.
+### 1. One canonical library, many projects (research-first)
+Every paper you care about lives **once** in a flat central library folder (your quick-add folder, e.g. `refs-library` or `papers-dump`) under a tidy canonical filename (`surname-year-short-title.pdf`). Projects are lightweight (with nested parts such as `thesis/tax-salience`): a paper you are writing, a course, a reading group, not competing folders. A paper can belong to any number of projects without duplicating files.
 
 Folders still play two explicit roles where they actually help:
-- **Shared coauthor folders**: Marking a project collection as *shared* automatically keeps recorded copies in that Dropbox folder for your coauthors, watches for papers they add, and tracks annotations across copies.
+- **Shared coauthor folders**: Marking a project as *shared* automatically keeps recorded copies in that Dropbox folder for your coauthors, watches for papers they add, and tracks annotations across copies.
 - **Watched folders**: If your papers already live in folders, `refs` can watch them where they are. Each folder directly inside a watched one is a project (see [Watched folders](#watched-folders)).
 
 Everything else stays out until you bring it in. `~/Downloads`, and any folder you pick with *File → Import a folder…*, are searched on your Mac for PDFs that look like papers, and you tick the ones to take.
@@ -53,15 +53,16 @@ Everything else stays out until you bring it in. `~/Downloads`, and any folder y
 | Layer | Location | Role |
 |---|---|---|
 | **Your PDFs** | Your library folder (Dropbox, iCloud, etc.) | Plain files you can open in Preview, annotate on an iPad, or browse in Finder. |
-| **Synced records** | `<library>/.refs/` | Small, versioned JSON files per work (`works/`), read records, `collections.json`, undo journal, annotation backups, and a continuously updated `library.bib`. Syncs across Macs; older versions never overwrite newer schemas. |
+| **Synced records** | `<library>/.refs/` | Small, versioned JSON files per work (`works/`), read records, `collections.json`, undo journal, annotation backups, and a continuously updated `library.bib`. Syncs across Macs: changes made on two Macs at once are combined, and older versions never overwrite newer schemas. |
+| **Daily copies** | `~/Library/Application Support/refs/copies/` | A copy of the records, made once a day on this Mac: the last 7 days, then one a week for 8 weeks (`refs backups`). |
 | **Reading notes** | Any folder you choose, such as one in an Obsidian vault (`<citekey>.md`) | Standard Markdown with YAML front matter. |
 | **Local index** | `~/Library/Application Support/refs/index.db` | Fast SQLite FTS5 index, semantic vectors, cached highlights, and reading ledger — purely a rebuildable cache. |
 
-If you stop using `refs` tomorrow, every PDF has a clean filename, every note is a plain Markdown file, and `library.bib` carries your full library with JabRef/Zotero-compatible `file` and `keywords` (collections) fields.
+If you stop using `refs` tomorrow, every PDF has a clean filename, every note is a plain Markdown file, and `library.bib` carries your full library with JabRef/Zotero-compatible `file` and `keywords` (projects) fields.
 
 ### 3. Content-addressed files vs. intellectual works
 `refs` distinguishes a **file** (identified by its SHA-256 content hash and disk inode) from a **work** (one intellectual paper with a permanent, immutable citekey).
-- Move, rename, or highlight a PDF — even offline or on an iPad — and `refs` reconciles it by inode or hash without losing its metadata, collections, notes, or reading history.
+- Move, rename, or highlight a PDF — even offline or on an iPad — and `refs` reconciles it by inode or hash without losing its metadata, projects, notes, or reading history.
 - Multiple copies (e.g., your library copy and a shared coauthor copy, or a working paper alongside its published article) attach cleanly to the same work.
 
 ### 4. The reliability rule: *the model never authors a bibliographic fact*
@@ -85,15 +86,15 @@ Open any project from the sidebar to enter its dedicated workspace:
 
 - **Progress & quick filters**: See how much you have read at a glance, and narrow the list with one click (*All*, *Queued*, *Unread*, *Read*).
 - **Workspace actions**: *Export* (BibTeX, a `.bib` or RIS file, append to its `.bib`, open its folder), *Cite all* in any style, *Add a paper…* and *Import a list…* in its right-click menu, and *Open 5 at the library* (to quickly grab paywalled stubs through your university library proxy).
-- **Flexible hierarchy & sidebar**: Nest sub-collections with slashes (`thesis/tax-salience`, automatically included in `thesis`). Pin favorites to *Pinned*, drag to reorder projects, sort sections (custom order, A–Z, newest, recently used, or size), fold or hide sections, and act on anything via right-click menus (or `.` on the highlighted paper). Pinning, ordering, and hidden state sync via `collections.json`.
+- **Flexible hierarchy & sidebar**: Nest projects with slashes (`thesis/tax-salience`, automatically included in `thesis`), or drag one project onto another; fold a project to hide its parts. Pin favorites to *Pinned*, drag to reorder projects, sort sections (custom order, A–Z, newest, recently used, or size), fold or hide sections, and act on anything via right-click menus (or `.` on the highlighted paper). Pinning, ordering, and hidden state sync via `collections.json`.
 
 ### Capture: 1-click PDF bookmarklet, quick add & resilient batch import
-- **1-click PDF bookmarklet** (`/bookmarklet` → drag **+ Lampion** to your bookmarks bar): Works on both open PDFs (native browser PDFs, publisher viewers like Wiley/Econometrica, Chicago/JPE, T&F, AEA, OUP, ScienceDirect, SSRN, arXiv, NBER, signed CDNs, and library-proxy sessions) and article pages. It reads the PDF straight from your browser's own authenticated session/cache and uploads it directly into your library folder — no downloading to `~/Downloads`, no hitting Enter, resilient to COOP/CSP/popup blockers. On a paywalled article page with a **library proxy** configured in settings (e.g., `https://libproxy.berkeley.edu/login?qurl=`), it reopens the page through your proxy. A sticky *into* field remembers your target collection during a literature review.
-- **Quick add & drag-and-drop**: Press `a` (or run `refs add`) and paste a URL, DOI, arXiv ID, or NBER number; add `#collection` (Tab-completed) to file immediately, or press `Shift+Enter` to also queue it. Drag PDFs onto the page (or drop them into your library folder from Finder/iPad/Dropbox) and the watcher picks them up automatically. Paywalled papers are saved without a PDF, marked *No PDF*, that attach automatically once the PDF arrives.
+- **1-click PDF bookmarklet** (`/bookmarklet` → drag **+ Lampion** to your bookmarks bar): Works on both open PDFs (native browser PDFs, publisher viewers like Wiley/Econometrica, Chicago/JPE, T&F, AEA, OUP, ScienceDirect, SSRN, arXiv, NBER, signed CDNs, and library-proxy sessions) and article pages. It reads the PDF straight from your browser's own authenticated session/cache and uploads it directly into your library folder — no downloading to `~/Downloads`, no hitting Enter, resilient to COOP/CSP/popup blockers. On a paywalled article page with a **library proxy** configured in settings (e.g., `https://libproxy.example.edu/login?qurl=`), it reopens the page through your proxy. A sticky *into* field remembers your target project during a literature review.
+- **Quick add & drag-and-drop**: Press `a` (or run `refs add`) and paste a URL, DOI, arXiv ID, or NBER number; add `#project` (Tab-completed) to file immediately, or press `Shift+Enter` to also queue it. Drag PDFs onto the page (or drop them into your library folder from Finder/iPad/Dropbox) and the watcher picks them up automatically. Paywalled papers are saved without a PDF, marked *No PDF*, that attach automatically once the PDF arrives.
 - **Online appendices**: An online appendix or journal supplement (*"Supplement to …"*, *"Online Appendix"*, *"Internet Appendix"*) is filed with its paper, marked `+ App.` in the list, and never counted as a copy, a version, or a paper of its own. `refs` recognises one from its first page and finds the paper it belongs to (saving that paper without a PDF if you do not have it yet). Add one yourself under *Appendix* in the Overview tab (drop, choose, or paste a PDF link) or with `refs add <pdf> --appendix-of <paper>`; open it with `A`; and turn an existing entry into one with *Appendix of…*. Your highlights in it are searchable through the paper.
 - **Resilient batch importer** (*Import a list…* in the File menu): Paste or drop a `.bib` or `.ris` file, a list of DOIs/URLs/arXiv/NBER IDs, or a plain-text syllabus reading list (with optional AI parsing for messy syllabi):
-  1. **Parse** entries and section/week headings (into sub-collections).
-  2. **Preview & reconcile** against your existing library and Crossref/OpenAlex first — papers you already own are matched and simply tagged into the target collection (zero duplicates).
+  1. **Parse** entries and section/week headings (into parts of the project).
+  2. **Preview & reconcile** against your existing library and Crossref/OpenAlex first — papers you already own are matched and simply tagged into the target project (zero duplicates).
   3. **Commit** immediately: entries a registry confirms are `verified`, the others stay as your file has them, marked `imported`. Your file's citation keys are kept (as a second key when the paper is already in `refs`), so existing `\cite` commands keep working. Reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct PDFs) download in the background, while paywalled papers enter as clean `no pdf` stubs ready for batch proxy capture.
   4. **Keep your PDFs**: when the file names PDFs that are on your Mac (as exports from JabRef, Zotero, Mendeley and BibDesk do), `refs` copies them into the library with their papers, under tidy names. If they have moved, or the file has only part of the path, choose the folder they are in. The originals are not changed, and PDFs in private folders are left out.
 - **Downloads** (*Triage → Downloads*): Scans `~/Downloads` on your Mac (for free) to tell papers from receipts, tickets, and slides. Move or copy the ones you tick straight into the library, and safely **trash** `~/Downloads` copies whose exact bytes are already in `refs`.
@@ -106,16 +107,16 @@ Search starts instant and free, escalating to the AI only when needed:
 
 | Tier | What it searches | Cost |
 |---|---|---|
-| **Words (FTS5)** | Prefix-matches every word across title, authors, initials (`blp`), citekeys, project `.bib` keys, filenames, personal & auto tags, summaries, your notes, and **extracted PDF highlights**. Economics abbreviations (`IO`, `PF`, `RDD`, …) expand to their spelled-out fields. | Free |
+| **Words (FTS5)** | Prefix-matches every word across title, authors, initials (`blp`), citekeys, project `.bib` keys, filenames, personal & auto tags, summaries, your notes, and **extracted PDF highlights**. In an economics library, abbreviations (`IO`, `PF`, `RDD`, …) expand to their spelled-out fields. | Free |
 | **Meaning (local)** | On-device embedding model matches descriptions against titles, tags, summaries, notes, and highlights — so *"frozen desserts"* finds an ice-cream demand paper. | Free |
 | **AI rerank** | Ranks ~40 local candidates and explains *why* each fits. Triggered only when you press Enter on a natural-language description and local results look unsure, or explicitly via `?` / `refs ask`. | ~$0.0005 (capped at \$1/mo) |
 
-Combine free text with structured filters: `#collection` (or `collection:`), `project:`, `area:`, `in:`, `topic:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`, `has:retraction`, `has:correction`.
+Combine free text with structured filters: `#project` (or `project:`), `area:`, `in:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`, `has:retraction`, `has:correction`.
 
 ### Reading status, reading log, queue & searchable PDF highlights
 - **4-state reading cycle** (`r`): `unread` (`○`) → `skimmed` (`◔`) → `reading` (`◐`) → `read` (`●`). Manual choices always win; otherwise `refs` detects reading progress automatically from your own PDF highlights, underlines, notes, and ink (marks on ≥30% of pages and ≥5 pages → *read*; ≥2 pages → *reading*; books >150 pages cap at *reading*). Configure your annotation author names under Settings (*"find names in my PDFs"*) so an instructor's or coauthor's markup never counts as yours.
 - **Reading log**: Record multiple reads or re-reads on any paper with date, depth (`read`, `skimmed`, `reading`), the project it was for, and a 1-line takeaway.
-- **Reading queue with intent**: Press `q` to toggle the queue, or `Q` to queue with a 1-line reason (*"why did I queue this?"*). Tie queued papers to a collection (`--for`), pin top priorities to **★ up next**, and let papers leave the queue automatically once read.
+- **Reading queue with intent**: Press `q` to toggle the queue, or `Q` to queue with a 1-line reason (*"why did I queue this?"*). Tie queued papers to a project (`--for`), pin top priorities to **★ up next**, and let papers leave the queue automatically once read.
 - **Standalone searchable PDF highlights**: `refs` extracts the actual text you highlighted and the margin comments you wrote (cached per PDF content hash), indexes them into both keyword and semantic search, and displays them with page numbers and highlight colors in the details panel (`refs highlights <query>`).
 
 ### Markdown notes, with or without Obsidian
@@ -127,7 +128,7 @@ Combine free text with structured filters: `#collection` (or `collection:`), `pr
 - **Backlinks**: The details panel lists every other note that links to the paper, from the whole Obsidian vault or from the notes folder and the folders in it. Click one to open it.
 
 ### Shared coauthor folders & annotation sync
-- **Shared project collections** (`--shared`, shown with `⇄`): Adding a paper copies its PDF into the shared Dropbox folder for coauthors; PDFs a coauthor adds surface under *Triage → From coauthors*, ready to copy into your library; removing a paper from the collection asks before trashing the shared copy. Recorded library + shared copies stay out of the Copies review.
+- **Shared projects** (`--shared`, shown with `⇄`): Adding a paper copies its PDF into the shared Dropbox folder for coauthors; PDFs a coauthor adds surface under *Triage → From coauthors*, ready to copy into your library; removing a paper from the collection asks before trashing the shared copy. Recorded library + shared copies stay out of the Copies review.
 - **Per-copy annotation tracking & pull-merge**: When a work has multiple copies, `refs` shows whose marks each copy holds and when it was last annotated, flagging `⚑` any copy that has annotations your library copy lacks. Click **Bring them into the library copy** (or run `refs marks <query> --pull '#project'`) to copy those highlights and comments into your library copy (preserving author, text, and look, after saving a backup of the previous library PDF in `.refs/`).
 
 ### Working-paper upgrades & library maintenance (`Triage`)
@@ -138,14 +139,14 @@ Combine free text with structured filters: `#collection` (or `collection:`), `pr
 
 ### BibTeX, LaTeX & project `.bib` interoperability
 - **Clean biblatex/biber output**: UTF-8 entries with automatic acronym and mixed-case bracing (`{US}`, `{GDP}`, `{OLS}`, `{COVID-19}`, `{R\&D}`) so sentence-casing styles never mangle titles. Conference papers, theses and reports get their own entry types, and organisations as authors are braced so BibTeX does not split their names.
-- **Finished citations**: press `c` to copy a reference in APA, Chicago or AER style, italics included, and paste it into Word, Google Docs or an email. It works on a selection or a whole collection too (as an alphabetical list), and as `refs cite blp --style aer`. The style it copies is set in *Settings → Notes and citations*. Titles are put into the style's capitals by rule, so give an unusual name a look.
-- **Project `.bib` awareness**: Point `refs` at your project `.bib` files (read-only, per collection or in settings) and it learns the citation keys those projects already use — so `refs find o2006optimal` finds `odonoghue2006optimal`, and pressing `y` inside a project copies that project's key.
+- **Finished citations**: press `c` to copy a reference in APA, Chicago or AER style, italics included, and paste it into Word, Google Docs or an email. It works on a selection or a whole project too (as an alphabetical list), and as `refs cite blp --style aer`. The style it copies is set in *Settings → Notes and citations*. Titles are put into the style's capitals by rule, so give an unusual name a look.
+- **Project `.bib` awareness**: Point `refs` at your project `.bib` files (read-only, per project or in settings) and it learns the citation keys those projects already use — so `refs find o2006optimal` finds `odonoghue2006optimal`, and pressing `y` inside a project copies that project's key.
 - **Duplicate-free append**: `refs bib '#bets' --append` (or *Export → Append to .bib* in a project) appends entries to a `.bib` file while skipping any paper already present under *any* key (matched by key, DOI, or title).
 - **RIS in and out**: The batch importer also reads RIS files, the format journal sites, databases and other reference managers export, by the same rules as `.bib` files. *Save RIS file…* in the menu of a paper (under *Copy as*), a selection or a collection (or `refs ris '#bets' --out bets.ris`; `--library` for everything) makes one for EndNote, Mendeley or Zotero. It holds references only, not PDFs, notes or tags.
 - **Live `library.bib`**: Continuously maintained in `.refs/library.bib` with relative `file` paths and `keywords` for JabRef and Zotero portability.
 
 ### Coding agents (Claude Code & Codex)
-Run `refs skill install` to install the bundled agent skill (`src/refs/skill/SKILL.md`). Coding agents learn to search your library first (`refs find --json`), inspect collections and reading status, resolve `\cite{key}` references from `.tex` files, fetch verified BibTeX, queue or save papers, and leave confidential (`never_sent_to_ai`) folders and destructive file actions untouched.
+Run `refs skill install` to install the bundled agent skill (`src/refs/skill/SKILL.md`). Coding agents learn to search your library first (`refs find --json`), inspect projects and reading status, resolve `\cite{key}` references from `.tex` files, fetch verified BibTeX, queue or save papers, and leave confidential (`never_sent_to_ai`) folders and destructive file actions untouched.
 
 ---
 
@@ -183,16 +184,18 @@ refs service restart
 ```
 
 ### Onboarding wizard
-On first run, the page walks you through six steps, seven if Zotero is on this Mac (or run `refs init` in the terminal):
-1. **Library root**: Where your synced folders live (Dropbox, iCloud Drive, Google Drive, OneDrive, Box, Documents, or any custom folder).
-2. **Folders with papers**: A folder tree with PDF counts; tick the folders `refs` should watch. Each folder directly inside one becomes a project. If macOS does not let `refs` read a folder, the page says which one and how to allow it.
-3. **Quick-add / library folder**: Where newly added papers are stored and tidily named (created if new).
-4. **Zotero, once**: If you have a Zotero library, `refs` offers to bring in its references, collections, tags, notes, citation keys, PDFs, and the highlights and comments made in Zotero's own reader. PDFs that are only in Zotero can be copied into the quick-add folder, with your highlights drawn into the copies as ordinary annotations. PDFs already in your folders are not altered; `refs` lists their highlights with the paper. This is offered during setup only, and Zotero itself is never changed. Later, export a `.bib` file from Zotero and use *Import a list…*.
+On first run, the page asks one question at a time (or run `refs init` in the terminal):
+1. **What you use today**: Zotero, another app that exports a `.bib` or RIS file, or nothing.
+   - **Zotero**: `refs` offers to bring in its references, collections (as projects), tags, notes, citation keys, PDFs, and the highlights and comments made in Zotero's own reader. PDFs that are only in Zotero can be copied into the quick-add folder, with your highlights drawn into the copies as ordinary annotations. PDFs already in your folders are not altered; `refs` lists their highlights with the paper. This is offered during setup only, and Zotero itself is never changed. Later, export a `.bib` file from Zotero and use *Import a list…*.
+   - **A `.bib` or RIS file**: choose it, and when setup is done you see what is in it before anything is added.
+2. **Library root**: Where your papers live (Dropbox, iCloud Drive, Google Drive, OneDrive, Box, Documents, or any custom folder).
+3. **Folders with papers**: A folder tree with PDF counts; tick the folders `refs` should watch, or everything in the library folder when the PDFs lie loose in it. Each folder directly inside one becomes a project. With no PDFs yet, you start with an empty library. If macOS does not let `refs` read a folder, the page says which one and how to allow it.
+4. **Quick-add / library folder**: Where newly added papers are stored and tidily named (created if new).
 5. **Private folders**: Exclude personal paperwork completely (`visa`, `taxes`, …) or mark confidential folders (`referee`, …) to index locally without ever sending text to an AI service.
 6. **Notes**: The folder for your notes: one in your Obsidian vault if you have one, otherwise a new folder in the library, or any other. Or leave notes off.
 7. **Identifying your papers**: Optionally choose an AI service and store its API key (in the macOS Keychain), and choose whether to identify all existing PDFs now (with a cost estimate), only new papers added from now on, or none.
 
-PDFs that are not identified yet are listed by file name at the end of **All papers**, with a button to identify them.
+PDFs that are not identified yet are listed by file name at the end of **All papers**, with a button to identify them. Open one to see why, and choose *Say what it is…* to pick the right record from a search, or to type its details. A search only suggests: without an API key, `refs` files a PDF by itself only when a DOI, arXiv or NBER number printed in it is registered under the title and authors at the top of its first page. When several fit, it asks you.
 
 ![Without an API key: identified papers first, then the PDFs refs knows only by file name](docs/screenshots/first-run-library.png)
 
@@ -205,15 +208,15 @@ Everything can be changed later under **Settings** (`,`). Run `refs doctor` anyt
 | `j` / `k` | Move down / up (`g` / `G` top / bottom) | `r` | Cycle reading status (`unread → skimmed → reading → read`) |
 | `/` | Focus search (`Esc` clears) | `q` / `Q` | Toggle queue / queue with a 1-line reason |
 | `⏎` / `o` | Open PDF in browser tab (`p` Preview, `f` Finder, `A` its appendix) | `n` | Edit reading note |
-| `a` | Add a paper (`Shift+Enter` also queues) | `y` / `b` / `c` | Copy citekey (project key first) / BibTeX / finished citation |
+| `a` | Add a paper: a link, DOI, title, ISBN, PubMed number (`Shift+Enter` also queues) | `y` / `b` / `c` | Copy citekey (project key first) / BibTeX / finished citation |
 | `#` | Add paper or selection to a project | `x` / `⌘A` | Multi-select rows (selection persists across searches) |
-| `F` / `C` / `u` | File to folder / Copy to folder / Undo | `.` | Context menu for paper or selection |
+| `u` | Undo copying in papers from coauthors | `.` | Context menu for paper or selection |
 | `[` / `]` | Hide or show the library sidebar / the details | `F10` | The menu bar, from the keyboard |
 | `,` / `w` / `R` | Settings / watcher status / rescan | `?` | Every shortcut and search filter (`t` toggles light/dark) |
 
 ![A project in dark mode (`t`)](docs/screenshots/dark.png)
 
-There are four color themes, each with a light and a dark version: Paper orange, Paper blue, Bondi and Harbor (*Settings → Appearance*). Each project has an icon and a color you choose.
+There are four color themes, each with a light and a dark version: Paper orange, Paper blue, Bondi and Harbor (*Settings → Appearance*). Each project has an icon and a color you choose; a project inside another shares its look until you give it its own.
 
 ![Bondi in dark mode](docs/screenshots/bondi-dark.png)
 
@@ -259,9 +262,21 @@ The AI tags each paper with one or two broad fields and up to two methods, chose
 
 ### Privacy & safety
 - **Never sent to AI**: Filenames, your notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to the AI*).
-- **Registry lookups**: Send only titles and identifiers to Crossref, OpenAlex and arXiv. The weekly retraction check sends the DOIs in your library to Crossref. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings → Paper sources*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
-- **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1` and uses a per-Mac token for the bookmarklet.
-- **Non-destructive file handling**: `refs` only renames files automatically in your quick-add/library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero.
+- **Registry lookups**: Send the paper's identifiers, or its title with up to three author surnames, the year and the journal, to Crossref, OpenAlex and arXiv. The weekly retraction check sends the DOIs in your library to Crossref. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings → Paper sources*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
+- **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1`, answers only programs of your own account on this Mac, cannot be shown inside another website, and uses a per-Mac token for the bookmarklet.
+- **Non-destructive file handling**: `refs` only renames files automatically in your quick-add/library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero. Undo stops at a step it cannot reverse (you renamed the file since, say) and says so.
+
+### Backups
+Your PDFs and notes are ordinary files, so whatever backs up your Mac backs them up too; a sync service alone is not a backup, since a deletion syncs as well. Time Machine, or any other backup of the library folder and the notes folder, covers everything `refs` cannot make again: keep `.refs` inside the library in it (it is a hidden folder).
+
+Besides that, `refs` copies its own records (tags, projects, corrections, reading history) once a day to this Mac, outside the library. A record that gets damaged is put back from the newest good copy, and the damaged file is kept in `.refs/damaged`. To go back to an earlier day yourself:
+
+```sh
+refs backups                               # which copies there are
+refs backups restore 2026-12-20            # put the records back as they were that day
+```
+
+On a new Mac, install `refs`, choose the same library folder, and everything is there. The index is rebuilt from the records.
 
 ---
 
@@ -273,6 +288,7 @@ refs init                                  # interactive first-run setup
 refs setup-key                             # store an API key in Keychain (--provider openai, google, openrouter)
 refs compare                               # try effort levels on 20 of your papers, scored
 refs setup-key --openalex                  # optional free OpenAlex key: more searches a day
+refs backups                               # daily copies of tags, projects and other records (now, restore)
 refs doctor                                # check setup, folders, index, key, service
 refs service status                        # background service (install, restart, uninstall)
 refs serve --open                          # run in the foreground instead of background
@@ -282,13 +298,13 @@ refs skill install                         # teach Claude Code & Codex to use re
 refs scan                                  # reconcile index with watched folders
 refs status                                # library summary and totals
 refs find blp                              # keyword + local semantic search
-refs find '#bets' kind:paper read:unread   # filter by collection, kind, reading state, ...
+refs find '#bets' kind:paper read:unread   # filter by project, kind, reading state, ...
 refs ask IO paper on ice cream             # AI rerank (~$0.0005)
 refs open blp                              # open best match in default PDF viewer
 refs path blp                              # print absolute path of best match
 
 # Capturing, reading & highlights
-refs add w32515 --to bets --queue          # add NBER/arXiv/DOI/URL/PDF into collection & queue
+refs add w32515 --to bets --queue          # add NBER/arXiv/DOI/URL/PDF into project & queue
 refs queue                                 # list reading queue (use `refs queue blp --next --note "..."`)
 refs wanted                                # papers saved as stubs without a PDF yet
 refs highlights blp --to-note              # extract PDF highlights (and pull into its note)
@@ -297,22 +313,22 @@ refs notices                               # retracted and corrected papers (--c
 
 # Projects & shared folders
 refs project new bets --folder "Shared with Jane/bets" --shared --bib ~/research/bets/refs.bib
-refs collection                            # list collections (add, remove, rename, new, delete)
-refs collection add bets o'donoghue        # add best match (--all for every match)
+refs project                               # list projects (add, remove, rename, new, delete)
+refs project add bets o'donoghue           # add best match (--all for every match)
 refs marks blp --pull '#bets'              # pull annotations from a shared copy into library copy
 
 # BibTeX & maintenance
 refs bib blp                               # print BibTeX (or `refs bib '#bets'`)
 refs cite blp --style aer                  # a finished reference (apa, chicago or aer)
-refs bib '#bets' --append                  # append to the collection's .bib (deduplicated)
+refs bib '#bets' --append                  # append to the project's .bib (deduplicated)
 refs ris '#bets' --out bets.ris            # an RIS file for EndNote, Mendeley or Zotero
 refs bib --library                         # regenerate .refs/library.bib now
 refs rename in:dump                        # propose tidy names (--apply to rename; --undo N to revert)
-refs dupes                                 # list duplicate file locations
+refs dupes                                 # the same file stored twice
 refs process --all                         # identify unread PDFs (--redo / --relookup)
 ```
 
-Add `--json` to `find`, `ask`, `status`, `collection`, `dupes`, `scan`, `queue`, `highlights`, and `updates` for machine-readable output.
+Add `--json` to `find`, `ask`, `status`, `project`, `dupes`, `scan`, `queue`, `highlights`, and `updates` for machine-readable output.
 
 ---
 

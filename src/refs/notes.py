@@ -106,6 +106,24 @@ def _version(raw: bytes | None) -> str:
     return hashlib.sha256(raw).hexdigest()[:16] if raw is not None else ""
 
 
+def _text(raw: bytes) -> str:
+    """A note's text, whatever program wrote it. refs works with "\\n" line ends
+    and saves UTF-8; `_as_written` gives a file from Windows its own back."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = raw.decode("utf-16", errors="replace")
+    else:
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:                 # an old file: Western European, one byte a letter
+            text = raw.decode("cp1252", errors="replace")
+    return text.replace("\r\n", "\n")
+
+
+def _as_written(text: str, raw: bytes | None) -> str:
+    """`text` with the line ends the note had."""
+    return text.replace("\n", "\r\n") if raw is not None and b"\r\n" in raw else text
+
+
 def _split(text: str) -> tuple[str, str]:
     """(front matter including its `---` lines, the rest)."""
     match = _FRONT.match(text)
@@ -113,7 +131,7 @@ def _split(text: str) -> tuple[str, str]:
 
 
 def _note_response(cfg: Config, work: dict, raw: bytes | None, *, available: bool | None = None) -> dict:
-    body = _split(raw.decode("utf-8", errors="replace"))[1].lstrip("\n") if raw is not None else ""
+    body = _split(_text(raw))[1].lstrip("\n") if raw is not None else ""
     path = path_for(cfg, work)
     home = vault(cfg)
     return {
@@ -219,7 +237,7 @@ def bodies(cfg: Config) -> dict[str, str]:
                     body = cached[1]
                 else:
                     try:
-                        text = Path(entry.path).read_text(encoding="utf-8", errors="replace")
+                        text = _text(Path(entry.path).read_bytes())
                     except OSError:
                         continue
                     body = _split(text)[1].strip()
@@ -279,9 +297,9 @@ def write(cfg: Config, work: dict, body: str, version: str) -> dict:
     if raw is None and not body.strip():
         return _note_response(cfg, work, None, available=True)
 
-    front = _split(raw.decode("utf-8", errors="replace"))[0] if raw is not None else _front_matter(work)
+    front = _split(_text(raw))[0] if raw is not None else _front_matter(work)
     text = front + "\n" + body.strip("\n") + "\n" if body.strip() else front
-    written = _atomic_write_text(path, text)
+    written = _atomic_write_text(path, _as_written(text, raw))
     return _note_response(cfg, work, written, available=True)
 
 
@@ -392,11 +410,11 @@ def sync_front_matter(cfg: Config, work: dict, *, collections: list[str] | None 
         text = _merge_front_matter("", work, collections)
         written = _atomic_write_text(path, text)
         return _note_response(cfg, work, written, available=True)
-    front, body = _split(raw.decode("utf-8", errors="replace"))
+    front, body = _split(_text(raw))
     new_front = _merge_front_matter(front, work, collections)
     if new_front == front:
         return _note_response(cfg, work, raw, available=True)
-    written = _atomic_write_text(path, new_front + body)
+    written = _atomic_write_text(path, _as_written(new_front + body, raw))
     return _note_response(cfg, work, written, available=True)
 
 
@@ -424,7 +442,7 @@ def pull_highlights(cfg: Config, work: dict, items: list[dict], version: str,
         front = _merge_front_matter("", work, collections)
         body = block
     else:
-        front, existing_body = _split(raw.decode("utf-8", errors="replace"))
+        front, existing_body = _split(_text(raw))
         existing_body = existing_body.lstrip("\n")
         if _HIGHLIGHTS_BLOCK.search(existing_body):
             body = _HIGHLIGHTS_BLOCK.sub(lambda _: block, existing_body, count=1)
@@ -434,7 +452,7 @@ def pull_highlights(cfg: Config, work: dict, items: list[dict], version: str,
             body = block
 
     text = front + "\n" + body.strip("\n") + "\n"
-    written = _atomic_write_text(path, text)
+    written = _atomic_write_text(path, _as_written(text, raw))
     return _note_response(cfg, work, written, available=True)
 
 

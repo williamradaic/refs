@@ -13,13 +13,12 @@ because a copy in the library would lose that protection.
 from __future__ import annotations
 
 import os
-import shutil
 import sqlite3
 import stat
 import time
 from pathlib import Path
 
-from . import access, downloads, organize
+from . import access, downloads, organize, storage
 from .config import Config
 
 LIMIT = 2000            # PDFs looked at in one folder, at most
@@ -117,7 +116,7 @@ def take(cfg: Config, conn: sqlite3.Connection, folder: str, paths: list[str]) -
     Returns {"taken": [new path], "known": [(path, library path)], "refused": [(path, why)]}.
     The caller holds the ingest lock and starts the reading."""
     top = _top(cfg, folder)
-    rel_dir, target_dir = downloads.destination(cfg, None)
+    rel_dir, target_dir = downloads.destination(cfg)
     there = {str(path): st for path, st in _pdfs(cfg, top)}
     taken, known, refused, batch = [], [], [], set()
     for path in dict.fromkeys(paths):
@@ -132,7 +131,7 @@ def take(cfg: Config, conn: sqlite3.Connection, folder: str, paths: list[str]) -
                 known.append((path, rel))
             else:
                 target = downloads._free_name(target_dir, Path(path).name)
-                shutil.copy2(path, target)              # keeps the modification time
+                storage.copy_file(Path(path), target)
                 batch.add(file_hash)
                 taken.append(f"{rel_dir}/{target.name}")
         except OSError as error:

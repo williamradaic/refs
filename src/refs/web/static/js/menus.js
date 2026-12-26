@@ -28,7 +28,7 @@ import { openImport } from "./importer.js";
 import { search, select } from "./list.js";
 import { SEP, closeMenu, dragFrom, menuOpen, menuOwner, openMenu, toggleMenu } from "./menu.js";
 import { panelShows, revealDetails, togglePanel } from "./panels.js";
-import { collect, openAddTo, openMoveTo } from "./pickers.js";
+import { collect, openAddTo } from "./pickers.js";
 import { pref, setPref } from "./prefs.js";
 import { openChooser, openPicker as openLook, openProject } from "./projects.js";
 import { deleteProject, removePapers, renameProject, trashCopy } from "./questions.js";
@@ -36,7 +36,7 @@ import { changeWork, showEditor } from "./record.js";
 import { COLUMN_NAMES, openSettings } from "./settings.js";
 import { openFilters, openShortcuts } from "./shortcuts.js";
 import {
-  SORTS, SORT_CHOICES, drawSidebar, foldSection, groupOrder, hideCollections, loadSidebar, markSidebar,
+  SORTS, SORT_CHOICES, drawSidebar, foldParts, foldSection, groupOrder, hideCollections, loadSidebar, markSidebar,
   pinCollections, saveSide, sectionTitle, sectionTops, stepIn, tucked,
 } from "./sidebar.js";
 import { state } from "./state.js";
@@ -101,8 +101,6 @@ export function paperMenu(row) {
     SEP,
     w && { label: "Add to a project…", key: "#", run: () => openAddTo([w]) },
     here && { label: `Take out of ${state.collection}`, run: () => collect([w], state.collection, false) },
-    has && { label: "Move to folder…", key: "F", run: () => openMoveTo([path], "move") },
-    has && { label: "Copy to folder…", key: "C", run: () => openMoveTo([path], "copy") },
     SEP,
     w && { label: "Write a note", key: "n", run: inDetails(focusNote) },
     w && { label: "Edit the record…", run: inDetails(showEditor) },
@@ -162,8 +160,6 @@ export function selectionMenu() {
     { label: "Add to a project…", key: "#", off: none, run: () => batchAct("collect") },
     state.collection && { label: `Take out of ${state.collection}`, run: () => batchAct("uncollect") },
     bib && { label: `Add to ${bib.split("/").pop()}`, off: none, run: () => batchAct("append-bib") },
-    { label: "Move to folder…", key: "F", off: noPdf, run: () => batchAct("move") },
-    { label: "Copy to folder…", key: "C", off: noPdf, run: () => batchAct("copy") },
     SEP,
     { label: "Read the PDFs again…", off: noPdf, run: () => batchAct("reread") },
     SEP,
@@ -180,7 +176,7 @@ const fileSafe = (name) => name.replace(/[^\w.-]+/g, "-");
 function collectionMenu(el) {
   const name = el.dataset.collection, c = state.collectionInfo?.[name];
   if (!c) return null;
-  const top = !name.includes("/");
+  const top = !name.includes("/"), parts = Object.keys(state.collectionInfo).some((n) => n.startsWith(`${name}/`));
   // Moving: among the pins when opened on a pin, else among the projects.
   const group = el.dataset.drag ?? (top ? "project" : null);
   const shown = group ? groupOrder(group).filter((n) => group === "pinned" || state.showHidden
@@ -188,7 +184,7 @@ function collectionMenu(el) {
   const at = shown.indexOf(name);
   const byFolder = c.implicit && "its papers are in it because of their folder: rename or move the folder instead";
   return { title: `${name}, ${papers(c.works)}`, items: [
-    top && { label: "Icon and color…", run: () => openLook(document.querySelector(`#side .nav[data-collection="${CSS.escape(name)}"]`) ?? $("list"), name) },
+    { label: "Icon and color…", run: () => openLook(document.querySelector(`#side .nav[data-collection="${CSS.escape(name)}"]`) ?? $("list"), name) },
     { label: "Edit details…", run: () => openProject({ name, edit: true }) },
     { label: "Rename…", off: byFolder, run: () => renameProject(c) },
     { label: "New part…", run: () => openProject({ name: name + "/" }) },
@@ -212,6 +208,7 @@ function collectionMenu(el) {
       { label: "To the top", off: at <= 0, run: () => stepIn(group, name, "top") },
     ] },
     { label: c.hidden ? "Show in the sidebar" : "Hide from the sidebar", run: () => hideCollections([name], !c.hidden) },
+    parts && { label: state.side.closed[name] ? "Unfold" : "Fold", run: () => foldParts(name) },
     SEP,
     { label: "Delete…", danger: true, off: byFolder, run: () => deleteProject(c) },
   ] };
@@ -281,9 +278,6 @@ function fileMenu(el) {
     { label: "Open in Preview", run: () => post("/api/open", { path }) },
     { label: "Show in Finder", run: () => post("/api/open", { path, reveal: true }) },
     { label: "Copy the file name", run: () => copyText(name, `Copied ${name}.`) },
-    SEP,
-    { label: "Move to folder…", run: () => openMoveTo([path], "move") },
-    { label: "Copy to folder…", run: () => openMoveTo([path], "copy") },
     SEP,
     extra && { label: "Rename the appendix…", run: () => renameAppendix(extra) },
     extra && { label: "Not an appendix of this paper", run: () => detachAppendix(path) },
@@ -401,7 +395,7 @@ const BAR = {
     { label: "Settings…", key: ",", run: press(",") },
   ],
   Edit: () => [
-    { label: "Undo the last move", key: "u", off: !state.lastFiled && "nothing to undo", run: press("u") },
+    { label: "Undo the last copies", key: "u", off: !state.lastFiled && "nothing to undo", run: press("u") },
     SEP,
     { label: "Find", key: "/", run: press("/") },
     SEP,

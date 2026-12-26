@@ -113,6 +113,13 @@ def matching(fields: list[str], methods: list[str]) -> str | None:
     return next((s.name for s in SUBJECTS if (s.fields, s.methods) == (fields, methods)), None)
 
 
+def economics(fields: list[str]) -> bool:
+    """Is this an economics library? Yes, if it has a field that only the
+    economics list has. A search then expands what economists abbreviate (query.py)."""
+    others = {f for s in SUBJECTS if s.name != DEFAULT for f in s.fields}
+    return any(f in BY_NAME[DEFAULT].fields and f not in others for f in fields)
+
+
 def listing() -> list[dict]:
     """The subjects as the page offers them."""
     return [asdict(s) for s in SUBJECTS]

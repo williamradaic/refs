@@ -6,6 +6,7 @@ so accented letters are left as they are rather than turned into LaTeX escapes.
 
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 
@@ -214,22 +215,6 @@ def read_entries(text: str) -> list[dict]:
     return entries
 
 
-def already_in(work: dict, entries: list[dict]) -> str | None:
-    """The key under which a .bib file already holds this work, or None.
-
-    Same key, same DOI, or the same title (ignoring case, braces and punctuation).
-    """
-    meta = work.get("meta") or {}
-    doi = (meta.get("doi") or "").lower()
-    title = _norm_title(meta.get("title") or "")
-    citekey = work["citekey"]
-    for existing in entries:
-        if existing["key"] == citekey or (doi and existing["doi"] == doi) \
-                or (title and existing["title"] == title):
-            return existing["key"]
-    return None
-
-
 def append(path, works: list[dict]) -> tuple[list[dict], list[tuple[dict, str]]]:
     """Add the works that are not in the .bib file yet, at its end.
 
@@ -271,6 +256,12 @@ def append(path, works: list[dict]) -> tuple[list[dict], list[tuple[dict, str]]]
         block = "\n\n".join(entry(w) for w in added) + "\n"
         # Finish the file's last line if needed, then one blank line before the new entries.
         separator = ("" if not text or text.endswith("\n") else "\n") + ("\n" if text.strip() else "")
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(separator + block)
+        size = path.stat().st_size if path.exists() else 0
+        try:
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(separator + block)
+        except OSError:                                    # a full disk: leave no half entry
+            if path.exists():
+                os.truncate(path, size)
+            raise
     return added, present

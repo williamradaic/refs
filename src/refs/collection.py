@@ -8,7 +8,7 @@ everything in its children.
 Two kinds of membership:
 
   explicit  stored on the work, `user.collections` (works.py): you put the
-            paper there (the page, `refs collection add`, a Zotero import).
+            paper there (the page, `refs project add`, a Zotero import).
   implicit  read off the folders (contexts.py): a PDF in a project's folder,
             such as a shared one, is in that collection; it cannot be removed
             except by moving the file.
@@ -47,19 +47,20 @@ _CLEAN_RE = re.compile(r"[^a-z0-9._-]+")
 
 
 class Invalid(ValueError):
-    """A collection name or setting that cannot be used; the message says why."""
+    """A project name or setting that cannot be used; the message says why."""
 
 
-# The page can send two changes at once, each on its own thread. Every function
-# that reads the registry, changes it and writes it back waits its turn.
+# The page can send two changes at once, each on its own thread, and a command
+# can run beside it. Every function that reads the registry, changes it and
+# writes it back waits its turn (records.turn is the same, across programs).
 _turn = threading.RLock()
 
 
 def _in_turn(change):
     @wraps(change)
-    def waits(*args, **kwargs):
-        with _turn:
-            return change(*args, **kwargs)
+    def waits(cfg, *args, **kwargs):
+        with _turn, records.turn(registry_path(cfg).parent):
+            return change(cfg, *args, **kwargs)
     return waits
 
 
@@ -72,8 +73,35 @@ def clean_name(text: str) -> str:
              for part in text.strip().lstrip("#").split("/")]
     name = "/".join(parts)
     if not NAME_RE.match(name):
-        raise Invalid(f"{text!r} cannot be a collection name (use letters, digits, - and /)")
+        raise Invalid(f"{text!r} cannot be a project name (use letters, digits, - and /)")
     return name
+
+
+def topic_part(heading: str) -> str | None:
+    """A heading of a reading list as the name of a part: "Demand estimation II"
+    -> "demand-estimation-ii"; a number in front goes. None if no name is left."""
+    try:
+        return clean_name(re.sub(r"^[\d\s&,.+_-]+(?=\D)", "", heading.strip()).replace("/", "-"))
+    except Invalid:
+        return None
+
+
+def place_parts(registry: dict[str, dict], project: str, parts: list[dict]) -> None:
+    """Give new parts of a project ({"name", "label", "number"}, in the order of
+    their reading list) their place and heading. A part that has one keeps it.
+    The list's own numbers ("Week 3") count when every part has one; else the
+    parts follow the ones already there."""
+    known = {n for n, e in registry.items() if parent(n) == project and e.get("order") is not None}
+    last = max((registry[n]["order"] for n in known), default=0)
+    numbers = [p["number"] for p in parts]
+    own = None not in numbers and len(set(numbers)) == len(numbers)
+    for at, part in enumerate(parts, start=1):
+        entry = registry.setdefault(f"{project}/{part['name']}", _new_entry())
+        if entry.get("order") is None:
+            last += 1
+            entry["order"] = part["number"] if own else last
+        if not entry.get("label"):
+            entry["label"] = part["label"]
 
 
 def matches(name: str, wanted: str) -> bool:
@@ -93,7 +121,13 @@ def registry_path(cfg: Config) -> Path:
 
 def load(cfg: Config) -> dict[str, dict]:
     """Every registered collection, by name."""
-    data = records.read_json(registry_path(cfg)) or {}
+    path = registry_path(cfg)
+    data = records.read_json(path)
+    if data is None and records.state(path) == "damaged":
+        from . import safety
+        safety.mend(cfg, path)                     # a copy from an earlier day, if there is one
+        data = records.read_json(path)
+    data = data or {}
     return _without_courses(dict(data.get("collections") or {}))
 
 
@@ -143,7 +177,7 @@ def register(cfg: Config, name: str, *, folder: str | None = None, shared: bool 
     relative to the library (Dropbox) root. `order` and `label` place a part
     in its project's reading list (3, "Demand estimation II"); for a project,
     `order` is its place in the sidebar. `icon` and `color` are looks.py's names; "" goes back to the
-    default. `registry` lets a caller register several and save once.
+    default (for a part, what its project has). `registry` lets a caller register several and save once.
     """
     own = registry is None
     registry = load(cfg) if own else registry
@@ -157,8 +191,6 @@ def register(cfg: Config, name: str, *, folder: str | None = None, shared: bool 
         looks.check(icon, color)
     except looks.Invalid as error:
         raise Invalid(str(error)) from None
-    if (icon or color) and "/" in name:
-        raise Invalid(f"a part looks like the project it is in: set the look of #{name.split('/')[0]}")
     entry = registry.get(name) or _new_entry()
     if folder is not None:
         entry["folder"] = folder or None
@@ -289,11 +321,14 @@ def change(cfg: Config, work_ids: list[str], name: str, *, add: bool = True) -> 
 
 
 @_in_turn
-def rename(cfg: Config, old: str, new: str, conn: sqlite3.Connection | None = None) -> int:
+def rename(cfg: Config, old: str, new: str, conn: sqlite3.Connection | None = None,
+           order: int | None = None) -> int:
     """Rename a collection (and its sub-collections) everywhere. Returns works changed.
 
     Only explicit memberships follow; a folder-derived collection is renamed by
     renaming its folder. With `conn`, every project keeps the look it had.
+    A name in another project ("220a" -> "coursework/220a") moves it there. Its
+    place was one among its old siblings, so it is forgotten, or becomes `order`.
     """
     from . import works
 
@@ -313,6 +348,10 @@ def rename(cfg: Config, old: str, new: str, conn: sqlite3.Connection | None = No
                 count += 1
     registry = load(cfg)
     moved = {renamed(n): entry for n, entry in registry.items() if matches(n, old)}
+    if new in moved and parent(new) != parent(old):
+        moved[new] = {k: v for k, v in moved[new].items() if k != "order"}
+        if order is not None:
+            moved[new]["order"] = order
     if moved:
         registry = {n: e for n, e in registry.items() if not matches(n, old)} | moved
         save(cfg, registry)
@@ -442,8 +481,8 @@ def settle_looks(cfg: Config, conn: sqlite3.Connection) -> None:
 @_in_turn
 def set_look(cfg: Config, name: str, conn: sqlite3.Connection, *,
              icon: str | None = None, color: str | None = None) -> tuple[str, str]:
-    """Give a project an icon, a color, or both; "" goes back to the
-    default, None leaves it. Returns the (icon, color) it has now."""
+    """Give a project or part an icon, a color, or both; "" goes back to the
+    default (a part's is its project's), None leaves it. Returns the (icon, color) it has now."""
     name = clean_name(name)
     settle_looks(cfg, conn)
     register(cfg, name, icon=icon, color=color)

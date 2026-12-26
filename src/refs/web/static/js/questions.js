@@ -6,7 +6,7 @@ import { ask, askText } from "./ask.js";
 import { APP } from "./brand.js";
 import { search } from "./list.js";
 import { say, sayBad } from "./messages.js";
-import { loadSidebar, markSidebar } from "./sidebar.js";
+import { foldsFollow, loadSidebar, markSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { count, fileName } from "./words.js";
 
@@ -110,6 +110,7 @@ export async function trashFromDownloads(names) {
 
 // The list may be showing the project that changed, or a part of it.
 function follow(old, name) {
+  if (name) foldsFollow(old, name);
   const shown = state.collection;
   if (!shown || (shown !== old && !shown.startsWith(`${old}/`))) return;
   state.collection = name && name + shown.slice(old.length);
@@ -137,6 +138,31 @@ export function renameProject(c) {
       return null;
     },
   });
+}
+
+// Into the project `into`, or with null out of the one it is in: dragging in the
+// sidebar. `then(name)` runs once it is there, with its new name.
+export async function moveProject(name, into, then = null) {
+  const c = state.collectionInfo[name], leaf = name.split("/").pop();
+  if (c.implicit) {
+    sayBad(`${name} has the name of its folder, so it cannot move. Move the folder instead.`);
+    return;
+  }
+  const answer = await post("/api/collections/rename", { old: name, new: into ? `${into}/${leaf}` : leaf });
+  if (answer.detail) { sayBad(answer.detail); return; }
+  if (into) delete state.side.closed[into];              // so that you see it there
+  follow(answer.old, answer.name);
+  await projectsChanged();
+  then?.(answer.name);
+  const stay = c.from_folders ? ` Papers in it because of their folder stay in ${name}.` : "";
+  say(into ? `Put ${leaf} in ${into}.${stay}` : `Took ${leaf} out of ${name.slice(0, -leaf.length - 1)}.${stay}`, 9000, {
+    actions: [{ label: "Undo", run: async () => {
+      const back = await post("/api/collections/rename", { old: answer.name, new: name, order: c.order });
+      if (back.detail) { sayBad(back.detail); return; }
+      follow(back.old, back.name);
+      await projectsChanged();
+      say(`Moved ${leaf} back.`, 6000);
+    } }] });
 }
 
 export async function deleteProject(c) {

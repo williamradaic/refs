@@ -2,8 +2,7 @@
 
 A literature review often ends with a pile of PDFs in ~/Downloads. The page's
 Downloads view lists them, and takes the ones you tick into the quick-add
-folder or straight into a project folder, after which they are read
-like any other new PDF (`refs add`, run by the web server).
+folder, after which they are read like any other new PDF (`refs add`, run by the web server).
 
 Downloads also holds receipts, tickets, bank statements and forms, so each PDF
 is first sorted, on this Mac and for free (no model, nothing sent anywhere),
@@ -30,23 +29,19 @@ import hashlib
 import itertools
 import os
 import re
-import shutil
 import sqlite3
 import threading
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import access, naming, organize, pdf, reading, rename
+from . import access, naming, organize, pdf, reading, rename, storage
 from .config import Config
 
 # How many PDFs the view lists, newest first. Each is read once (about 20 ms)
 # and remembered until it changes, but a Downloads folder of years can hold
 # thousands; the older ones are counted, not listed.
 LIMIT = 300
-
-# A PDF still being written by the browser has no end marker yet (ingest.py).
-TAIL_BYTES = 4096
 
 
 class Refused(organize.Refused):
@@ -124,19 +119,6 @@ class Verdict:
 _WS_RE = re.compile(r"\s+")
 
 
-def _complete(path: Path) -> bool:
-    """Does the file start like a PDF and end with the end marker?"""
-    try:
-        with path.open("rb") as handle:
-            if handle.read(5) != b"%PDF-":
-                return False
-            handle.seek(0, os.SEEK_END)
-            handle.seek(max(0, handle.tell() - TAIL_BYTES))
-            return b"%%EOF" in handle.read()
-    except OSError:
-        return False
-
-
 def _hash_and_complete(path: Path) -> tuple[str, bool]:
     """Read a file once to compute its SHA-256 and check %PDF- / %%EOF."""
     hasher = hashlib.sha256()
@@ -147,16 +129,16 @@ def _hash_and_complete(path: Path) -> tuple[str, bool]:
             if len(head) < 5:
                 head += chunk[:5 - len(head)]
             hasher.update(chunk)
-            if len(chunk) >= TAIL_BYTES:
-                tail = chunk[-TAIL_BYTES:]
+            if len(chunk) >= storage.TAIL_BYTES:
+                tail = chunk[-storage.TAIL_BYTES:]
             else:
-                tail = (tail + chunk)[-TAIL_BYTES:]
-    return hasher.hexdigest(), head == b"%PDF-" and b"%%EOF" in tail
+                tail = (tail + chunk)[-storage.TAIL_BYTES:]
+    return hasher.hexdigest(), head == b"%PDF-" and (b"%%EOF" in tail or storage.whole_pdf(path))
 
 
 def judge(path: Path, *, _is_complete: bool | None = None) -> Verdict:
     """Sort one PDF into paper / maybe / other, from its first and last pages."""
-    complete = _complete(path) if _is_complete is None else _is_complete
+    complete = storage.whole_pdf(path) if _is_complete is None else _is_complete
     if not complete:
         return Verdict("incomplete", "not a whole PDF (still downloading?)")
     from . import extract
@@ -362,26 +344,12 @@ def warm(cfg: Config) -> None:
 
 # --- Taking in ----------------------------------------------------------------------------
 
-def destination(cfg: Config, folder_rel: str | None) -> tuple[str, Path]:
-    """Check where PDFs from Downloads may go: the quick-add folder (None), or
-    a folder refs scans, the same ones "file to…" accepts. Returns (rel, path)."""
-    if folder_rel is None or folder_rel.strip("/") == cfg.dump.strip("/"):
-        rel = cfg.dump.strip("/")
-        path = cfg.absolute(rel)
-        path.mkdir(parents=True, exist_ok=True)      # the dump may not exist yet
-        return rel, path
-    rel = folder_rel.strip().strip("/")
-    if not rel or ".." in PurePosixPath(rel).parts or rel.startswith("."):
-        raise Refused("not a folder in the library")
-    in_dump = rel.startswith(cfg.dump.strip("/") + "/")
-    if not in_dump and not cfg.is_watched(rel):
-        raise Refused("that folder is outside the watched folders")
-    if reason := organize._folder_allowed(cfg, rel):
-        raise Refused(f"cannot put PDFs in that folder: {reason}")
-    path = cfg.absolute(rel)
-    if not path.is_dir():
-        raise Refused("that folder does not exist")
-    return rel, path
+def destination(cfg: Config) -> tuple[str, Path]:
+    """Where PDFs taken in go: the quick-add folder, made if it is not there yet."""
+    rel = cfg.dump.strip("/")
+    target = cfg.absolute(rel)
+    target.mkdir(parents=True, exist_ok=True)
+    return rel, target
 
 
 def _free_name(target_dir: Path, name: str) -> Path:
@@ -405,9 +373,8 @@ def _source(where: Path, name: str) -> Path | str:
     return source
 
 
-def take(cfg: Config, conn: sqlite3.Connection, names: list[str], folder_rel: str | None,
-         mode: str = "move") -> dict:
-    """Move (or copy) the named PDFs from Downloads into the library.
+def take(cfg: Config, conn: sqlite3.Connection, names: list[str], mode: str = "move") -> dict:
+    """Move (or copy) the named PDFs from Downloads into the quick-add folder.
 
     Each file is tried on its own. A file the library already has, byte for
     byte, is left in Downloads and reported under `known`; so is the second
@@ -420,7 +387,7 @@ def take(cfg: Config, conn: sqlite3.Connection, names: list[str], folder_rel: st
     where = folder(cfg)
     if where is None:
         raise Refused("no Downloads folder is set (settings)")
-    rel_dir, target_dir = destination(cfg, folder_rel)
+    rel_dir, target_dir = destination(cfg)
     taken, known, refused = [], [], []
     candidates: list[tuple[str, Path, str]] = []
     for name in dict.fromkeys(names):               # each name once, in order
@@ -455,9 +422,9 @@ def take(cfg: Config, conn: sqlite3.Connection, names: list[str], folder_rel: st
         try:
             target = _free_name(target_dir, name)
             if mode == "copy":
-                shutil.copy2(source, target)        # keeps the modification time
+                storage.copy_file(source, target)
             else:
-                shutil.move(source, target)
+                storage.move_file(source, target)
         except OSError as error:
             refused.append((name, f"{type(error).__name__}: {error}"))
             continue

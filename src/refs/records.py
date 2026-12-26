@@ -6,10 +6,14 @@ the records without loading the PDF and API libraries.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
 from .config import Config
 
@@ -42,8 +46,29 @@ def reads_dir(cfg: Config) -> Path:
     return cfg.absolute(cfg.state_dir) / "reads"
 
 
-def read_json(path: Path, *, _stat: os.stat_result | None = None) -> dict | None:
-    """Load a JSON file; None if it is missing or still being written."""
+class Loaded(dict):
+    """What a JSON file held, and the text it was read from. `write_json`
+    compares the two to tell your change from one made to the file meanwhile.
+    Copies (copy.deepcopy) keep it; `{**work}` and `dict(work)` do not."""
+
+    source: tuple[str, str] | None = None            # (path, text)
+
+
+def _loaded(path: str, text: str) -> Loaded | None:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    out = Loaded(data)
+    out.source = (path, text)
+    return out
+
+
+def read_json(path: Path, *, _stat: os.stat_result | None = None) -> Loaded | None:
+    """Load a JSON file; None if it is missing, damaged, or cannot be read
+    (`state` tells these apart)."""
     key = str(path)
     try:
         st = _stat if _stat is not None else path.stat()
@@ -57,20 +82,132 @@ def read_json(path: Path, *, _stat: os.stat_result | None = None) -> dict | None
     with _json_cache_lock:
         cached = _json_cache.get(key)
     if cached is not None and cached[0] == sig:
-        try:
-            return json.loads(cached[1])
-        except json.JSONDecodeError:
-            return None
+        return _loaded(key, cached[1])
     try:
         text = path.read_text(encoding="utf-8")
-        data = json.loads(text)
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError):
+        return None
+    data = _loaded(key, text)
+    if data is None:
         return None
     with _json_cache_lock:
         if len(_json_cache) >= _JSON_CACHE_MAX:
             _json_cache.clear()
         _json_cache[key] = (sig, text)
     return data
+
+
+# A file that cannot be parsed but was changed this recently may still be
+# arriving (a sync service writing it): not called damaged yet.
+ARRIVING_SECONDS = 10
+
+
+def state(path: Path) -> str:
+    """Of a JSON file: "ok", "missing", "arriving", "damaged" (its contents are
+    not a record), or "unreadable" (the disk or the sync service does not give
+    it now: it may be fine). Only a missing file may be treated as missing."""
+    if read_json(path) is not None:
+        return "ok"
+    try:
+        changed = path.stat().st_mtime
+        path.read_bytes()
+    except FileNotFoundError:
+        placeholder = path.with_name(f".{path.name}.icloud")     # iCloud took it off this disk
+        return "unreadable" if placeholder.exists() else "missing"
+    except OSError:
+        return "unreadable"
+    if read_json(path) is not None:                              # finished meanwhile
+        return "ok"
+    return "arriving" if abs(time.time() - changed) < ARRIVING_SECONDS else "damaged"
+
+
+def state_folder(path: Path) -> Path:
+    """The state folder (.refs) a record is in."""
+    return path.parent.parent if path.parent.name in {"works", "reads"} else path.parent
+
+
+def set_aside(path: Path, folder: str) -> Path:
+    """Move a file refs will not use to <state>/<folder>/, under a name of its own."""
+    target_dir = state_folder(path) / folder
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y-%m-%d-%H%M%S")
+    target, number = target_dir / f"{stamp} {path.name}", 2
+    while target.exists():
+        target, number = target_dir / f"{stamp} {number} {path.name}", number + 1
+    path.replace(target)
+    return target
+
+
+class Unreadable(RuntimeError):
+    """A record is there but cannot be read now, so it is not overwritten."""
+
+
+# --- One change at a time ----------------------------------------------------------------
+
+_held = threading.local()
+
+
+@contextmanager
+def turn(folder: Path) -> Iterator[None]:
+    """Wait for the other threads and refs programs on this Mac that are
+    changing records in `folder`. The lock is on the folder itself, so nothing
+    is left in it, and it is released if the program dies."""
+    held: dict[str, int] = _held.__dict__.setdefault("folders", {})
+    key = str(folder)
+    if key in held:                                              # already ours
+        held[key] += 1
+        try:
+            yield
+        finally:
+            held[key] -= 1
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    handle = os.open(folder, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        except OSError:
+            pass                                                 # a disk without locks
+        held[key] = 1
+        try:
+            yield
+        finally:
+            del held[key]
+    finally:
+        os.close(handle)                                         # releases it
+
+
+# Lists whose order carries no meaning beyond "oldest first": two changes to one
+# are both kept. In any other list (a paper's authors) the later change wins.
+_SETS = {"tags", "hidden_tags", "collections", "files", "keys", "aliases", "reads", "highlights",
+         "former_names", "seen_notices", "not_appendices", "kept_copies"}
+_NOTHING = object()
+
+
+def merge(base, ours, theirs, key: str = "", *, join_notes: bool = False):
+    """Both changes made to one record since `base`. Where both changed the same
+    single value, `ours` stands (with `join_notes`, both texts of a note do)."""
+    if ours == base or ours == theirs:
+        return theirs
+    if theirs == base:
+        return ours
+    if isinstance(ours, dict) and isinstance(theirs, dict):
+        base = base if isinstance(base, dict) else {}
+        out = {}
+        for name in [*ours, *(k for k in theirs if k not in ours)]:
+            value = merge(base.get(name, _NOTHING), ours.get(name, _NOTHING), theirs.get(name, _NOTHING),
+                          name, join_notes=join_notes)
+            if value is not _NOTHING:
+                out[name] = value
+        return out
+    if isinstance(ours, list) and isinstance(theirs, list) and key in _SETS:
+        base = base if isinstance(base, list) else []
+        dropped = [x for x in base if x not in ours or x not in theirs]
+        return [*(x for x in ours if x not in dropped),
+                *(x for x in theirs if x not in ours and x not in dropped)]
+    if join_notes and key == "notes" and isinstance(ours, str) and isinstance(theirs, str):
+        return ours if theirs in ours else theirs if ours in theirs else f"{theirs}\n\n{ours}"
+    return ours
 
 
 # The version of the JSON files refs keeps in Dropbox (works, read records,
@@ -85,29 +222,68 @@ class NewerData(RuntimeError):
     """A file was written by a newer version of refs: update this one."""
 
 
-def write_json(path: Path, data: dict) -> None:
-    """Write a JSON file in one step, so a reader never sees half a file."""
-    existing = read_json(path)
-    if existing is not None and int(existing.get("schema", 0)) > SCHEMA:
-        raise NewerData(f"{path.name} was written by a newer version (data version "
-                        f"{existing['schema']}, this one knows {SCHEMA}). Update with "
-                        "`uv tool upgrade refs`; nothing was overwritten.")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps({**data, "schema": SCHEMA}, indent=1, ensure_ascii=False)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        temporary.write_text(text, encoding="utf-8")
-        temporary.replace(path)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
-    try:
-        st = path.stat()
-        with _json_cache_lock:
-            _json_cache[str(path)] = ((st.st_ino, st.st_size, st.st_mtime_ns), text)
-    except OSError:
-        with _json_cache_lock:
-            _json_cache.pop(str(path), None)
+def write_json(path: Path, data: dict, *, new: bool = False, durable: bool = True) -> None:
+    """Write a JSON file in one step, so a reader never sees half a file.
+
+    If `data` was read from this file (`Loaded`) and the file changed since, by
+    another request, a scan or another program, both changes are kept (`merge`),
+    and `data` is brought up to date. `new` says that `data` was just made: if
+    the file exists after all, what it holds wins. A damaged file is set aside
+    (<state>/damaged/), never overwritten. `durable=False` skips waiting for the
+    disk, for many records at once that can be made again.
+    """
+    with turn(path.parent):
+        existing = read_json(path)
+        if existing is None and (found := state(path)) != "missing":
+            if found in {"unreadable", "arriving"}:
+                raise Unreadable(f"{path.name} cannot be read now (is it still being synced?), "
+                                 "so it was not changed. Try again in a moment.")
+            set_aside(path, "damaged")
+        if existing is not None:
+            if int(existing.get("schema", 0)) > SCHEMA:
+                raise NewerData(f"{path.name} was written by a newer version (data version "
+                                f"{existing['schema']}, this one knows {SCHEMA}). Update with "
+                                "`uv tool upgrade refs`; nothing was overwritten.")
+            source = getattr(data, "source", None)
+            merged = None
+            if new:
+                merged = merge({}, dict(existing), data)
+            elif source is not None and source[0] == str(path) and source[1] != existing.source[1]:
+                merged = merge(json.loads(source[1]), data, dict(existing))
+            if merged is not None and merged is not data:
+                data.clear()
+                data.update(merged)
+        text = json.dumps({**data, "schema": SCHEMA}, indent=1, ensure_ascii=False)
+        if isinstance(data, Loaded):
+            data.source = (str(path), text)
+        if existing is not None and existing.source[1] == text:
+            return                                               # nothing changed: keep the sync quiet
+        temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            with temporary.open("w", encoding="utf-8") as handle:
+                handle.write(text)
+                if durable:                                      # else a power cut can leave it empty
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            temporary.replace(path)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+        try:
+            st = path.stat()
+            with _json_cache_lock:
+                _json_cache[str(path)] = ((st.st_ino, st.st_size, st.st_mtime_ns), text)
+        except OSError:
+            with _json_cache_lock:
+                _json_cache.pop(str(path), None)
+
+
+def is_copy(name: str, own: str | None) -> bool:
+    """Is `name` a second copy a sync service made of the record `own`
+    ("w12ab (conflicted copy).json", "w12ab 2.json", "w12ab-MacBook.json")?
+    It is not a record of its own: safety.check combines the two."""
+    stem = name.removesuffix(".json")
+    return bool(own) and stem != own and stem.startswith(own)
 
 
 def load_read(cfg: Config, file_hash: str) -> dict | None:
@@ -130,7 +306,7 @@ def load_all_reads(cfg: Config) -> dict[str, dict]:
                 except OSError:
                     continue
                 read = read_json(Path(entry.path), _stat=st)
-                if read:
+                if read and not is_copy(entry.name, read.get("hash")):
                     out[entry.name[:-5]] = read
     except FileNotFoundError:
         pass
@@ -169,7 +345,7 @@ def load_all_reads_readonly(cfg: Config) -> dict[str, dict]:
                     read = cached[1]
                 else:
                     read = read_json(Path(entry.path), _stat=st)
-                    if not read:
+                    if not read or is_copy(entry.name, read.get("hash")):
                         continue
                 fresh[entry.name] = (sig, read)
                 out[entry.name[:-5]] = read

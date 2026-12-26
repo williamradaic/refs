@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from refs import ask, bert, config, embed, index, query, records, scan
+from refs import ask, bert, config, embed, index, query, records, scan, subjects
 
 ICE = "papers-dump/sullivan-2020-split-apart.pdf"
 BLP = "phd/coursework/2026-fall/220a/readings/03-demand/berry-1995-automobile-prices.pdf"
@@ -143,6 +143,17 @@ def test_ambiguous_abbreviations_need_capitals():
     assert query.abbreviation("io") == "industrial organization"
     assert query.abbreviation("did") is None
     assert query.abbreviation("DiD") == "difference-in-differences"
+
+
+def test_only_an_economics_library_expands_what_economists_abbreviate(lib, tmp_path, monkeypatch):
+    assert subjects.economics(subjects.BY_NAME["Economics"].fields)
+    assert subjects.economics(["finance", "my own field"])
+    assert not any(subjects.economics(s.fields) for s in subjects.SUBJECTS if s.name != "Economics")
+    search = lambda: [r["title"] for r in index.search(index.connect(config.load()), ["IO"], {}, limit=None)]   # noqa: E731
+    assert search()
+    (tmp_path / "history.toml").write_text('fields = ["social history"]\n')
+    monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "history.toml"))
+    assert not search()
 
 
 # --- Asking Haiku -----------------------------------------------------------------------

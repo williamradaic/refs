@@ -16,6 +16,7 @@ are listed apart, in `appendices` (appendices.py).
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -43,11 +44,62 @@ def works_dir(cfg: Config) -> Path:
     return cfg.absolute(cfg.state_dir) / "works"
 
 
+def _own(work: dict | None, name: str) -> bool:
+    """Is what the file `name` holds a work, and not a sync service's second
+    copy of one? Parts a damaged or hand-edited file lacks are filled in, so
+    that one such file never stops the rest of the library."""
+    if not work or not isinstance(work.get("id"), str) or records.is_copy(name, work["id"]):
+        return False
+    whole(work)
+    return True
+
+
+def whole(work: dict) -> dict:
+    """A work with the parts every work has, whatever its file left out."""
+    for part, empty in (("user", {"read_status": "unread", "tags": [], "notes": ""}), ("files", []), ("keys", [])):
+        if not isinstance(work.get(part), type(empty)):
+            work[part] = copy.deepcopy(empty)
+    if not work.get("citekey"):
+        work["citekey"] = work["id"]
+    return work
+
+
+def waiting(cfg: Config) -> bool:
+    """Are there work files whose contents cannot be read now (still arriving,
+    or in the cloud only)? Then a PDF without a work may have one."""
+    try:
+        with os.scandir(works_dir(cfg)) as entries:
+            names = [e.name for e in entries]
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if any(n.startswith(".") and n.endswith(".json.icloud") for n in names):
+        return True
+    return any(records.read_json(works_dir(cfg) / n) is None
+               and records.state(works_dir(cfg) / n) in {"arriving", "unreadable"}
+               for n in names if n.endswith(".json") and not n.startswith("."))
+
+
+def new_id(cfg: Config, seed: str, taken) -> str:
+    """An id for a new work, from what it is made of (a PDF's hash, a DOI): two
+    Macs that file the same paper before they hear of each other make one
+    record, not two. A random one if that id has been used."""
+    wid = "w" + hashlib.sha256(seed.encode()).hexdigest()[:10]
+    trash = cfg.absolute(cfg.state_dir) / "trash"
+    used = wid in taken or any((trash / f"{before}{wid}.json").exists() for before in ("", "merged-", "appendix-"))
+    return "w" + secrets.token_hex(5) if used else wid
+
+
 def load_one(cfg: Config, work_id: str) -> dict | None:
     """Load a single work by id without scanning the whole works folder."""
     if not work_id or "/" in work_id or "\\" in work_id or ".." in work_id or work_id.startswith("."):
         return None
-    return records.read_json(works_dir(cfg) / f"{work_id}.json")
+    work = records.read_json(works_dir(cfg) / f"{work_id}.json")
+    if work is not None:
+        work.setdefault("id", work_id)
+        whole(work)
+    return work
 
 
 def load_all(cfg: Config) -> dict[str, dict]:
@@ -66,7 +118,7 @@ def load_all(cfg: Config) -> dict[str, dict]:
                 except OSError:
                     continue
                 work = records.read_json(Path(entry.path), _stat=st)
-                if work and "id" in work:
+                if _own(work, entry.name):
                     out[work["id"]] = work
     except FileNotFoundError:
         pass
@@ -106,7 +158,7 @@ def load_all_readonly(cfg: Config) -> dict[str, dict]:
                     work = cached[1]
                 else:
                     work = records.read_json(Path(entry.path), _stat=st)
-                    if not work or "id" not in work:
+                    if not _own(work, entry.name):
                         continue
                 fresh[entry.name] = (sig, work)
                 out[work["id"]] = work
@@ -284,6 +336,29 @@ def _filed(works: dict[str, dict]) -> dict[str, str]:
     return {h: wid for wid, w in works.items() for h in [*w["files"], *(w.get("appendices") or ())]}
 
 
+def _join_twins(cfg: Config, works: dict[str, dict]) -> None:
+    """One PDF is in one work. Two works that list the same PDF were made by
+    two Macs before each heard of the other: they become the older one, with
+    everything you did to either."""
+    holder: dict[str, str] = {}
+    for wid in sorted(works, key=lambda w: (works[w].get("created") or "", w)):
+        for file_hash in works[wid]["files"]:
+            keep = holder.setdefault(file_hash, wid)
+            if keep == wid or wid not in works:
+                continue
+            try:
+                works[keep] = merge(cfg, keep, wid, twins=True)["work"]
+            except ValueError:                        # one of them is gone already
+                continue
+            del works[wid]
+            break
+        else:
+            continue
+        for file_hash, held in list(holder.items()):  # what it brought along
+            if held == wid:
+                holder[file_hash] = keep
+
+
 def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str], dict[str, dict]]:
     """Core sync logic returning (file_to_work, all_works_readonly_or_updated).
 
@@ -296,10 +371,23 @@ def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str],
     for wid, work in list(works.items()):
         meta = work.get("meta") or {}
         if meta.get("source") == "import" and meta.get("status") == "verified":
-            works[wid] = {**work, "meta": {**meta, "status": "imported"}}
+            works[wid] = copy.deepcopy(work)
+            works[wid]["meta"]["status"] = "imported"
             records.write_json(works_dir(cfg) / f"{wid}.json", works[wid])
     if not all_reads:
         return _filed(works), works
+    _join_twins(cfg, works)
+    # A work file still arriving may be the one a PDF belongs to: no new work is
+    # made for a PDF without one until every work can be read.
+    hold = None
+    made: set[str] = set()
+
+    def on_hold() -> bool:
+        nonlocal hold
+        if hold is None:
+            hold = waiting(cfg)
+        return hold
+
     # Appendices are set apart first: they never count as a copy or version of
     # a paper (appendices.py). A file you said is not one is read as a paper.
     not_appendices = appendices.refused(works)
@@ -354,8 +442,11 @@ def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str],
         keys = work_keys(reads[file_hash])
         wid = by_file.get(file_hash) or next((by_key[k] for k in keys if k in by_key), None)
         if wid is None:
+            if on_hold():
+                continue
             meta = records.final_metadata(reads[file_hash])
-            wid = "w" + secrets.token_hex(5)
+            wid = new_id(cfg, file_hash, works)
+            made.add(wid)
             works[wid] = {
                 "id": wid,
                 "citekey": make_citekey(meta["surnames"], meta["year"], meta["title"] or "", taken),
@@ -395,7 +486,10 @@ def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str],
             if not meta["surnames"] or not (as_paper.get("registry")
                                             or printed_kind in {*records.LIBRARY_KINDS, "appendix"}):
                 continue
-            wid = "w" + secrets.token_hex(5)
+            if on_hold():
+                continue
+            wid = new_id(cfg, file_hash, works)
+            made.add(wid)
             full = _meta_from(as_paper)
             works[wid] = {
                 "id": wid,
@@ -472,7 +566,8 @@ def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str],
     # 4. Write only the files that changed (keeps Dropbox quiet).
     wdir = works_dir(cfg)
     for wid in dirty:
-        records.write_json(wdir / f"{wid}.json", works[wid])
+        # A new work can be made again: many at once do not wait for the disk.
+        records.write_json(wdir / f"{wid}.json", works[wid], new=wid in made, durable=wid not in made)
     return by_file, works
 
 
@@ -517,11 +612,11 @@ def record_keys(record: dict) -> list[str]:
     return keys
 
 
-def new_stub(record: dict, source_url: str | None, citekey: str) -> dict:
+def new_stub(record: dict, source_url: str | None, citekey: str, wid: str | None = None) -> dict:
     """A work without a PDF, from a registry's record or an imported entry (not saved here)."""
     record_type = record.get("type")
     return {
-        "id": "w" + secrets.token_hex(5),
+        "id": wid or "w" + secrets.token_hex(5),
         "citekey": citekey,
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "keys": record_keys(record), "files": [],
@@ -549,8 +644,9 @@ def create_stub(cfg: Config, record: dict, source_url: str | None) -> dict:
         if set(keys) & set(work["keys"]):
             return work
     work = new_stub(record, source_url, make_citekey(
-        surnames, record.get("year"), record.get("title") or "", taken_keys(existing)))
-    records.write_json(works_dir(cfg) / f"{work['id']}.json", work)
+        surnames, record.get("year"), record.get("title") or "", taken_keys(existing)),
+        new_id(cfg, keys[0], existing) if keys else None)
+    records.write_json(works_dir(cfg) / f"{work['id']}.json", work, new=True)
     return work
 
 
@@ -569,6 +665,7 @@ class Importer:
         self.by_key = {k: wid for wid, w in self.works.items() for k in w["keys"]}
         self.taken = taken_keys(self.works)
         self.created = self.joined = 0
+        self.made: set[str] = set()
 
     def add(self, record: dict, *, file_hashes: list[str], external: dict,
             tags: list[str], collections: list[str], notes: list[str],
@@ -579,7 +676,9 @@ class Importer:
         wid = next((self.by_file[h] for h in file_hashes if h in self.by_file), None) \
             or next((self.by_key[k] for k in keys if k in self.by_key), None)
         if wid is None:
-            wid = "w" + secrets.token_hex(5)
+            seed = next(iter([*file_hashes, *keys]), None)
+            wid = new_id(self.cfg, seed, self.works) if seed else "w" + secrets.token_hex(5)
+            self.made.add(wid)
             self.works[wid] = {
                 "id": wid,
                 # The key you already cite it by, when it can be one.
@@ -632,7 +731,8 @@ class Importer:
 
     def save(self) -> None:
         for wid, work in self.works.items():
-            records.write_json(works_dir(self.cfg) / f"{wid}.json", work)
+            records.write_json(works_dir(self.cfg) / f"{wid}.json", work,
+                               new=wid in self.made, durable=wid not in self.made)
 
 
 # --- User tag editing, merging and removing works -------------------------------------
@@ -696,11 +796,12 @@ def edit_tags(cfg: Config, work_id: str, *, add_user: list[str] = (),
     return work
 
 
-def merge(cfg: Config, keep_id: str, drop_id: str) -> dict:
+def merge(cfg: Config, keep_id: str, drop_id: str, *, twins: bool = False) -> dict:
     """Merge `drop_id` into `keep_id`: files, keys, collections, tags, read
     history, queue and notes all move onto `keep_id`, and `drop_id` is moved
     to `<state>/trash/`. `drop_id`'s citekey stays in `keep_id`'s aliases so
-    existing references still resolve."""
+    existing references still resolve. `twins`: both are records of the very
+    same PDF, so your corrections to `drop_id` hold for `keep_id` too."""
     from . import collection, notes, reading
 
     if keep_id == drop_id:
@@ -715,6 +816,8 @@ def merge(cfg: Config, keep_id: str, drop_id: str) -> dict:
             keep["files"].append(h)
     if drop.get("appendices"):
         keep["appendices"] = {**drop["appendices"], **(keep.get("appendices") or {})}
+    if drop.get("versions"):
+        keep["versions"] = {**drop["versions"], **(keep.get("versions") or {})}
     for k in [*drop.get("keys", []), *override_keys(drop)]:
         if k not in keep["keys"]:
             keep["keys"].append(k)
@@ -773,6 +876,15 @@ def merge(cfg: Config, keep_id: str, drop_id: str) -> dict:
             if qkey in du:
                 ku[qkey] = du[qkey]
 
+    if twins:
+        if du.get("overrides"):
+            ku["overrides"] = {**du["overrides"], **(ku.get("overrides") or {})}
+        for key, value in du.items():
+            if key not in {"queued", "queue_note", "queue_for", "queue_priority"}:
+                ku.setdefault(key, value)
+        if "meta" not in keep and "meta" in drop:
+            keep["meta"] = drop["meta"]
+
     # Notes: if drop has a note and keep does not, copy drop's note body over.
     note_status = "none"
     if notes.enabled(cfg):
@@ -798,7 +910,7 @@ def merge(cfg: Config, keep_id: str, drop_id: str) -> dict:
 def remove(cfg: Config, conn, work_id: str, *, trash_files: bool = True) -> dict:
     """Remove a work from the library: move its PDFs (if any and `trash_files`)
     to the macOS Trash and archive its work record in `<state>/trash/`.
-    Managed folders (canvas-sync, Git, Overleaf) are skipped rather than touched.
+    Managed folders (Git, Overleaf) are skipped rather than touched.
 
     The read records of its files are archived too: `sync` makes a work for
     every read record, so one left behind would bring the paper back without

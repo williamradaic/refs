@@ -67,7 +67,7 @@ export function emptyHtml() {
 // Over the list, whatever it holds: refs is not answering, or a folder cannot be read.
 export function listAlerts() {
   const main = state.view === "all" && !state.collection && !state.context && !state.tag && !state.query;
-  return offlineHtml() + (main ? blockedHtml(watchStatus?.blocked, watchStatus?.program) : "");
+  return offlineHtml() + (main ? blockedHtml(watchStatus?.blocked, watchStatus?.program, { library: watchStatus?.library }) : "");
 }
 
 $("list").addEventListener("click", (event) => {

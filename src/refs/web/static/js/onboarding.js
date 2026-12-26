@@ -296,7 +296,7 @@ function outcome(s) {
       : `${APP} could not read ${one ? "it" : "them"} this time, and folder activity (<kbd>w</kbd>) says why.`;
     html += p(`${done}${count(unprocessed, "PDF is", "PDFs are")} not identified yet.`) + dim(`${why} You find ${one ? "it" : "them"} at the end of All papers, where you can also say what ${one ? "it is" : "each one is"} yourself.`);
   } else if (done) html += p(done);
-  else if (!s.blocked?.length) html += p("There are no PDFs in the folders you chose yet. Add a paper, or choose other folders in settings.");
+  else if (!s.blocked?.length) html += p(`Your library is empty. Add a paper, or save PDFs in ${mono(esc(ob.dump))}.`);
   return html;
 }
 

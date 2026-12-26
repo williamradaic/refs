@@ -36,20 +36,16 @@ to look at the page, on Linux too; `--empty` and `--setup` show the other starts
 
 | Entry | Port | What it serves |
 |---|---|---|
-| `refs-dev` | 8378 | your real library and settings, without the folder watcher |
-| `refs-sandbox` | 8379 | a fake, set-up library in `local/sandbox/` (its own settings and index), no watcher |
-| `refs-first-run` | 8380 | an unconfigured library in `local/first-run/`, with the watcher: the first-run screens |
-| `refs-demo` | 8381 | a demo library in `local/demo/` (about 20 well-known economics papers, a few notes, an Obsidian vault): the README screenshots |
+| `refs` | 8377 | your real library and settings |
+| `refs-dev` | 8378 | the same, without the folder watcher |
+| `refs-demo` | 8381 | the made-up library of `tests/demo.py` |
+| `refs-first-run` | 8380 | the same with `--setup`: the first-run screens |
 
-The sandboxes are made by hand (`local/` is ignored by Git): a `Dropbox/`
-folder with a few PDFs, and for `refs-sandbox` a `config.toml`. The servers
-use `REFS_CONFIG`, `REFS_DROPBOX_ROOT` and `REFS_INDEX_DB`, which the tests
-use too; the API key still comes from the Keychain, so avoid reading PDFs
-there unless you mean to pay for it.
-
-The README screenshots in `docs/screenshots/` are 1440×860 captures at 2× of
-`refs-demo`, taken with headless Chrome (deep links such as `#c=bets&w=<id>`
-select the view). Never capture your real library for them.
+The README screenshots in `docs/screenshots/` are 1440×860 captures at 2× of a
+made-up library, taken with headless Chrome (deep links such as `#c=bets&w=<id>`
+select the view). Never capture your real library for them. The folder holds only
+what the README shows: a pull request's screenshots are added in one commit,
+linked by that commit, and taken out in the next.
 
 ## Map of the code
 
@@ -76,6 +72,7 @@ select the view). Never capture your real library for them.
 | `pdf.py`, `pdfmarks.py` | the only places that open PDFs: reading text, marks and page images; adding marks |
 | `extract.py`, `llm.py`, `resolve.py`, `pipeline.py` | reading a PDF: text and identifiers, the model's transcription, registry lookup, status |
 | `works.py`, `records.py` | works (one per paper) and read records, the JSON files kept in the library |
+| `safety.py` | daily copies of the records, damaged ones mended, a sync service's second copies combined |
 | `appendices.py` | online appendices: recognising one, finding its paper, attaching and detaching by hand |
 | `ingest.py`, `watch.py` | read new PDFs; follow the folders (FSEvents) |
 | `providers.py` | the AI services: default models, prices, the shared chat completions client, checking keys |
@@ -90,7 +87,7 @@ select the view). Never capture your real library for them.
 | `bibfiles.py` | the PDFs a `.bib` or RIS file names: reading each program's way of writing them, finding them, copying them in |
 | `batch.py`, `latex.py` | the batch importer: `.bib` and `.ris` files, links, reading lists; LaTeX accents and markup to Unicode |
 | `zotero.py` | bringing in a Zotero library, once, during setup: reading its database, copying PDFs, drawing the highlights of its reader into the copies |
-| `rename.py`, `organize.py` | tidy names, file to / copy to (one or many, new folders), copies (journaled, undoable) |
+| `rename.py`, `organize.py` | tidy names, copies into a shared folder, new folders, identical files (journaled, undoable) |
 | `downloads.py` | PDFs in ~/Downloads: which look like papers (read on this Mac, free), taking them into the library, trashing copies refs has |
 | `capture.py` | quick add: reading links and identifiers, finding a PDF, the bookmarklet's key |
 | `ask.py` | the model ranks a shortlist when local search is unsure |
@@ -160,6 +157,7 @@ is already a work by itself is left there, and the page offers to attach it.
 |---|---|
 | Settings | `~/.config/refs/config.toml` (`.bak` = the version before the last save) |
 | Index (rebuildable cache), search vectors, AI answers, reading ledger | `~/Library/Application Support/refs/index.db` |
+| Daily copies of the records, messages about them | `~/Library/Application Support/refs/copies/<library>/` |
 | Search model (about 130 MB, downloaded once), registry cache | `~/Library/Caches/refs/` |
 | Works, read records, rename journal, `review.json`, `collections.json`, `notices.json`, `library.bib`, annotation backups (synced) | `<library>/<state_dir>/`, `.refs/` by default |
 | Reading notes | `<notes_folder>/<citekey>.md` (`obsidian_vault` and `obsidian_folder` in older settings files are still read) |
@@ -173,9 +171,33 @@ never overwrites a file from a newer version (`records.NewerData`), so an old
 copy on a second Mac cannot undo a newer one's data. The index has its own
 `SCHEMA_VERSION` and is simply rebuilt when it changes.
 
+## Keeping records whole
+
+Several things change a work file at once: two requests from the page, a scan,
+the command line, another Mac. Nobody holds a lock while it thinks. Instead
+`records.read_json` returns a `Loaded` dict that remembers the text it was read
+from, and `records.write_json` takes the folder's lock, reads the file again,
+and combines both changes (`records.merge`) if it is not that text any more.
+So change a work you got from `works.load_one` or `load_all`, or a
+`copy.deepcopy` of one; `{**work}` and `dict(work)` forget what was read, and
+overwrite. Pass `new=True` for a record you just made.
+
+- A file that is there but cannot be parsed is never treated as missing.
+  `records.state` tells damaged, arriving and unreadable apart; while any work
+  file cannot be read, `works.sync` makes no new works.
+- A new work's id comes from its first PDF's hash (`works.new_id`), so two Macs
+  make the same record. Two works that list one PDF are joined
+  (`works._join_twins`), the older one staying.
+- `versions` on a work ties an annotated PDF to the version that was read, so a
+  new index finds it. Without it, the opening text does (`scan._recognise`).
+- Every rename, move and copy goes through `rename.relocate`, which writes the
+  journal first, and every new file through `storage.write_file`, `copy_file` or
+  `move_file`, which never leave half a file.
+
 ## Collections
 
-A work's collections are two lists, merged wherever they are shown:
+The code and the files say "collection" for what the page, the command and the
+docs call a project. A work's collections are two lists, merged wherever they are shown:
 
 - **explicit**, `user.collections` in the work file: what you put it in. Kept
   apart from `tags` (the model's fields and topics) and `user.tags` (free tags,
@@ -227,9 +249,7 @@ Several numbers were set on the author's library and may want revisiting on
 others: the similarity cut-offs for semantic search and for asking
 (`index.py`, `ask.py`, with the small model), the read-status thresholds
 (`reading.py`), the private-folder name patterns (`onboarding.py`), and the
-abbreviations a search expands (`query.py`, economics).
-`scripts/measure_identifiers.py` reports how many papers carry an identifier a
-registry can resolve (about a third, on the first run).
+abbreviations a search expands (`query.py`, only when the fields are economics, `subjects.economics`).
 
 ## The bookmarklet
 

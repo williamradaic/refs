@@ -111,7 +111,7 @@ DEFAULTS: dict = {
     # Your library's proxy, for paywalled papers (the bookmarklet sends a
     # paywalled page through it, signed in as you in the browser). The
     # address goes after it, URL-encoded when it ends in "qurl=" (EZproxy).
-    # UC Berkeley: "https://libproxy.berkeley.edu/login?qurl=". "" = none.
+    # For example "https://libproxy.example.edu/login?qurl=". "" = none.
     "library_proxy": "",
     # Where your browser saves downloads, a folder on this Mac ("~/..."), not
     # in the library. The page lists the PDFs in it that look like papers, to
@@ -368,7 +368,11 @@ def load(config_file: Path | None = None) -> Config:
     user = None
     if config_file.is_file():
         with config_file.open("rb") as handle:
-            user = tomllib.load(handle)
+            try:
+                user = tomllib.load(handle)
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+                raise SystemExit(f"{short_home(config_file)} cannot be read: {error}. Fix that line, or put back "
+                                 f"the version before the last save, {config_file.name}.bak.") from None
     return _build(user)
 
 

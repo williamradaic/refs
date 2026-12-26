@@ -192,14 +192,13 @@ def test_take_into_the_dump_moves_reads_and_skips_known(home):
                                             ["add", str(home.root / "papers-dump/w31234.pdf")]]
 
 
-def test_copy_into_a_new_project_folder_keeps_the_original(home):
+def test_a_copy_keeps_the_original(home):
     result = home.client.post("/api/downloads/take", headers=H, json={
-        "names": ["demand.pdf"], "folder": f"{PROJECT}/lit", "create": True, "mode": "copy",
-        "queue": True}).json()
-    assert result["taken"] == [{"name": "demand.pdf", "to": f"{PROJECT}/lit/demand.pdf"}]
-    assert (home.dl / "demand.pdf").is_file() and (home.root / PROJECT / "lit/demand.pdf").is_file()
+        "names": ["demand.pdf"], "mode": "copy", "queue": True}).json()
+    assert result["taken"] == [{"name": "demand.pdf", "to": "papers-dump/demand.pdf"}]
+    assert (home.dl / "demand.pdf").is_file() and (home.root / "papers-dump/demand.pdf").is_file()
     wait(home.client, result["job"])
-    assert home.calls[0][3:] == ["add", str(home.root / PROJECT / "lit/demand.pdf"), "--queue"]
+    assert home.calls[0][3:] == ["add", str(home.root / "papers-dump/demand.pdf"), "--queue"]
 
 
 def test_nothing_is_overwritten(home):
@@ -229,14 +228,6 @@ def test_only_pdfs_directly_in_downloads_can_be_named(home, tmp_path):
     assert result["taken"] == [] and result["job"] is None
     assert {r["name"] for r in result["refused"]} == set(names)
     assert (tmp_path / "secret.pdf").is_file() and (home.dl / "sub/inner.pdf").is_file()
-
-
-@pytest.mark.parametrize("folder", ["elsewhere", f"{PROJECT}/overleaf", "../outside", "phd/tools/refs"])
-def test_only_library_folders_receive_them(home, folder):
-    response = home.client.post("/api/downloads/take", headers=H, json={
-        "names": ["demand.pdf"], "folder": folder})
-    assert response.status_code == 409
-    assert (home.dl / "demand.pdf").is_file()
 
 
 def test_changes_need_the_page_header(home):

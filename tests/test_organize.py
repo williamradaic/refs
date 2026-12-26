@@ -1,15 +1,16 @@
-"""Review actions through the web API: renames, copies, Trash, File to…, Copy to…, and .bib appending.
+"""Review actions through the web API: renames, copies, Trash, undo, and .bib appending.
 
 Runs against a fake Dropbox (and a fake home folder, so "the Trash" is a
 temporary folder too). Works are given read records directly, as in test_works.
 """
 
 import json
+import os
 
 import pytest
 from fastapi.testclient import TestClient
 
-from refs import bib, config, index, scan
+from refs import bib, cli, config, index, organize, rename, scan
 from refs.web.app import create_app
 
 H = {"X-Refs": "1"}
@@ -103,35 +104,21 @@ def test_keep_takes_a_set_out_of_review_and_unkeep_brings_it_back(lib):
     assert [i["hash"] for i in found["items"]] == [lib.hash] and found["kept"] == []
 
 
-def test_file_to_moves_into_a_known_folder_and_undoes(lib):
-    folders = lib.client.get("/api/folders").json()["folders"]
-    assert READINGS in folders and not any(f.startswith("papers-dump") for f in folders)
-    (lib.root / READINGS / "blp.pdf").unlink()       # make room: same name would be refused
-    scan.scan(lib.cfg, index.connect(lib.cfg))
-    moved = lib.client.post("/api/move", json={"path": DUMP_NAME, "folder": READINGS}, headers=H)
-    assert moved.json() == {"path": f"{READINGS}/w4264.pdf"}
-    assert (lib.root / READINGS / "w4264.pdf").exists()
-    # Never into a managed folder, never outside the scanned roots.
-    for folder in ("phd/research/bets/overleaf", "../elsewhere"):
-        r = lib.client.post("/api/move", json={"path": f"{READINGS}/w4264.pdf", "folder": folder}, headers=H)
-        assert r.status_code == 409
-    lib.client.post("/api/undo", json={"count": 1}, headers=H)
-    assert (lib.root / DUMP_NAME).exists()
-
-
-def test_copy_to_leaves_the_original_and_undo_trashes_the_copy(lib):
+def test_a_copy_leaves_the_original_and_undo_trashes_the_copy(lib):
+    copy = lambda folder, *paths: organize.copy_many(lib.cfg, index.connect(lib.cfg), list(paths), folder)   # noqa: E731
     (lib.root / READINGS / "blp.pdf").unlink()
     scan.scan(lib.cfg, index.connect(lib.cfg))
-    copied = lib.client.post("/api/copy", json={"path": DUMP_NAME, "folder": READINGS}, headers=H)
-    assert copied.json() == {"path": f"{READINGS}/w4264.pdf"}
+    # Each file on its own: one that refs does not know stops nothing.
+    done, refused = copy(READINGS, DUMP_NAME, "papers-dump/unknown.pdf")
+    assert done == [(DUMP_NAME, f"{READINGS}/w4264.pdf")]
+    assert [path for path, _ in refused] == ["papers-dump/unknown.pdf"]
     assert (lib.root / READINGS / "w4264.pdf").exists() and (lib.root / DUMP_NAME).exists()
     # The deliberate copy stays out of the Review queue.
+    scan.scan(lib.cfg, index.connect(lib.cfg))
     assert lib.client.get("/api/copies").json()["items"] == []
-    # Same name already there, or a managed folder: refused.
-    again = lib.client.post("/api/copy", json={"path": DUMP_NAME, "folder": READINGS}, headers=H)
-    assert again.status_code == 409
-    r = lib.client.post("/api/copy", json={"path": DUMP_NAME, "folder": "phd/research/bets/overleaf"}, headers=H)
-    assert r.status_code == 409
+    # Same name already there, a managed folder, or outside the library: refused.
+    for folder in (READINGS, "phd/research/bets/overleaf", "../elsewhere"):
+        assert copy(folder, DUMP_NAME)[0] == []
     assert lib.client.post("/api/undo", json={"count": 1}, headers=H).json() == {"restored": 1}
     assert not (lib.root / READINGS / "w4264.pdf").exists()
     assert (lib.home / ".Trash/w4264.pdf").exists() and (lib.root / DUMP_NAME).exists()
@@ -140,10 +127,37 @@ def test_copy_to_leaves_the_original_and_undo_trashes_the_copy(lib):
 def test_undo_never_trashes_a_copy_whose_original_is_gone(lib):
     (lib.root / READINGS / "blp.pdf").unlink()
     scan.scan(lib.cfg, index.connect(lib.cfg))
-    lib.client.post("/api/copy", json={"path": DUMP_NAME, "folder": READINGS}, headers=H)
+    organize.copy_many(lib.cfg, index.connect(lib.cfg), [DUMP_NAME], READINGS)
     (lib.root / DUMP_NAME).unlink()                  # the copy is now the only one
-    assert lib.client.post("/api/undo", json={"count": 1}, headers=H).json() == {"restored": 0}
+    answer = lib.client.post("/api/undo", json={"count": 1}, headers=H).json()
+    assert answer["restored"] == 0 and "the only copy left" in answer["problem"]
     assert (lib.root / READINGS / "w4264.pdf").exists()
+
+
+def test_a_move_made_before_december_2026_can_still_be_undone(lib):
+    """refs could move a PDF to another folder then; its journal still says so."""
+    os.rename(lib.root / DUMP_NAME, lib.root / READINGS / "w4264.pdf")
+    rename.journal_path(lib.cfg).write_text(json.dumps({"at": "2026-12-01T10:00:00+00:00", "from": DUMP_NAME,
+        "to": f"{READINGS}/w4264.pdf", "hash": lib.hash, "action": "move"}) + "\n")
+    assert lib.client.post("/api/undo", json={"count": 1}, headers=H).json() == {"restored": 1}
+    assert (lib.root / DUMP_NAME).exists() and not (lib.root / READINGS / "w4264.pdf").exists()
+
+
+@pytest.mark.parametrize("folder", ["phd/research/bets/overleaf/x", "phd/../escape", "phd/.hidden",
+                                    "elsewhere/new", "phd/tools/refs/x", "phd//x"])
+def test_new_folders_only_where_they_are_allowed(lib, folder):
+    with pytest.raises(organize.Refused):
+        organize.make_folder(lib.cfg, folder)
+    assert organize.make_folder(lib.cfg, "phd/research/bets/lit") == "phd/research/bets/lit"
+    assert (lib.root / "phd/research/bets/lit").is_dir()
+
+
+def test_dupes_in_the_terminal_are_the_copies_on_the_page(lib, capsys):
+    assert cli.main(["dupes", "--json"]) == 0
+    assert [i["hash"] for i in json.loads(capsys.readouterr().out)] == [lib.hash]
+    lib.client.post("/api/copies/keep", json={"hash": lib.hash}, headers=H)
+    assert cli.main(["dupes"]) == 0
+    assert "0 files stored in more than one place. 1 more kept on purpose." in capsys.readouterr().out
 
 
 def test_bookmarklet_page_is_served(lib):
@@ -169,41 +183,6 @@ def test_bib_append_skips_papers_already_there_under_another_key(tmp_path):
     assert text.count("@article{nevo2001measuring,") == 1 and "}\n\n@article{nevo" in text
     # Running it again adds nothing.
     assert bib.append(target, [work, other])[0] == []
-
-
-def test_file_many_moves_a_selection_and_one_undo_step_per_file(lib):
-    (lib.root / "papers-dump/other.pdf").write_bytes(b"%PDF other")
-    scan.scan(lib.cfg, index.connect(lib.cfg))
-    target = "phd/research/bets/lit"
-    r = lib.client.post("/api/file-many", headers=H, json={
-        "paths": [DUMP_NAME, "papers-dump/other.pdf"], "folder": target, "mode": "move", "create": True})
-    assert r.status_code == 200
-    body = r.json()
-    assert body["folder"] == target and body["refused"] == []
-    assert {d["to"] for d in body["done"]} == {f"{target}/w4264.pdf", f"{target}/other.pdf"}
-    assert (lib.root / target / "other.pdf").exists() and not (lib.root / DUMP_NAME).exists()
-    # The new folder is now somewhere a PDF can be filed.
-    assert target in lib.client.get("/api/folders").json()["folders"]
-    assert lib.client.post("/api/undo", json={"count": 2}, headers=H).json() == {"restored": 2}
-    assert (lib.root / DUMP_NAME).exists() and (lib.root / "papers-dump/other.pdf").exists()
-
-
-def test_file_many_copies_and_reports_refusals_one_by_one(lib):
-    r = lib.client.post("/api/file-many", headers=H, json={
-        "paths": [DUMP_NAME, "papers-dump/unknown.pdf"], "folder": "phd/research/bets", "mode": "copy"})
-    body = r.json()
-    assert [d["to"] for d in body["done"]] == ["phd/research/bets/w4264.pdf"]
-    assert [x["path"] for x in body["refused"]] == ["papers-dump/unknown.pdf"]
-    assert (lib.root / DUMP_NAME).exists()                       # a copy leaves the original
-
-
-@pytest.mark.parametrize("folder", ["phd/research/bets/overleaf/x", "phd/../escape", "phd/.hidden",
-                                    "elsewhere/new", "phd/tools/refs/x", "phd//x"])
-def test_new_folders_only_where_filing_is_allowed(lib, folder):
-    r = lib.client.post("/api/file-many", headers=H, json={
-        "paths": [DUMP_NAME], "folder": folder, "mode": "move", "create": True})
-    assert r.status_code == 409
-    assert (lib.root / DUMP_NAME).exists()
 
 
 def test_search_results_say_when_a_paper_entered_refs(lib):

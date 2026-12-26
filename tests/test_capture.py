@@ -111,6 +111,10 @@ def test_the_capture_and_bookmarklet_pages_are_served(server):
     ("10.3386/w32515", {"nber": "32515"}, []),
     ("https://www.aeaweb.org/articles?id=10.1257/aer.20220276", {"doi": "10.1257/aer.20220276"}, []),
     ("https://academic.oup.com/qje/article/139/1/1/7272953", {}, []),
+    ("https://pubmed.ncbi.nlm.nih.gov/19621072/", {"pmid": "19621072"}, []),
+    ("PMID: 19621072", {"pmid": "19621072"}, []),
+    ("https://www.jstor.org/stable/2171802", {"jstor": "2171802"}, []),
+    ("The forms of capital, 1986", {}, []),
 ])
 def test_addresses_are_read(thing, ids, pdfs):
     target = capture.parse(thing)

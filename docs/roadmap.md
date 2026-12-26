@@ -37,10 +37,7 @@ A potential idea, not decided. New users could try the AI without a key of their
 
 ## Renaming projects
 
-Renaming works today from a project's right-click menu, and with `refs collection rename OLD NEW` in the terminal. Still missing:
-
-- `refs project rename`, where one would look for it: `refs project` only has `new`.
-- Renaming a project that comes from a folder. refs says to rename the folder instead.
+Renaming works today from a project's right-click menu, and with `refs project rename OLD NEW` in the terminal. Still missing: renaming a project that comes from a folder. refs says to rename the folder instead.
 
 ## Coursework materials, maybe
 

@@ -96,30 +96,18 @@ export async function search(keepId = null, ask = "off") {
 }
 
 // Where a paper sits in the reading list being shown: {order, label, heading}.
-// In a collection: the part it is in (219a/public-economics, ordered and
-// labelled by the collection's details), else the readings/<topic> folder its
-// PDF sits in, else "other", last. In a folder: the topic.
+// In a project: the part it is in (219a/public-economics, ordered and labelled
+// by the project's details), else "other", last.
 const pad = (n) => (n != null ? String(n).padStart(2, "0") + " " : "");
 function groupOf(item) {
-  if (state.collection) {
-    const part = (item.collections ?? []).find((n) => n.startsWith(state.collection + "/"));
-    if (part) {
-      const info = state.collectionInfo?.[part] ?? {};
-      const label = info.label ?? part.slice(state.collection.length + 1).replace(/-/g, " ");
-      return { order: info.order ?? 500, label, heading: pad(info.order) + label };
-    }
-    const top = state.collection.split("/")[0];
-    const loc = item.locations.find((l) => l.topic && (l.slug ?? "").toLowerCase() === top);
-    if (loc) return { order: loc.topic_order ?? 500, label: loc.topic, heading: pad(loc.topic_order) + loc.topic };
-    return { order: 999, label: "", heading: "other" };
-  }
-  const loc = item.locations.find((l) => l.context === state.context) ?? item.locations[0];
-  const label = loc?.topic ?? loc?.section ?? "unfiled";
-  return { order: loc?.topic_order ?? 999, label, heading: pad(loc?.topic_order) + label };
+  const part = (item.collections ?? []).find((n) => n.startsWith(state.collection + "/"));
+  if (!part) return { order: 999, label: "", heading: "other" };
+  const info = state.collectionInfo?.[part] ?? {};
+  const label = info.label ?? part.slice(state.collection.length + 1).replace(/-/g, " ");
+  // "Week 3" says its number already.
+  const numbered = new RegExp(`\\b0*${info.order}$`).test(label);
+  return { order: info.order ?? 500, label, heading: (numbered ? "" : pad(info.order)) + label };
 }
-
-// A collection with parts, or whose folder has topics, is listed part by part.
-const isReadingList = () => hasParts() || (state.collectionAll ?? state.raw ?? []).some((i) => groupOf(i).label);
 
 // The sort in use: the column you chose, or newest first; none where the order says something
 // already (a search's ranking, a reading list, the queue).
@@ -127,8 +115,8 @@ const NEWEST = { col: "added", dir: "desc" };
 export function shownSort() {
   if (state.asked || (searchWords() && !state.sortedSearch)) return null;
   if (layout.sort) return layout.sort;
-  if (state.context || state.query || state.view === "queue") return null;
-  return state.collection && (state.collectionFilter === "queued" || isReadingList()) ? null : NEWEST;
+  if (state.query || state.view === "queue") return null;
+  return state.collection && (state.collectionFilter === "queued" || hasParts()) ? null : NEWEST;
 }
 
 export function sortItems() {
@@ -233,11 +221,19 @@ function drawCount() {
     : `${papers(n)}${unid?.matching ? ` · ${unid.matching.toLocaleString()} not identified` : ""}`;
 }
 
+// A long list is drawn a part at a time, as you scroll: `drawRest` draws rows up to a number.
+const PART = 400;
+let drawn = 0, drawRest = null;
+
 export function renderList() {
   const items = state.items, unid = state.unidentified, firstUnid = unid ? items.length - unid.items.length : -1;
   applyLayout();
   drawCount();
   const chunks = [`<div id="listtop" class="listtop">${topBar()}${renderHead()}</div>`, listAlerts()];
+  // Drawn again where you are, not from the top: what was drawn stays drawn.
+  const before = $("list").scrollTop > 0 ? drawn : 0;
+  drawn = 0;
+  drawRest = null;
   if (!items.length) {
     $("list").innerHTML = chunks.join("") + emptyHtml();
     return;
@@ -245,32 +241,46 @@ export function renderList() {
   // Headings: the queue's "up next", or the parts of a reading list.
   const inQueue = (state.view === "queue" || state.collectionFilter === "queued") && !state.query && !layout.sort;
   const hasUpNext = inQueue && items.some((i) => i.queue_priority === "next");
-  const grouped = !inQueue && !state.query && !layout.sort && (state.context || (state.collection && isReadingList()));
+  const grouped = !inQueue && !state.query && !layout.sort && hasParts();
   const cols = visibleColumns().map((id) => COLUMNS[id]);
   let lastTopic;
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (i === firstUnid) chunks.push(unidentifiedHead(unid));
-    const heading = i >= firstUnid && unid ? lastTopic
-      : hasUpNext ? (item.queue_priority === "next" ? "Up next" : "Later") : grouped ? groupOf(item).heading : lastTopic;
-    if (heading !== lastTopic) {
-      lastTopic = heading;
-      chunks.push(`<div class="topic">${esc(heading)}</div>`);
+  const rows = (upTo) => {
+    const chunks = [];
+    for (let i = drawn; i < upTo; i++) {
+      const item = items[i];
+      if (i === firstUnid) chunks.push(unidentifiedHead(unid));
+      const heading = i >= firstUnid && unid ? lastTopic
+        : hasUpNext ? (item.queue_priority === "next" ? "Up next" : "Later") : grouped ? groupOf(item).heading : lastTopic;
+      if (heading !== lastTopic) {
+        lastTopic = heading;
+        chunks.push(`<div class="topic">${esc(heading)}</div>`);
+      }
+      let row = `<div class="row${i === state.selected ? " sel" : ""}${state.marked.has(item.id) ? " mk" : ""}" data-i="${i}">`;
+      for (const column of cols) {
+        row += column.cell ? column.cell(item)
+          : `<span class="${column.cls} ${column.align ?? "left"}">${esc(column.text(item))}</span>`;
+      }
+      chunks.push(row + `</div>`);
     }
-    let row = `<div class="row${i === state.selected ? " sel" : ""}${state.marked.has(item.id) ? " mk" : ""}" data-i="${i}">`;
-    for (const column of cols) {
-      row += column.cell ? column.cell(item)
-        : `<span class="${column.cls} ${column.align ?? "left"}">${esc(column.text(item))}</span>`;
-    }
-    chunks.push(row + `</div>`);
-  }
-  $("list").innerHTML = chunks.join("");
+    drawn = upTo;
+    return chunks.join("");
+  };
+  const first = Math.min(items.length, Math.max(PART, before, state.selected + PART / 2));
+  $("list").innerHTML = chunks.join("") + rows(first);
+  drawRest = (upTo) => {
+    if (items === state.items && upTo > drawn) $("list").insertAdjacentHTML("beforeend", rows(Math.min(items.length, upTo)));
+  };
 }
+$("list").addEventListener("scroll", () => {
+  const box = $("list");
+  if (drawRest && drawn < state.items.length && box.scrollTop + 3 * box.clientHeight > box.scrollHeight) drawRest(drawn + PART);
+}, { passive: true });
 
 export function select(i, scroll = true) {
   if (!state.items.length) return;
   const next = Math.max(0, Math.min(state.items.length - 1, i));
   state.selected = next;
+  if (next >= drawn) drawRest?.(next + PART / 2);
   const listEl = $("list");
   const prevRow = listEl.querySelector(".row.sel");
   const nextRow = listEl.querySelector(`.row[data-i="${next}"]`);

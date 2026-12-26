@@ -78,16 +78,6 @@ def test_the_page_can_ask(cfg):
     assert (found["version"], found["papers"]) == (__version__, 3)
 
 
-def test_folders_say_how_many_pdfs_they_hold(cfg):
-    pdf(cfg.dropbox_root / "phd/research/readings/one.pdf", "one")
-    pdf(cfg.dropbox_root / "phd/research/readings/iv/two.pdf", "two")
-    scan(cfg).close()
-    found = TestClient(create_app()).get("/api/folders").json()
-    assert set(found["pdfs"]) == set(found["folders"])
-    assert found["pdfs"]["phd/research/readings"] == 2     # what is in its folders too
-    assert found["pdfs"]["phd/research/readings/iv"] == 1
-
-
 # --- what adding a paper tells the page --------------------------------------------------
 
 def finished(client, begun):

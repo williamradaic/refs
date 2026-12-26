@@ -72,8 +72,10 @@ if (params.get("q")) {
 }
 const initialWork = applyHashRoute();
 applyLayout();
-loadSidebar();
-search(initialWork);
+const sidebarLoaded = loadSidebar();
+// The headings of a project's list come from its parts, which the sidebar brings.
+if (state.collection) sidebarLoaded.catch(() => {}).then(() => search(initialWork));
+else search(initialWork);
 maybeOnboard(modCtx);
 
 followFolders();

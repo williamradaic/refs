@@ -72,9 +72,9 @@ def test_rename_and_move_keep_the_same_file(lib):
     report = lib.scan()
     assert report.moved == [("papers-dump/w32515.pdf", f"{READING}/someone-2024-a-paper.pdf")]
     assert report.added == [] and report.removed == []
-    row = lib.conn.execute("SELECT hash, context, topic FROM paths").fetchone()
+    row = lib.conn.execute("SELECT hash, context FROM paths").fetchone()
     assert row["hash"] == before
-    assert (row["context"], row["topic"]) == ("2026-fall/220a", "Demand estimation II")
+    assert row["context"] == "2026-fall/220a"
     assert lib.conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] == 1
 
 
@@ -159,7 +159,7 @@ def test_search_by_text_initials_and_filters(lib):
     assert len(index.search(lib.conn, [], {"course": "220a"})) == 3
     assert len(index.search(lib.conn, [], {"course": "220a", "kind": "paper"})) == 2
     assert titles(index.search(lib.conn, [], {"project": "bets"})) == ["a theory of rational addiction"]
-    assert titles(index.search(lib.conn, [], {"topic": "demand", "year": "2001"})) == [
+    assert titles(index.search(lib.conn, ["demand"], {"year": "2001"})) == [
         "measuring market power cereal industry"]
     with pytest.raises(ValueError):
         index.search(lib.conn, [], {"nonsense": "x"})

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable
 
-from . import access, embed, index, storage, works
+from . import access, embed, extract, index, records, safety, storage, works
 from .config import WHOLE, Config
 
 
@@ -96,6 +96,30 @@ def _log(conn: sqlite3.Connection, now: str, kind: str, path: str,
     )
 
 
+def _recognise(cfg: Config, conn: sqlite3.Connection, appeared: set[str], local: dict[str, str]) -> None:
+    """Tie an annotated PDF that a new index meets for the first time to the
+    version that was read, by its opening text, which marks do not change.
+    Only PDFs without a reading are opened, and only when a reading has no PDF."""
+    if not appeared:
+        return
+    reads = records.load_all_reads_readonly(cfg)
+    fresh = {h for h in appeared if h not in reads}
+    if not fresh:
+        return
+    known = {row[0] for row in conn.execute("SELECT hash FROM files")}
+    known |= {new for w in works.load_all_readonly(cfg).values() for new in w.get("versions") or ()}
+    noted = {new for w in works.load_all_readonly(cfg).values() for new in w.get("versions") or ()}
+    orphans = {mark: h for h, read in reads.items()
+               if h not in known and (mark := (read.get("pdf") or {}).get("fingerprint"))}
+    if not orphans:
+        return
+    where = {h: rel for rel, h in local.items()}
+    for file_hash in fresh - noted:
+        info = extract.read_pdf(cfg.absolute(where[file_hash]))
+        if info.fingerprint and (older := orphans.get(info.fingerprint)):
+            conn.execute("UPDATE files SET supersedes=? WHERE hash=? AND supersedes IS NULL", (older, file_hash))
+
+
 def scan(cfg: Config, conn: sqlite3.Connection,
          progress: Callable[[int, int], None] | None = None) -> ScanReport:
     """Bring the index in line with the disk and report what changed.
@@ -106,6 +130,14 @@ def scan(cfg: Config, conn: sqlite3.Connection,
     started = time.monotonic()
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     report = ScanReport()
+
+    # The library folder itself is not there (moved, or on a disk that is not
+    # connected): what refs knows stays as it is until it is back.
+    if safety.library_missing(cfg):
+        report.blocked.append({"path": "", "by": "missing", "why": "not found"})
+        report.seconds = time.monotonic() - started
+        return report
+    safety.check(cfg)                           # damaged records, conflicting copies, today's copy
 
     # --- Snapshot both sides -------------------------------------------------
     disk = {f.rel: f for f in storage.walk_pdfs(cfg, report.blocked)}
@@ -259,7 +291,15 @@ def scan(cfg: Config, conn: sqlite3.Connection,
 
     # --- Whatever vanished and was not claimed by a move is gone -------------
     # The `files` row stays: if the same content reappears it is recognised.
-    removed = sorted(gone - claimed)
+    # Unless its whole watched folder is not there: then it is kept, and you are told.
+    lost = [root for root in cfg.watched if not cfg.absolute(root).is_dir()]
+    left = gone - claimed
+    for root in lost:
+        kept = {p for p in left if p.startswith(root.rstrip("/") + "/")}
+        if kept:
+            left -= kept
+            report.blocked.append({"path": root, "by": "missing", "why": "not found", "pdfs": len(kept)})
+    removed = sorted(left)
     if removed:
         conn.executemany("DELETE FROM paths WHERE path=?", [(p,) for p in removed])
         conn.executemany("INSERT INTO events (ts, kind, path, old_path, hash) VALUES (?,?,?,?,?)",
@@ -268,6 +308,7 @@ def scan(cfg: Config, conn: sqlite3.Connection,
 
     # --- A removed paper whose PDF is back returns as it was (works.py) -------
     works.restore(cfg, conn, appeared)
+    _recognise(cfg, conn, appeared, local)
 
     # --- Your markup in files not counted yet (reading.py) --------------------
     report.marks_counted = index.count_marks(cfg, conn, local)
