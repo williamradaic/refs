@@ -143,7 +143,7 @@ def register(cfg: Config, name: str, *, folder: str | None = None, shared: bool 
     relative to the library (Dropbox) root. `order` and `label` place a part
     in its project's reading list (3, "Demand estimation II"); for a project,
     `order` is its place in the sidebar. `icon` and `color` are looks.py's names; "" goes back to the
-    default. `registry` lets a caller register several and save once.
+    default (for a part, what its project has). `registry` lets a caller register several and save once.
     """
     own = registry is None
     registry = load(cfg) if own else registry
@@ -157,8 +157,6 @@ def register(cfg: Config, name: str, *, folder: str | None = None, shared: bool 
         looks.check(icon, color)
     except looks.Invalid as error:
         raise Invalid(str(error)) from None
-    if (icon or color) and "/" in name:
-        raise Invalid(f"a part looks like the project it is in: set the look of #{name.split('/')[0]}")
     entry = registry.get(name) or _new_entry()
     if folder is not None:
         entry["folder"] = folder or None
@@ -449,8 +447,8 @@ def settle_looks(cfg: Config, conn: sqlite3.Connection) -> None:
 @_in_turn
 def set_look(cfg: Config, name: str, conn: sqlite3.Connection, *,
              icon: str | None = None, color: str | None = None) -> tuple[str, str]:
-    """Give a project an icon, a color, or both; "" goes back to the
-    default, None leaves it. Returns the (icon, color) it has now."""
+    """Give a project or part an icon, a color, or both; "" goes back to the
+    default (a part's is its project's), None leaves it. Returns the (icon, color) it has now."""
     name = clean_name(name)
     settle_looks(cfg, conn)
     register(cfg, name, icon=icon, color=color)

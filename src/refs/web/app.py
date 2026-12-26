@@ -928,7 +928,20 @@ def create_app(watch: bool = False) -> FastAPI:
         with db() as conn:
             rows = [c | {"icon": c["icon_chosen"] and c["icon"], "color": c["color_chosen"] and c["color"]}
                     for c in collection.listing(cfg, conn)]
-        new = {"name": name.replace("/", "-") or "new", "created_at": None}
+        # A part looks like what it is in, if that is there; else like the
+        # project its name would make.
+        within, slash, _ = name.rpartition("/")
+        try:
+            within = collection.clean_name(within) if slash else None
+        except collection.Invalid:                                 # half typed
+            within = None
+        now = looks.deal(rows)
+        while within:
+            if within in now:
+                icon, color = now[within]
+                return {"icon": icon, "color": color}
+            within = collection.parent(within)
+        new = {"name": name.split("/")[0] or "new", "created_at": None}
         icon, color = looks.deal([c for c in rows if c["name"] != new["name"]] + [new])[new["name"]]
         return {"icon": icon, "color": color}
 

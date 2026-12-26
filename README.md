@@ -212,7 +212,7 @@ Everything can be changed later under **Settings** (`,`). Run `refs doctor` anyt
 
 ![A project in dark mode (`t`)](docs/screenshots/dark.png)
 
-There are four color themes, each with a light and a dark version: Paper orange, Paper blue, Bondi and Harbor (*Settings → Appearance*). Each project has an icon and a color you choose.
+There are four color themes, each with a light and a dark version: Paper orange, Paper blue, Bondi and Harbor (*Settings → Appearance*). Each project has an icon and a color you choose; a project inside another shares its look until you give it its own.
 
 ![Bondi in dark mode](docs/screenshots/bondi-dark.png)
 

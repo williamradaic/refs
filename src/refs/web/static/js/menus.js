@@ -186,7 +186,7 @@ function collectionMenu(el) {
   const at = shown.indexOf(name);
   const byFolder = c.implicit && "its papers are in it because of their folder: rename or move the folder instead";
   return { title: `${name}, ${papers(c.works)}`, items: [
-    top && { label: "Icon and color…", run: () => openLook(document.querySelector(`#side .nav[data-collection="${CSS.escape(name)}"]`) ?? $("list"), name) },
+    { label: "Icon and color…", run: () => openLook(document.querySelector(`#side .nav[data-collection="${CSS.escape(name)}"]`) ?? $("list"), name) },
     { label: "Edit details…", run: () => openProject({ name, edit: true }) },
     { label: "Rename…", off: byFolder, run: () => renameProject(c) },
     { label: "New part…", run: () => openProject({ name: name + "/" }) },

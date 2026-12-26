@@ -183,7 +183,7 @@ function projectSection(list) {
     const twist = partsOf(c).length ? `<button type="button" class="twist" tabindex="-1" data-twist="${esc(c.name)}"
       aria-expanded="${!closed}" aria-label="${does}" title="${does}">${closed ? ICONS.right : ICONS.down}</button>` : "";
     return `<div class="nav${away ? " hid" : ""}" data-collection="${esc(c.name)}"${drag} title="#${esc(c.name)}${about && `: ${esc(about)}`}${hint}"
-      ${depth ? `style="padding-left:${8 + 22 * depth}px"` : ""}>${depth ? "" : `<i class="ni">${projectIcon(c.name)}</i>`}<span>${esc(label)}</span>${twist}<span class="n">${c.works}</span></div>`;
+      ${depth ? `style="padding-left:${8 + 22 * depth}px"` : ""}><i class="ni">${projectIcon(c.name)}</i><span>${esc(label)}</span>${twist}<span class="n">${c.works}</span></div>`;
   };
   let html = sectionTops(list).filter((top) => open || !tucked(top))
     .flatMap((top) => withParts(top).map((c) => entry(c, top))).join("");

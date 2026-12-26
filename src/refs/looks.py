@@ -9,7 +9,8 @@ web/static/js/project-icons.js.
 What you chose is saved with the collection (collections.json). One without a
 choice still has a look: it gets the next hue no other project has, in the
 order they were made, and an icon that fits its name ("housing" a house), else
-the next unused one. A part looks like the project it is in. (What was a
+the next unused one. A part has the icon and the color of the project it is
+in, each until you choose one for the part. (What was a
 course until December 2026 keeps its gray graduation cap until you give it
 another look.)
 """
@@ -127,7 +128,8 @@ def deal(collections: list[dict]) -> dict[str, tuple[str, str]]:
             if icon in icons:
                 icons[icon] += 1
         looks[c["name"]] = (icon, color)
-    for c in collections:
-        if "/" in c["name"]:
-            looks[c["name"]] = looks.get(c["name"].split("/")[0], (DEALT_ICONS[0], GRAY))
+    # Parts, the outer ones first: what was not chosen comes from what they are in.
+    for c in sorted((c for c in collections if "/" in c["name"]), key=lambda c: c["name"].count("/")):
+        icon, color = looks.get(c["name"].rsplit("/", 1)[0], (DEALT_ICONS[0], GRAY))
+        looks[c["name"]] = (c.get("icon") or icon, c.get("color") or color)
     return looks

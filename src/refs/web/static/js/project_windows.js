@@ -7,7 +7,7 @@ import { openDialog } from "./dialog.js";
 import { search } from "./list.js";
 import { showCollection } from "./menus.js";
 import { closePicker, drawLook, lookOf, openPicker, projectIcon } from "./projects.js";
-import { byPlace, foldsFollow, hideCollections, loadSidebar, pinCollections, topName } from "./sidebar.js";
+import { byPlace, foldsFollow, hideCollections, loadSidebar, pinCollections } from "./sidebar.js";
 import { state } from "./state.js";
 
 const all = () => Object.values(state.collectionInfo ?? {});
@@ -33,16 +33,17 @@ const field = (name, label, { value = "", hint = "", help = "", choose = "", lea
 export async function openProject({ name = "", edit = false } = {}) {
   const old = edit ? find(name) : null;
   if (edit && !old) return null;
-  const parent = name.includes("/") ? topName(name) : null;      // a part: its look is its project's
+  const parent = name.includes("/") ? name.slice(0, name.lastIndexOf("/")) : null;       // a part, and what it is in
   // Its look: what it has, or what the server would give it. `picked` holds your choices.
-  let look = parent ? lookOf(parent) : old ? { ...old } : await get("/api/collections/default-look");
+  // For a part that is what its project has.
+  let look = parent ? { ...lookOf(parent) } : old ? { ...old } : await get("/api/collections/default-look");
   const picked = {};
-  const shownLook = () => ({ ...look, ...Object.fromEntries(Object.entries(picked).filter(([, v]) => v)),
-    icon_chosen: picked.icon === undefined ? old?.icon_chosen : Boolean(picked.icon),
-    color_chosen: picked.color === undefined ? old?.color_chosen : Boolean(picked.color) });
+  const shownLook = () => Object.fromEntries(["icon", "color"].flatMap((key) => {
+    const own = picked[key] ?? (old?.[`${key}_chosen`] ? old[key] : "");
+    return [[key, own || look[key]], [`${key}_chosen`, Boolean(own)]];
+  }));
 
-  const lead = parent ? `<span class="lookstill">${drawLook(look)}</span>`
-    : `<button type="button" class="btn lookbutton" data-look aria-label="Icon and color" title="Icon and color">${drawLook(look)}</button>`;
+  const lead = `<button type="button" class="btn lookbutton" data-look aria-label="Icon and color" title="Icon and color">${drawLook(shownLook())}</button>`;
   const example = "platform-fees", place = `Research/${example}/readings`;
   const nameHelp = old?.implicit ? "It has the name of its folder. To rename it, rename the folder."
     : edit ? "Its papers follow a new name." : parent ? "" : `A / makes a part, as in ${example}/lit.`;
@@ -73,7 +74,7 @@ export async function openProject({ name = "", edit = false } = {}) {
     const redraw = () => { const b = root.querySelector("[data-look]"); if (b) b.innerHTML = drawLook(shownLook()); };
     // The icon a name suggests, as you type it.
     async function suggest() {
-      if (parent || edit) return;
+      if (edit) return;
       const mine = ++asked;
       const found = await get(`/api/collections/default-look?name=${encodeURIComponent($f("name").value.trim())}`);
       if (mine !== asked) return;
@@ -91,7 +92,7 @@ export async function openProject({ name = "", edit = false } = {}) {
       if (!b) return;
       if (b.dataset.save !== undefined) save();
       else if (b.dataset.look !== undefined) {
-        openPicker(b, name, { look: shownLook, set: (change) => {
+        openPicker(b, edit ? name : storedName($f("name").value), { look: shownLook, set: (change) => {
           Object.assign(picked, change);
           redraw();
         } });
@@ -125,7 +126,7 @@ export async function openProject({ name = "", edit = false } = {}) {
       const body = { name: edit ? name : called,
         folder: edit ? folder : folder || null, bib_file: value("bib_file"),
         make_folder: Boolean(folder) && $f("make_folder").checked, shared: Boolean(folder) && $f("shared").checked };
-      if (!parent && !called.includes("/")) Object.assign(body, picked);
+      Object.assign(body, picked);
       const answer = await post("/api/collections/new", body);
       if (answer.detail) { bad(sentence(answer.detail)); return false; }
       saved = answer.name;
@@ -187,7 +188,7 @@ export function openChooser() {
         const depth = c.name.split("/").length - 1, id = `choose-${c.name}`;
         return `<tr class="${c.hidden ? "off" : ""}"><td><input type="checkbox" id="${esc(id)}" data-show="${esc(c.name)}" data-at="s${esc(c.name)}"${
           c.hidden ? "" : " checked"}></td>
-          <td><label for="${esc(id)}" style="padding-left: ${depth * 22}px">${depth ? "" : projectIcon(c.name)}<span>${
+          <td><label for="${esc(id)}" style="padding-left: ${depth * 22}px">${projectIcon(c.name)}<span>${
             esc(depth ? c.name.split("/").slice(1).join("/") : c.name)}</span></label></td>
           <td class="num">${c.works}</td><td>${esc(day(c.used_at))}</td>
           <td><button type="button" class="pin" data-pin="${esc(c.name)}" data-at="p${esc(c.name)}" aria-pressed="${Boolean(c.pinned)}"

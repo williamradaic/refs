@@ -274,7 +274,8 @@ def test_moving_into_a_project_and_back(lib):
     # Its parts and papers go along; its place among the projects does not.
     assert rows["coursework/thesis/lit"]["works"] == rows["coursework"]["works"] == 1
     assert "thesis" not in rows and rows["coursework/thesis"]["order"] is None
-    assert rows["coursework/thesis"]["color"] == rows["coursework"]["color"]
+    # It keeps its look, as in any rename; its own part takes it from there.
+    assert all(rows[n][k] == before[k] for n in ("coursework/thesis", "coursework/thesis/lit") for k in ("icon", "color"))
     # Undone: the same place and look as before.
     assert move("coursework/thesis", "thesis", order=before["order"]).status_code == 200
     after = now()
