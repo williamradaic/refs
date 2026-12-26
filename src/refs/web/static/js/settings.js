@@ -288,7 +288,7 @@ function palettes(f, now) {
 // --- Sidebar and list ---------------------------------------------------------------
 // Kept in this browser (columns.js, sidebar.js), and shown in the window behind at once.
 
-const SIDE = [["library", "Library"], ["review", "Triage"], ["pinned", "Pinned"],
+const SIDE = [["library", "Library"], ["review", "Triage"], ["pinned", "Pinned"], ["searches", "Searches"],
   ["project", "Projects"], ["fields", "Fields"]];
 export const COLUMN_NAMES = { rd: "Reading status", st: "Record status", nt: "Notes and highlights", authors: "Authors", year: "Year",
   title: "Title", abbr: "Journal", venue: "Journal, full name", in: "In", read_at: "Last read", added: "Added",

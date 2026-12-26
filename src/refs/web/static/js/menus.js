@@ -33,6 +33,7 @@ import { pref, setPref } from "./prefs.js";
 import { openChooser, openPicker as openLook, openProject } from "./projects.js";
 import { deleteProject, removePapers, renameProject, trashCopy } from "./questions.js";
 import { changeWork, showEditor } from "./record.js";
+import { deleteSaved, editSaved, leaveSaved, openSaved, savedChanged, savedNow, savedSearch, searchHere, updateSaved } from "./searches.js";
 import { COLUMN_NAMES, openSettings } from "./settings.js";
 import { openFilters, openShortcuts } from "./shortcuts.js";
 import {
@@ -53,10 +54,12 @@ const press = (key, extra) => () => pressKey(key, extra);
 const capital = (text) => text[0].toUpperCase() + text.slice(1);
 
 function goTo(view) {
+  leaveSaved();
   Object.assign(state, { context: null, tag: null, collection: null, collectionFilter: "all", view });
   markSidebar(); search();
 }
 export function showCollection(name) {
+  leaveSaved();
   Object.assign(state, { collection: name, collectionFilter: "all", context: null, tag: null, view: "all" });
   markSidebar(); search();
 }
@@ -220,6 +223,24 @@ function collectionMenu(el) {
   ] };
 }
 
+// A saved search in the sidebar.
+function savedMenu(el) {
+  const id = el.dataset.saved, saved = savedSearch(id);
+  if (!saved) return null;
+  const order = groupOrder("saved"), at = order.indexOf(id), last = order.length - 1;
+  return { title: saved.name, items: [
+    { label: "Edit…", run: () => editSaved(saved) },
+    { label: "Copy the search", run: () => copyText(saved.query, `Copied ${saved.query}`) },
+    last > 0 && { label: "Move", sub: [
+      { label: "Up", off: at === 0, run: () => stepIn("saved", id, "up") },
+      { label: "Down", off: at === last, run: () => stepIn("saved", id, "down") },
+      { label: "To the top", off: at === 0, run: () => stepIn("saved", id, "top") },
+    ] },
+    SEP,
+    { label: "Delete", danger: true, run: () => deleteSaved(saved) },
+  ] };
+}
+
 const SORT_NAMES = { custom: "My order", az: "A to Z", newest: "Newest first",
   recent: "Recently added to", size: "Most papers" };
 
@@ -309,6 +330,7 @@ function tagMenu(el) {
   const tag = el.dataset.tag;
   return { title: tag, items: [
     { label: "Show papers with this tag", run: () => {
+      leaveSaved();
       Object.assign(state, { tag, context: null, collection: null, view: "all" }); markSidebar(); search(); } },
     { label: "Add to the search", run: () => useFilter(`tag:${tag.replace(/\s+/g, "-")}`) },
   ] };
@@ -330,6 +352,7 @@ const MENUS = [
   ["#list .hc[data-col]", columnMenu],
   ["#list .row[data-i]", paperMenu],
   ["#side .nav[data-collection]", collectionMenu],
+  ["#side .nav[data-saved]", savedMenu],
   ["#side [data-section], #side [data-show-hidden], #side [data-newcoll]", sectionMenu],
 ];
 
@@ -353,6 +376,14 @@ const POPUPS = {
       SEP,
       { label: item.queued ? "Take off the queue" : "Put on the queue", key: "q", icon: MARKS.queued, run: () => act("queue") },
     ] : [] };
+  },
+  // A saved search that you changed.
+  save: () => {
+    const saved = savedChanged();
+    return { label: "Save", items: [
+      saved && { label: `Update ${short(saved.name, 40)}`, run: () => updateSaved(saved) },
+      { label: "Save as a new one…", run: () => editSaved() },
+    ] };
   },
   // Every paper of the project, or what the search found.
   cite: () => {
@@ -387,7 +418,7 @@ export const openPopup = (name, button) =>
 const about = (n) => (typeof n === "number" ? n.toLocaleString() : n);
 // A list of the sidebar (Go, Triage), with its count.
 const listItem = (view, label, count, extra = {}) => ({ label, key: about(count), run: () => goTo(view), radio: true,
-  on: state.view === view && !state.collection && !state.context && !state.tag, ...extra });
+  on: state.view === view && !state.collection && !state.context && !state.tag && !savedNow(), ...extra });
 const queueItem = (view, label, count) => listItem(view, label, count ?? 0, { off: !count && "nothing there" });
 
 const BAR = {
@@ -406,6 +437,8 @@ const BAR = {
     { label: lastUndo() ? `Undo ${short(lastUndo().what, 40)}` : "Undo", key: "u", off: !lastUndo() && "nothing to undo", run: () => undo() },
     SEP,
     { label: "Find", key: "/", run: press("/") },
+    { label: "Save this search…", off: savedNow() ? "it is in the sidebar already" : !searchHere() && "nothing is typed in the search field",
+      run: () => editSaved() },
     SEP,
     { label: "Select", key: "x", off: !state.items.length, run: press("x") },
     { label: "Select all", key: "⌘A", off: !state.items.length, run: press("a", { metaKey: true }) },
@@ -437,6 +470,8 @@ const BAR = {
       listItem("all", "All papers", p.all), listItem("unread", "Unread", p.unread), listItem("queue", "Queued", p.queue),
       listItem("skimmed", "Skimmed", p.skimmed ?? 0), listItem("reading", "Reading", p.reading), listItem("read", "Read", p.read),
       listItem("wanted", "No PDF yet", p.wanted), queueItem("aside", "Not papers", p.aside),
+      state.sidebar?.searches?.length && { label: "Searches", sub: () => state.sidebar.searches.map((s) => ({ label: short(s.name, 40),
+        key: about(state.savedCounts[s.id] ?? ""), radio: true, on: savedNow()?.id === s.id, run: () => openSaved(s.id) })) },
       SEP,
       { label: "First paper", key: "g", off: !state.items.length, run: press("g") },
       { label: "Last paper", key: "G", off: !state.items.length, run: press("G") },
