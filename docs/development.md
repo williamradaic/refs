@@ -68,6 +68,7 @@ linked by that commit, and taken out in the next.
 | `access.py` | folders macOS or file permissions keep refs out of: telling that from an empty folder, and what to do about it |
 | `storage.py`, `scan.py` | walk the watched folders, hash, reconcile with the index |
 | `index.py`, `embed.py` | the SQLite index (a rebuildable cache) and semantic search |
+| `fulltext.py` | search inside the PDFs: reading each page's text into the index (in the watching process, or `refs scan`), finding pages, picking the sentence |
 | `bert.py` | the search model: downloading it, and running it with numpy (no inference package, whose Python and macOS versions would limit refs') |
 | `pdf.py`, `pdfmarks.py` | the only places that open PDFs: reading text, marks and page images; adding marks |
 | `extract.py`, `llm.py`, `resolve.py`, `pipeline.py` | reading a PDF: text and identifiers, the model's transcription, registry lookup, status |
@@ -158,7 +159,7 @@ is already a work by itself is left there, and the page offers to attach it.
 | What | Where |
 |---|---|
 | Settings | `~/.config/refs/config.toml` (`.bak` = the version before the last save) |
-| Index (rebuildable cache), search vectors, AI answers, reading ledger | `~/Library/Application Support/refs/index.db` |
+| Index (rebuildable cache), the text of the PDFs (about 120 MB per 1,000 papers), search vectors, AI answers, reading ledger | `~/Library/Application Support/refs/index.db` |
 | Daily copies of the records, messages about them | `~/Library/Application Support/refs/copies/<library>/` |
 | Search model (about 130 MB, downloaded once), registry cache | `~/Library/Caches/refs/` |
 | Works, read records, rename journal, `review.json`, `collections.json`, `notices.json`, `library.bib`, annotation backups (synced) | `<library>/<state_dir>/`, `.refs/` by default |

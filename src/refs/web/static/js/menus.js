@@ -25,7 +25,7 @@ import { chooseImportFolder } from "./folder_import.js";
 import { MARKS } from "./icons.js";
 import { openIdentify } from "./identifying.js";
 import { openImport } from "./importer.js";
-import { search, select } from "./list.js";
+import { mainItems, search, select } from "./list.js";
 import { SEP, closeMenu, dragFrom, menuOpen, menuOwner, openMenu, toggleMenu } from "./menu.js";
 import { panelShows, revealDetails, togglePanel } from "./panels.js";
 import { collect, openAddTo } from "./pickers.js";
@@ -358,7 +358,7 @@ const POPUPS = {
   },
   // Every paper of the project, or what the search found.
   cite: () => {
-    const all = state.query ? state.items : state.collectionAll ?? state.items;
+    const all = state.query ? mainItems() : state.collectionAll ?? state.items;
     const which = state.collection && !state.query ? { name: state.collection } : { work_ids: all.map((i) => i.work_id).filter(Boolean) };
     return { title: `Copy all ${all.length.toLocaleString()} as`, items: [...styleItems(which, { key: false }), SEP,
       citeCommand(all.filter((i) => i.citekey).map((i) => preferredCitekey(i).key))] };
