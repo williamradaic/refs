@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Callable
 
-from . import access, budget, fulltext, index, ingest, librarybib, notes, notices, providers, safety, works, zotero
+from . import access, budget, fulltext, index, ingest, librarybib, livebib, notes, notices, providers, safety, works, zotero
 from . import scan as scanner
 from .brand import APP
 from .config import Config
@@ -281,7 +281,7 @@ class Watcher:
 
         self._wake.set()                     # first pass now: catch up on changes made while off
         threading.Thread(target=self._loop, name="refs-watch", daemon=True).start()
-        self.exporter = librarybib.Exporter(self.cfg, log=_log)
+        self.exporter = librarybib.Exporter(self.cfg, log=_log, on_change=self._bib_changed)
         self.exporter.start()
         self.checker = notices.Checker(self.cfg, on_change=self._noticed, log=_log)
         self.checker.start()
@@ -531,6 +531,14 @@ class Watcher:
             self._tell(f"{APP} cannot read a folder",
                        f"{sorted(new)[0]}" + (f" and {len(new) - 1} more" if len(new) > 1 else "")
                        + f". Open {APP} to see how to allow it.")
+
+    def _bib_changed(self) -> None:
+        """A project's .bib file can no longer be kept up to date, or can again:
+        the page reloads, and says which and why."""
+        wrong = livebib.problems(self.cfg)
+        self.last_message = "; ".join(f"the .bib file of {name} is not up to date: {why}" for name, why in wrong.items()) \
+            or "the projects' .bib files are up to date again"
+        self.generation += 1
 
     def _noticed(self, result: dict) -> None:
         """Crossref lists notices refs did not know of: the page reloads its
