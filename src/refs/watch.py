@@ -48,7 +48,7 @@ MAX_WAIT_SECONDS = 60.0
 # How many recent outcomes (a PDF read, skipped or failed; a scan's changes)
 # the page's activity list can show.
 RECENT = 50
-# PDFs left because a registry could not be reached are tried again after this long.
+# PDFs left because a registry or the local model could not be reached are tried again after this long.
 RETRY_SECONDS = 600
 # While nothing changes, how often to see whether the library folder is (back) there.
 LIBRARY_EVERY = 20.0
@@ -519,8 +519,8 @@ class Watcher:
         if any(item.looked_up for item in results) and not self._warned_no_key:
             self._warned_no_key = True
             self._tell(f"{APP}: some PDFs are not identified",
-                       f"They print no DOI, arXiv or NBER number {APP} could use. With an API key, "
-                       f"{providers.of(self.cfg).provider.name} can read them.")
+                       f"They print no DOI, arXiv or NBER number {APP} could use. "
+                       f"{(who := ingest.with_ai(self.cfg))[0].upper()}{who[1:]} can read them.")
         new = {b["path"] for b in self.blocked} - self._told_blocked
         self._told_blocked = {b["path"] for b in self.blocked}
         if new:

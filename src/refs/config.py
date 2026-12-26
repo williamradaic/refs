@@ -98,10 +98,14 @@ DEFAULTS: dict = {
     "fields": subjects.BY_NAME[subjects.DEFAULT].fields,
     "methods": subjects.BY_NAME[subjects.DEFAULT].methods,
     # Whose model reads papers and ranks searches (providers.py): "anthropic",
-    # "openai", "google" or "openrouter", on your own key for it.
+    # "openai", "google" or "openrouter", on your own key for it, or "local" for a
+    # model that runs on this Mac (local.py), which needs `ai_model` to be set.
     "ai_provider": providers.DEFAULT,
     # A model of that service. "" = the small, cheap one refs picks for it.
     "ai_model": "",
+    # Where the server of a model on this Mac answers. "" = LM Studio or Ollama at
+    # its usual address.
+    "ai_address": "",
     # How hard the model thinks, "low", "medium" or "high": more costs more and
     # takes longer. `refs compare` measures the difference on your own papers:
     # with Haiku 5.5, all three levels got 20 of 20 titles and author lists right.
@@ -186,6 +190,7 @@ class Config:
     methods: list[str] = field(default_factory=lambda: list(DEFAULTS["methods"]))
     ai_provider: str = providers.DEFAULT
     ai_model: str = ""          # "" = the service's default (providers.py)
+    ai_address: str = ""        # of a model's server on this Mac; "" = wherever one is found
     read_effort: str = "low"
     ask_effort: str = "low"
     ask: str = "auto"
@@ -400,6 +405,7 @@ def _build(user: dict | None = None) -> Config:
         methods=_tags(settings, "methods"),
         ai_provider=_choice(settings["ai_provider"], "ai_provider", set(providers.PROVIDERS)),
         ai_model=str(settings["ai_model"]).strip(),
+        ai_address=_address(settings["ai_address"]),
         read_effort=_choice(settings["read_effort"], "read_effort", set(providers.EFFORTS)),
         ask_effort=_choice(settings["ask_effort"], "ask_effort", set(providers.EFFORTS)),
         ask=_choice(settings["ask"], "ask", {"auto", "never"}),
@@ -509,6 +515,14 @@ def _choice(value: str, key: str, allowed: set[str]) -> str:
     if value not in allowed:
         raise SystemExit(f"config.toml: {key} must be one of {', '.join(sorted(allowed))}, not {value!r}.")
     return value
+
+
+def _address(value: str) -> str:
+    from . import local
+    try:
+        return local.clean_address(str(value))
+    except ValueError as error:
+        raise SystemExit(f"config.toml: ai_address: {error}.") from None
 
 
 def _flag(value: bool, key: str) -> bool:

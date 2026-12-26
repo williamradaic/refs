@@ -165,7 +165,7 @@ function insideHead() {
 function unidentifiedHead(u) {
   const count = state.query ? `${u.matching.toLocaleString()} of ${u.total.toLocaleString()}` : u.total.toLocaleString();
   const them = u.total === 1 ? "it" : "them";
-  const cost = u.dollars < 0.01 ? "under $0.01" : `about $${u.dollars.toFixed(2)}`;
+  const cost = u.local ? "free" : u.dollars < 0.01 ? "under $0.01" : `about $${u.dollars.toFixed(2)}`;
   const busy = watchStatus?.progress && ["reading", "filing"].includes(watchStatus.progress.stage);
   let text, button = "";
   if (busy) text = `${APP} is working on this now.`;
@@ -176,8 +176,9 @@ function unidentifiedHead(u) {
     text = `${APP} knows ${u.total === 1 ? "this PDF" : "these PDFs"} only by file name.`;
     button = `<button class="btn" data-unid="all">Look up by printed number (free)</button>`;
   } else {
-    text = `${u.total === 1 ? "It prints" : "They print"} no DOI, arXiv or NBER number ${APP} could match. With an API key, ${esc(aiName())} can read ${them} (${cost}).`;
-    button = `<button class="btn" data-unid="key">Add a key…</button>`;
+    text = `${u.total === 1 ? "It prints" : "They print"} no DOI, arXiv or NBER number ${APP} could match. ${
+      u.local ? `Once you choose one, a model on this Mac can read ${them}.` : `With an API key, ${esc(aiName())} can read ${them} (${cost}).`}`;
+    button = `<button class="btn" data-unid="key">${u.local ? "Choose a model…" : "Add a key…"}</button>`;
   }
   if (!u.watching && button && !button.includes(`"key"`)) button = `Run <code>refs process --all</code> to identify ${them}.`;
   const hidden = u.matching - u.items.length;

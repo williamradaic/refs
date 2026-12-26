@@ -17,7 +17,8 @@ export let watchStatus = null;    // the last /api/changes answer (null: refs is
 let aiInUse = null;               // the AI service in use: {name, company, model, per_pdf} (providers.py)
 export const aiName = () => aiInUse?.name ?? "the AI";
 export const aiPerPdf = () => aiInUse?.per_pdf ?? 0.001;
-export const aiCost = () => (aiPerPdf() < 0.0001 ? "under $0.0001" : `about $${Number(aiPerPdf().toPrecision(1))}`);
+export const aiFree = () => Boolean(aiInUse?.local);        // it runs on this Mac
+export const aiCost = () => (aiFree() ? "free" : aiPerPdf() < 0.0001 ? "under $0.0001" : `about $${Number(aiPerPdf().toPrecision(1))}`);
 
 // --- how far it is -------------------------------------------------------------------
 
@@ -159,7 +160,7 @@ const explained = () => [...document.querySelectorAll(".blocked")].some((box) =>
 function drawNotice(s) {
   const { held, openalex } = s;
   if (held && later !== held.pdfs) {
-    const cost = held.dollars < 0.01 ? "under $0.01" : `about $${held.dollars.toFixed(2)}`;
+    const cost = aiFree() ? "free, but it can keep this Mac busy for hours" : held.dollars < 0.01 ? "under $0.01" : `about $${held.dollars.toFixed(2)}`;
     notice(`${count(held.pdfs, "new PDF")} to read, ${cost}.`, { actions: [
       { label: "Read them", run: async () => {
         const answer = await post("/api/read/approve").catch(() => ({ detail: NOT_ANSWERING }));

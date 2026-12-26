@@ -231,7 +231,7 @@ def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dic
         outcome.cached = True
     else:
         # (One question costs less than reading a PDF: a guess on the safe side.)
-        if spent_this_month(conn) + choice.per_pdf > cfg.ask_monthly_cap:
+        if choice.per_pdf and spent_this_month(conn) + choice.per_pdf > cfg.ask_monthly_cap:
             outcome.message = (f"not asking {name}: this month's cap of ${cfg.ask_monthly_cap:.2f} "
                                "is reached (ask_monthly_cap in config.toml)")
             return outcome
@@ -239,7 +239,8 @@ def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dic
             try:
                 api = llm.client(cfg)
             except SystemExit:
-                outcome.message = f"not asking {name}: no API key (run `refs setup-key`)"
+                outcome.message = ("not asking the AI: no model chosen (settings, AI service)" if choice.provider.local
+                                   else f"not asking {name}: no API key (run `refs setup-key`)")
                 return outcome
         _, Ranking = _ranking_models()
         prompt = (f"<description>{text}</description>\n\n<candidates>\n"
@@ -271,7 +272,7 @@ def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dic
         if (item := by_id.get(item_id)) is not None and item_id not in seen:
             seen.add(item_id)
             results.append({**item, "why": why})
-    spent = "earlier answer, free" if outcome.cached else f"${outcome.cost:.4f}"
+    spent = "earlier answer, free" if outcome.cached else "free" if choice.provider.local else f"${outcome.cost:.4f}"
     if results:
         results += [i for i in local if i.get("match") == "text" and (i["work_id"] or i["hash"]) not in seen]
         outcome.asked, outcome.results = True, results

@@ -77,6 +77,7 @@ linked by that commit, and taken out in the next.
 | `appendices.py` | online appendices: recognising one, finding its paper, attaching and detaching by hand |
 | `ingest.py`, `watch.py` | read new PDFs; follow the folders (FSEvents) |
 | `providers.py` | the AI services: default models, prices, the shared chat completions client, checking keys |
+| `local.py` | models on this Mac: finding LM Studio, Ollama or another server, and asking its models |
 | `subjects.py` | the fields and methods papers are tagged with: ready-made lists by subject, economics first |
 | `compare.py` | `refs compare`: effort levels and models scored against registry records |
 | `notices.py` | retractions and corrections: the weekly check with Crossref (50 DOIs a request, in the watching process), `notices.json`, what you marked as seen |

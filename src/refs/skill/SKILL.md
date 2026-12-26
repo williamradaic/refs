@@ -67,7 +67,7 @@ quotes to find them exactly as they stand: `refs find '"selective labels"' --jso
 
 `refs find --json` never calls a model. When a description finds nothing
 convincing, `refs ask <description> --json` has a small AI model rank a shortlist
-of about 40 local candidates (about $0.0005 a question, on the user's API key;
+of about 40 local candidates (about $0.0005 a question, on the user's API key, or free with a model on this Mac;
 answers are cached and capped each month). Its results carry a `why` field; an
 empty list means nothing in the library fits. Use it sparingly, after `find`.
 

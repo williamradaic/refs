@@ -40,7 +40,7 @@ class Ingested:
     skipped: str | None = None   # why it was left for later, if it was
     processed_now: bool = False  # True if the pipeline ran (as opposed to a cached read)
     looked_up: bool = False      # no API key: only its printed identifiers were tried, in vain
-    put_off: bool = False        # a registry could not be asked: worth another try soon
+    put_off: bool = False        # a registry or the local model could not be asked: worth another try soon
     issues: list[str] = field(default_factory=list)
 
 
@@ -134,6 +134,13 @@ def reader(cfg: Config):
         return None
 
 
+def with_ai(cfg: Config) -> str:
+    """Who could read a PDF that printed nothing to go by, to start a sentence's end."""
+    name = providers.of(cfg).provider.name
+    return f"once you choose one in the settings, {name}" if cfg.ai_provider == providers.LOCAL \
+        else f"with an API key, {name}"
+
+
 def looked_up(conn: sqlite3.Connection) -> dict[str, str]:
     """PDFs whose printed identifiers led nowhere (hash -> why). Without a key,
     another try would end the same way, so automatic passes leave them out."""
@@ -162,7 +169,7 @@ def _identify(cfg: Config, conn: sqlite3.Connection, item: Ingested,
         item.looked_up = True
         # A PDF that cannot be opened is no better off with a key.
         item.skipped = why if why.startswith(pipeline.CANNOT_OPEN) else \
-            f"{why}; with an API key, {providers.of(cfg).provider.name} can read it"
+            f"{why}; {with_ai(cfg)} can read it"
         conn.execute("INSERT OR REPLACE INTO lookups VALUES (?, ?, ?)",
                      (item.file_hash, datetime.now(timezone.utc).isoformat(timespec="seconds"), why))
     else:
@@ -252,6 +259,10 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
                 no_key = True
         if api is None and not confidential:
             _identify(cfg, conn, item, hint_ids)
+            _tell(on_result, item)
+            continue
+        if not confidential and (why := llm_mod.not_ready(api, providers.of(cfg))):
+            item.skipped, item.put_off = f"{why}; it will be tried again", True
             _tell(on_result, item)
             continue
         if budget_left is not None and not confidential and spent + budget.per_pdf(cfg) > budget_left:
@@ -429,6 +440,9 @@ def reread(cfg: Config, conn: sqlite3.Connection,
                 failed.append((rel, item.skipped))
             else:
                 done.append((rel, item.read["status"], item.issues))
+            continue
+        if not confidential and (why := llm.not_ready(api, providers.of(cfg))):
+            failed.append((rel, why))            # what was read before stays
             continue
         try:
             read = pipeline.process_file(cfg, api, file_hash, rel, topics, previous=None, refresh=True)

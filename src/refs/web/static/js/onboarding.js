@@ -4,7 +4,7 @@
 
 import { blockedHtml } from "./access.js";
 import { longRead, span, stageName, stageNumbers } from "./activity.js";
-import { $, aiNote, esc, get, post } from "./api.js";
+import { $, aiNote, esc, get, localHelp, localModels, localState, modelOptions, post } from "./api.js";
 import { APP } from "./brand.js";
 import { button } from "./forms.js";
 import { helper } from "./helper.js";
@@ -22,7 +22,7 @@ const ob = {
   folders: new Set(),               // the other folders ticked in the tree, and
   elsewhere: new Map(),             // the ones added from anywhere: path → its survey
   exclude: new Set(), noLlm: new Set(), suggested: new Set(),
-  notes: null, ai: null, subject: null, key: "", read: "library", readChosen: false,
+  notes: null, ai: null, local: null, localModel: "", subject: null, key: "", read: "library", readChosen: false,
   saving: false, error: null, startedPass: null, counted: null,
   from: "none", list: null,         // what you use today: "zotero", "list" (then { name, text }) or "none"
   zotero: { folder: "", found: null, error: "", copy: true },
@@ -39,7 +39,7 @@ const questions = () => STEPS.slice(1, -1).filter((name) => !skipped(name));
 
 // The AI service chosen here (saved with everything else at the end).
 const service = () => ob.info.ai_services.find((s) => s.provider === (ob.ai ?? ob.info.ai));
-const hasKey = () => service().key !== "missing";
+const hasKey = () => (service().local ? Boolean(ob.localModel) : service().key !== "missing");
 // The subject whose fields and methods papers are tagged with (null: lists of your own).
 const subject = () => ob.subject ?? ob.info.subject;
 
@@ -66,7 +66,7 @@ const bringing = () => Boolean(ob.from === "zotero" && ob.zotero.found);
 const zoteroPdfs = () => (bringing() && ob.zotero.copy ? ob.zotero.found.pdfs : 0);
 const toRead = () => pdfs() + zoteroPdfs();
 // What to read, unless you chose: everything when it is free or cheap.
-const readDefault = () => (!hasKey() || toRead() * service().per_pdf <= 5 ? "all" : "library");
+const readDefault = () => (service().local && hasKey() ? "library" : !hasKey() || toRead() * service().per_pdf <= 5 ? "all" : "library");
 
 // Where notes go unless you chose: your Obsidian vault, or a folder in the library.
 const plainNotes = () => `${ob.library.replace(/\/+$/, "")}/${ob.info.notes_name}`;
@@ -219,22 +219,26 @@ const SCREENS = {
     const { info } = ob, ai = service(), n = toRead(), cost = n * ai.per_pdf, paid = hasKey();
     const minutes = count(Math.max(1, Math.round((n * 4) / 60)), "minute");
     const read = (value, label, note = "") => option("radio", `name="read" value="${value}"`, ob.read === value, label, note);
+    const local = ai.local && localState(ob.local);
     const where = { set: "Found in the macOS Keychain.", environment: `Taken from ${esc(ai.key_env)}.` }[ai.key];
     return {
       title: `How should ${APP} identify papers?`, next: ob.saving ? "Saving …" : "Finish setup", ready: !ob.saving,
-      body: dim(`With an API key, an AI service reads the first three pages of each PDF, and writes a short summary and tags. Without one, ${APP} identifies only PDFs that print a DOI, arXiv or NBER number, for free.`)
+      body: dim(`With an API key, an AI service reads the first three pages of each PDF, and writes a short summary and tags. A model on this Mac can do it too. Without either, ${APP} identifies only PDFs that print a DOI, arXiv or NBER number, for free.`)
         + `<div class="pair"><label class="stack"><span>Service</span><select class="field" name="ai">${info.ai_services.map((a) =>
             `<option value="${esc(a.provider)}"${a === ai ? " selected" : ""}>${esc(a.label)}</option>`).join("")}</select>
-            <span class="dim">${esc(ai.model)}, about $${Number(ai.per_pdf.toPrecision(1))} a PDF</span></label>
+            <span class="dim">${ai.local ? "Free, with no key" : `${esc(ai.model)}, about $${Number(ai.per_pdf.toPrecision(1))} a PDF`}</span></label>
           <label class="stack"><span>Subject</span><select class="field" name="subject">${subject() ? "" : `<option value="" selected>Your own lists</option>`}${
             info.subjects.map((s) => `<option${s.name === subject() ? " selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
             <span class="dim">Sets the fields and methods in the tags</span></label></div>${aiNote(ai.provider)}`
-        + (where ? `<div class="stack"><span>API key</span><p class="ok">${where}</p></div>`
+        + (local ? `<div class="stack"><label for="ob-model">Model</label><div class="inline"><select class="field" id="ob-model" name="local-model"${local.ready ? "" : " disabled"}>${
+            local.ready ? modelOptions(ob.local.models, ob.localModel) : `<option>None yet</option>`}</select>${act("Look again", "data-local")}</div>
+            <span class="${local.missing ? "warn" : "dim"}" role="status">${esc(local.text)}</span>${local.missing ? `<span class="dim">${localHelp}</span>` : ""}</div>`
+          : where ? `<div class="stack"><span>API key</span><p class="ok">${where}</p></div>`
           : `<div class="stack"><label for="ob-key">API key, optional</label><div class="inline"><input class="field" id="ob-key" name="key" type="password" value="${esc(ob.key)}"
               placeholder="${ai.key_prefix ? `${esc(ai.key_prefix)}…` : "Paste the key"}" autocomplete="off" spellcheck="false">${act("Check and save", "data-key")}</div>
             <span class="dim">Kept in the macOS Keychain. <a class="link" href="${esc(ai.key_page)}" target="_blank" rel="noreferrer">Get a key</a></span></div>`)
         + `<div class="stack"><span>Read</span>${options([
-          read("all", n ? `${n === 1 ? "The one PDF" : `${zoteroPdfs() ? "Up to" : "All"} ${number(n)} PDFs`} now` : "Every PDF in my library", paid && n ? `${dollars(cost)}, ${minutes}` : "free"),
+          read("all", n ? `${n === 1 ? "The one PDF" : `${zoteroPdfs() ? "Up to" : "All"} ${number(n)} PDFs`} now` : "Every PDF in my library", paid && n ? (ai.local ? "free, but can take hours" : `${dollars(cost)}, ${minutes}`) : "free"),
           read("library", "Only papers I add from now on"), read("none", "Nothing for now")])}</div>`
         + (paid && ob.read === "all" && cost > info.read_cap ? `<p class="warn">That is above the monthly limit of $${info.read_cap}. Raise it in settings to read them all.</p>` : "")
         + (ob.error ? `<p class="bad" role="alert">${esc(sentence(ob.error))}</p>` : ""),
@@ -290,7 +294,7 @@ function outcome(s) {
   const { all = 0, unprocessed = 0 } = library ?? {}, done = all ? `${count(all, "paper")} ${s.zotero?.state === "done" ? "in your library" : "identified"}. ` : "";
   if (unprocessed) {
     const one = unprocessed === 1;
-    const why = s.held ? `${one ? "It waits" : "They wait"} for your OK, because reading ${one ? "it" : "them"} costs about $${s.held.dollars.toFixed(2)}.`
+    const why = s.held ? `${one ? "It waits" : "They wait"} for your OK, because reading ${one ? "it" : "them"} ${service().local ? "can keep this Mac busy for hours" : `costs about $${s.held.dollars.toFixed(2)}`}.`
       : ob.read !== "all" ? "You chose not to read them now."
       : put?.put_off ? `${put.put_off === unprocessed ? "" : `${number(put.put_off)} of them were put off. `}${sentence(put.why)}.`
       : s.reader === "identifiers" ? `${one ? "It prints" : "They print"} no DOI, arXiv or NBER number that ${APP} could match. With an API key, an AI service can read ${one ? "it" : "them"}.`
@@ -390,6 +394,16 @@ async function follow() {
   }
 }
 
+// The models on this Mac, asked for when that is the service chosen.
+async function findLocal() {
+  ob.local = null; draw();
+  const found = await localModels();
+  ob.local = found;
+  if (!found.models?.some((m) => m.name === ob.localModel)) ob.localModel = found.models?.[0]?.name ?? "";
+  if (!ob.readChosen) ob.read = readDefault();
+  draw();
+}
+
 // Returns whether the key in the field works and is kept.
 async function saveKey() {
   const ai = service();
@@ -410,6 +424,7 @@ async function finish() {
   const changes = {
     library: ob.library, other_folders: [...ob.folders, ...ob.elsewhere.keys()], exclude_paths: [...ob.exclude], no_llm: [...ob.noLlm],
     notes_folder: notesAt(), auto_process: ob.read, ai_provider: service().provider,
+    ...(service().local ? { ai_model: ob.localModel } : {}),
   };
   const lists = ob.info.subjects.find((s) => s.name === ob.subject);
   if (lists && lists.name !== ob.info.subject) Object.assign(changes, { fields: lists.fields, methods: lists.methods });
@@ -492,6 +507,7 @@ async function onClick(event) {
   const { choose: kind, fold, zotero, access } = el.dataset;
   if ("back" in el.dataset) { do ob.step -= 1; while (skipped(stepName())); draw(); }
   else if ("recount" in el.dataset) await countPdfs();
+  else if ("local" in el.dataset) await findLocal();
   else if ("key" in el.dataset) { if (ob.key.trim()) await saveKey(); else $("ob-key").focus(); }
   else if (kind) await choose(kind);
   else if (fold) { if (!ob.open.delete(fold)) ob.open.add(fold); draw(); }
@@ -520,8 +536,9 @@ function onChange({ target: el }) {
   else if (el.name === "ai") {
     ob.ai = el.value; ob.key = "";
     if (!ob.readChosen) ob.read = readDefault();
-    draw();
-  } else if (el.dataset.folder) {
+    if (service().local) findLocal(); else draw();
+  } else if (el.name === "local-model") ob.localModel = el.value;
+  else if (el.dataset.folder) {
     const path = el.dataset.folder;
     if (el.checked) {
       for (const f of [...ob.folders]) if (under(f, [path])) ob.folders.delete(f);

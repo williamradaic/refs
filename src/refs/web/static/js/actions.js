@@ -10,7 +10,7 @@ import { askReread } from "./questions.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { undoableChange } from "./undo.js";
-import { aiName, aiPerPdf } from "./activity.js";
+import { aiFree, aiName, aiPerPdf } from "./activity.js";
 import { filterCollectionItems } from "./workspace.js";
 
 // --- actions (shared by keys and buttons) -------------------------------------------
@@ -24,7 +24,7 @@ export function identify(path) {
 export async function rereadPdfs({ workIds = [], paths = [], hasOverrides = false, label, keepId = null, skipped = 0 }) {
   const total = workIds.length + paths.length;
   if (!total) { say("None of the selected papers has a PDF."); return; }
-  const answer = await askReread({ total, edited: hasOverrides, skipped, dollars: total * 2 * aiPerPdf(), reader: aiName() });
+  const answer = await askReread({ total, edited: hasOverrides, skipped, dollars: total * 2 * aiPerPdf(), reader: aiName(), free: aiFree() });
   if (!answer) return;
   const what = label || (total === 1 ? "PDF" : `${total} PDFs`);
   say(`Reading ${what} again …`, 0);
