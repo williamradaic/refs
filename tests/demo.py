@@ -215,7 +215,7 @@ if not SETUP:
         v = c.get(f"/api/work/{k}").json()["note"]["version"]
         c.post(f"/api/work/{k}/note", json={"version": v, "body": "Compare their selective-labels problem with the default setting in our project. Section on omitted payoffs to reread.\n"}, headers=hdr)
         c.post(f"/api/work/{k}/tags", json={"add_user": ["machine-learning"]}, headers=hdr)
-if not EMPTY:
+if not (EMPTY or SETUP):
     fulltext.refresh(cfg, conn)
 from refs.web.app import create_app
 print(f"http://127.0.0.1:{PORT}/", flush=True)
