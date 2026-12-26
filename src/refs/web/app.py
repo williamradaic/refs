@@ -664,7 +664,7 @@ def create_app(watch: bool = False) -> FastAPI:
                 # (listed under projects instead).
                 "contexts": [{"key": key, "count": len(ids), "area": areas.get(key), "collection": stands_for(key)}
                              for key, ids in sorted(contexts.items())],
-                "collections": collection.listing(cfg, conn, all_works),
+                "collections": listed(conn, all_works),
                 "fields": sorted(fields.items(), key=lambda kv: -kv[1])[:12],
                 # The quick-add folder's name, for the page's hints ("save it into …").
                 "dump": cfg.dump,
@@ -867,9 +867,12 @@ def create_app(watch: bool = False) -> FastAPI:
     def collections_list() -> dict:
         """Every collection, for the picker and the sidebar."""
         with db() as conn:
-            rows = collection.listing(cfg, conn)
+            return {"collections": listed(conn)}
+
+    def listed(conn, all_works: dict | None = None) -> list[dict]:
+        """collection.listing, and why a project's .bib file is not up to date (`bib_problem`)."""
         wrong = livebib.problems(cfg)
-        return {"collections": [row | {"bib_problem": wrong.get(row["name"])} for row in rows]}
+        return [row | {"bib_problem": wrong.get(row["name"])} for row in collection.listing(cfg, conn, all_works)]
 
     @app.post("/api/collections/change")
     def collections_change(work_ids: list[str] = Body(embed=True), name: str = Body(embed=True),
