@@ -16,12 +16,13 @@ const HOME = process.env.REFS_DESKTOP_URL || server.HOME;
 app.setPath("userData", process.env.REFS_DESKTOP_DATA || path.join(app.getPath("appData"), "refs-desktop"));
 
 // On a Mac the page's top bar is the title bar: it leaves room for the three window
-// buttons, and the window is dragged by it.
+// buttons and some to drag the window by, between the menus and the search box.
 const MAC_BAR = `
   body > header { -webkit-app-region: drag; }
   body > header :is(a, button, input, label), dialog, .pop { -webkit-app-region: no-drag; }
   html:not([data-fullscreen]) body > header { padding-left: 76px; }
   html:not([data-fullscreen]) .brandbox { width: calc(var(--side-w, 200px) - 68px); }
+  html[data-window="wide"] .searchbox { margin-left: 56px; }
 `;
 
 let win = null;                          // the main window
@@ -108,6 +109,7 @@ async function openMain() {
 function menu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(MAC ? [{ role: "appMenu" }] : []),
+    { role: "fileMenu" },                // on a Mac, Close with ⌘W, which the Window menu there lacks
     { role: "editMenu" },
     { label: "View", submenu: [
       { role: "reload" }, { type: "separator" },
