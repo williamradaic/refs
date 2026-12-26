@@ -168,13 +168,14 @@ def save(cfg: Config, registry: dict[str, dict]) -> None:
 
 @_in_turn
 def register(cfg: Config, name: str, *, folder: str | None = None, shared: bool | None = None, bib_file: str | None = None,
-             order: int | None = None, label: str | None = None,
+             bib_live: bool | None = None, order: int | None = None, label: str | None = None,
              icon: str | None = None, color: str | None = None,
              registry: dict[str, dict] | None = None) -> dict:
     """Add a collection to the registry, or update the details given for one.
 
     Returns its entry. A detail left as None stays as it was. `folder` is
-    relative to the library (Dropbox) root. `order` and `label` place a part
+    relative to the library (Dropbox) root. `bib_live`: keep
+    that .bib file up to date (livebib.py). `order` and `label` place a part
     in its project's reading list (3, "Demand estimation II"); for a project,
     `order` is its place in the sidebar. `icon` and `color` are looks.py's names; "" goes back to the
     default (for a part, what its project has). `registry` lets a caller register several and save once.
@@ -198,6 +199,10 @@ def register(cfg: Config, name: str, *, folder: str | None = None, shared: bool 
         entry["shared"] = bool(shared)
     if bib_file is not None:
         entry["bib_file"] = bib_file or None
+    if bib_live is not None:
+        entry["bib_live"] = bool(bib_live)
+    if not entry.get("bib_file") or not entry.get("bib_live"):
+        entry.pop("bib_live", None)
     if order is not None:
         entry["order"] = order
     if label is not None:
@@ -578,6 +583,7 @@ def listing(cfg: Config, conn: sqlite3.Connection, all_works: dict | None = None
             "folder": entry.get("folder"),
             "shared": bool(entry.get("shared")),
             "bib_file": entry.get("bib_file"),
+            "bib_live": bool(entry.get("bib_live")),
             "order": entry.get("order"),
             "label": entry.get("label"),
             "registered": name in registry,

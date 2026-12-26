@@ -3,6 +3,7 @@
 
 import { esc, get, post, say } from "./api.js";
 import { APP } from "./brand.js";
+import { keptBib } from "./cite.js";
 import { openDialog } from "./dialog.js";
 import { search } from "./list.js";
 import { showCollection } from "./menus.js";
@@ -54,7 +55,12 @@ export async function openProject({ name = "", edit = false } = {}) {
       <label class="check"><input type="checkbox" name="shared"${old?.shared ? " checked" : ""}> <span>The folder is shared with coauthors</span></label>
     </div>
     ${field("bib_file", ".bib file, optional", { value: old?.bib_file, hint: `~/research/${example}/refs.bib`, choose: "bib",
-      help: `${APP} learns your citation keys there. It adds to it only when you ask.` })}
+      help: `${APP} learns your citation keys there.` })}
+    <div data-with-bib${old?.bib_file ? "" : " hidden"}>
+      <label class="check"><input type="checkbox" name="bib_live"${old?.bib_live ? " checked" : ""} aria-describedby="ph-bib_live"> <span>Keep it up to date</span></label>
+      <p class="small dim" id="ph-bib_live">New papers are added, and entries ${APP} wrote follow their record. What you wrote or edited is never changed.</p>
+      ${old?.bib_problem ? `<p class="small bad">${esc(sentence(old.bib_problem))}</p>` : ""}
+    </div>
     <p class="bad" role="alert" data-bad hidden></p>`;
 
   return new Promise((done) => {
@@ -85,6 +91,7 @@ export async function openProject({ name = "", edit = false } = {}) {
     root.addEventListener("input", (event) => {
       bad("");
       if (event.target.name === "name") { clearTimeout(wait); wait = setTimeout(suggest, 150); }
+      if (event.target.name === "bib_file") root.querySelector("[data-with-bib]").hidden = !event.target.value.trim();
       if (event.target.name === "folder") root.querySelector("[data-with-folder]").hidden = !event.target.value.trim();
     });
     root.addEventListener("click", async (event) => {
@@ -125,6 +132,7 @@ export async function openProject({ name = "", edit = false } = {}) {
       const folder = value("folder");
       const body = { name: edit ? name : called,
         folder: edit ? folder : folder || null, bib_file: value("bib_file"),
+        bib_live: Boolean(value("bib_file")) && $f("bib_live").checked,
         make_folder: Boolean(folder) && $f("make_folder").checked, shared: Boolean(folder) && $f("shared").checked };
       Object.assign(body, picked);
       const answer = await post("/api/collections/new", body);
@@ -137,7 +145,9 @@ export async function openProject({ name = "", edit = false } = {}) {
         foldsFollow(name, saved);
       }
       const unwatched = answer.entry.folder && !answer.watched ? ` ${APP} does not watch its folder.` : "";
-      say(`${edit ? "Saved" : "Made"} ${saved}.${unwatched}`, 8000);
+      const kept = answer.bib && (answer.bib.problem || answer.bib.added.length || answer.bib.updated.length || answer.bib.clashes.length)
+        ? ` ${keptBib(answer.bib, answer.entry.bib_file)}` : "";
+      say(`${edit ? "Saved" : "Made"} ${saved}.${unwatched}${kept}`, 8000);
       state.collectionList = null;
       const here = state.collection;               // is this one, or a part of it, in the list now?
       if (edit && here && (here === name || here.startsWith(name + "/"))) state.collection = saved + here.slice(name.length);

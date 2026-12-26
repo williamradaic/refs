@@ -142,6 +142,7 @@ Combine free text with structured filters: `#project` (or `project:`), `area:`, 
 - **Finished citations**: press `c` to copy a reference in APA, Chicago or AER style, italics included, and paste it into Word, Google Docs or an email. It works on a selection or a whole project too (as an alphabetical list), and as `refs cite blp --style aer`. The style it copies is set in *Settings → Notes and citations*. Titles are put into the style's capitals by rule, so give an unusual name a look.
 - **Project `.bib` awareness**: Point `refs` at your project `.bib` files (read-only, per project or in settings) and it learns the citation keys those projects already use — so `refs find o2006optimal` finds `odonoghue2006optimal`, and pressing `y` inside a project copies that project's key.
 - **Duplicate-free append**: `refs bib '#bets' --append` (or *Export → Append to .bib* in a project) appends entries to a `.bib` file while skipping any paper already present under *any* key (matched by key, DOI, or title).
+- **Project `.bib` files that stay up to date**: turn on *Keep it up to date* for a project's `.bib` (in its details, or in *Export*), wherever the file is: a git repository, an Overleaf clone, Dropbox. New papers in the project are added at the end, and an entry `refs` wrote follows its paper's record (a preprint that was published, a corrected year), always under the same key. Entries you wrote or edited are never changed, a paper taken out of the project keeps its entry, and `refs` never commits or pushes.
 - **RIS in and out**: The batch importer also reads RIS files, the format journal sites, databases and other reference managers export, by the same rules as `.bib` files. *Save RIS file…* in the menu of a paper (under *Copy as*), a selection or a collection (or `refs ris '#bets' --out bets.ris`; `--library` for everything) makes one for EndNote, Mendeley or Zotero. It holds references only, not PDFs, notes or tags.
 - **Live `library.bib`**: Continuously maintained in `.refs/library.bib` with relative `file` paths and `keywords` for JabRef and Zotero portability.
 
@@ -322,6 +323,7 @@ refs bib blp                               # print BibTeX (or `refs bib '#bets'`
 refs cite blp --style aer                  # a finished reference (apa, chicago or aer)
 refs bib '#bets' --append                  # append to the project's .bib (deduplicated)
 refs ris '#bets' --out bets.ris            # an RIS file for EndNote, Mendeley or Zotero
+refs project new bets --bib ~/research/bets/refs.bib --update-bib   # keep it up to date from now on
 refs bib --library                         # regenerate .refs/library.bib now
 refs rename in:dump                        # propose tidy names (--apply to rename; --undo N to revert)
 refs dupes                                 # the same file stored twice

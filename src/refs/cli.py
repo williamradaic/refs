@@ -489,7 +489,7 @@ def _after_collect(cfg, conn, work_ids: list[str], name: str, adding: bool, chan
 def _new_collection(cfg, args: argparse.Namespace) -> int:
     """`refs project new`: register a project, and
     with --make-folder create its folder."""
-    from . import collection, organize
+    from . import collection, livebib, organize
 
     try:
         name = collection.clean_name(args.name)
@@ -505,7 +505,10 @@ def _new_collection(cfg, args: argparse.Namespace) -> int:
               file=sys.stderr)
         return 2
     try:
-        existed = name in collection.load(cfg)
+        old = collection.load(cfg).get(name)
+        existed = old is not None
+        if args.update_bib:
+            livebib.check(cfg, collection.bib_path(cfg, {"bib_file": args.bib or (old or {}).get("bib_file")}))
         if args.make_folder:
             # Inside the watched folders, never a managed one; made first, so a
             # refused folder saves nothing.
@@ -514,8 +517,9 @@ def _new_collection(cfg, args: argparse.Namespace) -> int:
             collection.settle_looks(cfg, conn)
         entry = collection.register(cfg, name, folder=folder,
                                     shared=True if args.shared else None, bib_file=args.bib,
+                                    bib_live=args.update_bib,
                                     icon=args.icon, color=args.color)
-    except (collection.Invalid, organize.Refused) as error:
+    except (collection.Invalid, livebib.CannotWrite, organize.Refused) as error:
         print(f"refs: {error}.", file=sys.stderr)
         return 2
     print(f"{'Updated' if existed else 'New'} project {name}")
@@ -524,7 +528,15 @@ def _new_collection(cfg, args: argparse.Namespace) -> int:
         print(f"  folder  {entry['folder']}{made}" + ("  · shared with coauthors" if entry["shared"] else ""))
         if not cfg.is_watched(entry["folder"]):
             print("  (refs does not watch this folder: it is outside the watched folders)")
-    if entry["bib_file"]:
+    if entry.get("bib_live"):
+        try:
+            with closing(index.connect(cfg)) as conn:
+                done = livebib.update(cfg, conn, name)
+            print(f"  bib     {entry['bib_file']}  (kept up to date: {len(done['added'])} added, "
+                  f"{len(done['updated'])} updated)")
+        except (livebib.CannotWrite, OSError) as error:
+            print(f"  bib     {entry['bib_file']}  (not updated: {error})")
+    elif entry["bib_file"]:
         print(f"  bib     {entry['bib_file']}  (`refs bib '#{name}' --append` adds to it)")
     print(f"Add papers with `refs project add {name} <search>`, or on the page.")
     return 0
@@ -1616,6 +1628,8 @@ def _project_arguments(p: argparse.ArgumentParser) -> None:
                    help="create the folder")
     p.add_argument("--shared", action="store_true", help="the folder is shared with coauthors")
     p.add_argument("--bib", help="the project's .bib file (~/... on this Mac, or inside Dropbox)")
+    p.add_argument("--update-bib", action=argparse.BooleanOptionalAction, default=None,
+                   help="keep that .bib file up to date: new papers are added, and entries refs wrote follow their record")
     p.add_argument("--icon", help="its icon on the page, e.g. house, coins, scales")
     p.add_argument("--color", help="its color, e.g. teal, teal-light or teal-dark")
     p.set_defaults(run=_collection_entry)

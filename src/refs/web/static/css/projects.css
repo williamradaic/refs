@@ -107,8 +107,8 @@
 .dialog .small { margin: 0; font-size: 12px; line-height: 16px; text-wrap: pretty; }
 .dialog [data-bad] { color: var(--bad); }
 .lookbutton { display: grid; place-items: center; flex: none; box-sizing: border-box; width: 28px; height: 28px; padding: 0; }
-[data-with-folder] { display: grid; margin: -4px 0; }
-[data-with-folder][hidden] { display: none; }
+[data-with-folder], [data-with-bib] { display: grid; margin: -4px 0; }
+[data-with-folder][hidden], [data-with-bib][hidden] { display: none; }
 
 /* --- which ones the sidebar shows --------------------------------------------------------------- */
 

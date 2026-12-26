@@ -33,7 +33,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, cite, collection, config, downloads, extract, folderimport,
-                highlights, inbox, index, ingest, keys, library, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
+                highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
                 ris, safety, settings, shared, storage, subjects, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
@@ -867,7 +867,9 @@ def create_app(watch: bool = False) -> FastAPI:
     def collections_list() -> dict:
         """Every collection, for the picker and the sidebar."""
         with db() as conn:
-            return {"collections": collection.listing(cfg, conn)}
+            rows = collection.listing(cfg, conn)
+        wrong = livebib.problems(cfg)
+        return {"collections": [row | {"bib_problem": wrong.get(row["name"])} for row in rows]}
 
     @app.post("/api/collections/change")
     def collections_change(work_ids: list[str] = Body(embed=True), name: str = Body(embed=True),
@@ -952,6 +954,7 @@ def create_app(watch: bool = False) -> FastAPI:
                         folder: str | None = Body(default=None, embed=True),
                         shared: bool = Body(default=False, embed=True),
                         bib_file: str | None = Body(default=None, embed=True),
+                        bib_live: bool | None = Body(default=None, embed=True),
                         make_folder: bool = Body(default=False, embed=True),
                         icon: str | None = Body(default=None, embed=True),
                         color: str | None = Body(default=None, embed=True),
@@ -966,6 +969,10 @@ def create_app(watch: bool = False) -> FastAPI:
             raise HTTPException(400, "say which folder to make")
         try:
             name = collection.clean_name(name)
+            old = collection.load(cfg).get(name) or {}
+            bib_file = (bib_file or "").strip()
+            if bib_live and not (old.get("bib_live") and old.get("bib_file") == bib_file):
+                livebib.check(cfg, collection.bib_path(cfg, {"bib_file": bib_file}))
             if make_folder:
                 # Only inside the
                 # watched folders, a place refs may write. Made before the
@@ -974,16 +981,42 @@ def create_app(watch: bool = False) -> FastAPI:
             with db() as conn:                 # the others keep their colors
                 collection.settle_looks(cfg, conn)
             entry = collection.register(cfg, name, folder=folder, shared=shared,
-                                        bib_file=(bib_file or "").strip(),
+                                        bib_file=bib_file, bib_live=bib_live,
                                         icon=icon, color=color)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
+        except livebib.CannotWrite as error:
+            raise HTTPException(400, str(error))
         except organize.Refused as error:
             raise refused(error)
+        kept = keep_bib(name) if entry.get("bib_live") else None
         library_changed()
         collections_moved()                    # a shared folder is watched from now on
         watched = bool(entry["folder"]) and cfg.is_watched(entry["folder"])
-        return {"name": name, "entry": entry, "watched": watched}
+        return {"name": name, "entry": entry, "watched": watched, "bib": kept}
+
+    def keep_bib(name: str) -> dict:
+        """Bring a project's .bib file up to date now: what was done, or `problem`."""
+        try:
+            with db() as conn:
+                return livebib.update(cfg, conn, name)
+        except (livebib.CannotWrite, OSError) as error:
+            return {"added": [], "updated": [], "clashes": [], "problem": str(error)}
+
+    @app.post("/api/collections/live-bib")
+    def collections_live_bib(name: str = Body(embed=True), on: bool = Body(embed=True),
+                             x_refs: str | None = Header(default=None)) -> dict:
+        """Keep a project's .bib file up to date (livebib.py), or stop. Its
+        entries stay either way."""
+        guard(x_refs)
+        try:
+            name = existing(name)
+            if on:
+                livebib.check(cfg, collection.bib_path(cfg, collection.load(cfg).get(name) or {}))
+            collection.register(cfg, name, bib_live=on)
+        except (collection.Invalid, livebib.CannotWrite) as error:
+            raise HTTPException(400, str(error))
+        return {"name": name, "on": on, "bib": keep_bib(name) if on else None}
 
     @app.get("/api/collections/default-look")
     def collections_default_look(name: str = "") -> dict:
