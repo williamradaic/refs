@@ -15,16 +15,15 @@ ROOT = Path(args[1] if len(args) > 1 else Path(tempfile.gettempdir()) / f"refs-d
 EMPTY, SETUP = "--empty" in sys.argv, "--setup" in sys.argv
 assert "refs-demo" in str(ROOT), "the folder's name must have refs-demo in it: it is emptied"
 shutil.rmtree(ROOT, ignore_errors=True)
-box = ROOT / "Dropbox"
+box = ROOT / "home/Dropbox"
 for d in ("refs-library", "Coursework", "Shared with Jane/lit"):
     (box / d).mkdir(parents=True)
 (ROOT / "home/Downloads").mkdir(parents=True)
 (ROOT / "notes").mkdir()
-os.environ.update(HOME=str(ROOT / "home"), REFS_DROPBOX_ROOT=str(box), REFS_INDEX_DB=str(ROOT / "index.db"),
+os.environ.update(HOME=str(ROOT / "home"), REFS_INDEX_DB=str(ROOT / "index.db"),
                   REFS_CONFIG=str(ROOT / "config.toml"))
 if not SETUP:
-    (ROOT / "config.toml").write_text(f'''roots = ["refs-library"]
-dump = "refs-library"
+    (ROOT / "config.toml").write_text(f'''library = "~/Dropbox/refs-library"
 notes_folder = "{ROOT / 'notes'}"
 downloads_folder = "{ROOT / 'home/Downloads'}"
 annotation_authors = ["Me", ""]
@@ -140,8 +139,7 @@ if not SETUP:
         add(cfg, "working-paper-3.pdf", "Smith", "2019", "Household Finance and the Cost of Attention", "", ["219a"], status="needs-review", n=90)
         add(cfg, "scan0012.pdf", "Bernheim, Taubinsky", "2018", "Behavioral Public Economics", "Handbook of Behavioral Economics", ["219a"], n=91)
         first = box / "refs-library" / slug("Spence", "1973", "Job Market Signaling")
-        (box / "refs-library/old").mkdir()
-        shutil.copy(first, box / "refs-library/old/spence (1).pdf")
+        shutil.copy(first, box / "refs-library/spence (1).pdf")
         (box / "refs-library/unknown-paper.pdf").write_bytes(pdfs.make(["Notes on an unnamed subject\n" + "words " * 80]))
         for name, text in {"nber_w28104.pdf": "Attention and Saving\nAda Byron\nAbstract. " + "We study saving. " * 60 + "\nReferences\nNBER Working Paper 28104",
                            "1-s2.0-S0304405X.pdf": "Credit Cards and Shrouding\nJane Doe\nAbstract. " + "We study cards. " * 60 + "\nReferences\nDOI 10.1016/j.jfineco.2020.01.001",

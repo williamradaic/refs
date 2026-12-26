@@ -19,7 +19,7 @@ def lib(tmp_path, monkeypatch):
     """Three read papers: one in a course folder, one in the quick-add folder,
     one in a project folder. Scanned, so each has a work."""
     root = tmp_path / "Dropbox"
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     (root / "papers-dump").mkdir(parents=True)
     papers = {BLP: ("Automobile Prices in Market Equilibrium", "Berry", 1995),
@@ -67,8 +67,11 @@ def test_register_keeps_what_is_not_given(lib):
     entry = collection.load(lib.cfg)["bets"]
     assert entry["shared"] and entry["folder"] == "phd/research/bets/readings/lit"
     assert entry["bib_file"] == "~/phd/research/bets/refs.bib"
+    # A folder in full is kept from the base folder if it is in there, and from your home folder if not.
+    assert collection.register(lib.cfg, "x", folder=str(lib.cfg.base / "phd/x"))["folder"] == "phd/x"
+    assert collection.register(lib.cfg, "x", folder="~/x")["folder"] == "~/x"
     with pytest.raises(collection.Invalid):
-        collection.register(lib.cfg, "x", folder="/Users/someone/x")
+        collection.register(lib.cfg, "x", folder="phd/../x")
     # The registry carries the data version, like every file refs keeps in Dropbox.
     assert json.loads(collection.registry_path(lib.cfg).read_text())["schema"] == records.SCHEMA
 

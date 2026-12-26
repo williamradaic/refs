@@ -1,17 +1,20 @@
-"""Settings: where Dropbox is, which folders to scan, and what to leave alone.
+"""Settings: where the library is, which other folders to scan, and what to leave alone.
 
 Defaults live in this file and are generic: nothing here assumes one person's
 folders. To change one, create `~/.config/refs/config.toml` and set only the
 keys you want to override, for example:
 
-    roots = ["papers", "Research", "Theory Reading Group"]
+    library = "~/Dropbox/papers-dump"
+    other_folders = ["~/Dropbox/Research", "~/projects/oil/papers"]
 
 The lists that keep files away from the app (exclude_paths, ignore_dirs,
 no_llm, no_rename) are the exception: entries in the file are added to the
 defaults, never in place of them.
 
-All folder settings are written relative to the Dropbox root (never as
-`/Users/...`), so the same settings work on another Mac or on a server.
+Inside refs a file is known by its path from the folder that holds the library
+folder (`Config.base`): "papers-dump/blp.pdf". A file outside it is "~/..." from
+your home folder, or its full path. So the records mean the same on another Mac,
+under another account name. `Config.absolute` and `Config.relative` convert.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ from __future__ import annotations
 import os
 import pwd
 import tomllib
+import unicodedata
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -38,14 +42,18 @@ def _macos_full_name() -> str:
 # --- Defaults ---------------------------------------------------------------
 
 DEFAULTS: dict = {
-    # Folders (relative to the Dropbox root) that are scanned for PDFs. None
-    # until you choose: refs never guesses which of your folders hold papers.
-    # The folders of shared collections (collections.json) are watched too.
-    "roots": [],
-    # The quick-add folder: the one place the app is allowed to rename freely.
-    "dump": "papers-dump",
-    # Where the app keeps its own record files inside Dropbox. Never scanned.
-    "state_dir": ".refs",
+    # The library folder: where the papers you add go, and the one place refs
+    # renames files freely. "" until you choose it: refs never guesses.
+    "library": "",
+    # Folders anywhere on this Mac that are scanned for PDFs too, where they
+    # are. The folders of shared projects (collections.json) are as well.
+    "other_folders": [],
+    # Rarely needed: the folder that paths without "~" or "/" in front start
+    # from, here and in refs' records. "" = the folder that holds the library folder.
+    "base_folder": "",
+    # Where refs keeps its own record files. Never scanned. "" = ".refs" in the
+    # library folder.
+    "state_dir": "",
     # Folders left out entirely, e.g. visa, immigration and insurance paperwork:
     # not references, and they must never reach an index or an LLM. Single
     # files can be listed too (say, a transcript inside a course folder).
@@ -53,7 +61,7 @@ DEFAULTS: dict = {
     # Folder names skipped everywhere (compared case-insensitively). Figure
     # folders hold plots, not documents; `_versions` holds old synced copies.
     "ignore_dirs": [
-        ".git", ".claude", ".venv", "node_modules", "__pycache__",
+        ".git", ".refs", ".claude", ".venv", "node_modules", "__pycache__",
         "_versions", "fig", "figs", "figures",
     ],
     # Path prefixes whose contents are never sent to an LLM (confidential).
@@ -62,13 +70,15 @@ DEFAULTS: dict = {
     # tools; Overleaf's Dropbox sync is the common one).
     "no_rename": ["overleaf"],
     # What the folder watcher (part of `refs serve`) reads when a new PDF
-    # appears: "all" = new PDFs anywhere under the roots (about $0.001 each),
-    # "dump" = only those saved into the dump, "none" = keep the index current
-    # but leave reading to `refs process`. Renaming happens only in the dump.
+    # appears: "all" = new PDFs in every watched folder (about $0.001 each),
+    # "library" = only those saved into the library folder, "none" = keep the
+    # index current but leave reading to `refs process`. Only files in the
+    # library folder are renamed.
     "auto_process": "all",
     # Project .bib files whose citation keys refs learns (bibkeys.py), so a
     # paper cited as `BLP95` in a project is found by that key too. Read only.
-    # "~/..." or "/..." = a path on this Mac; anything else = inside Dropbox.
+    # "~/..." or "/..." = a path on this Mac; anything else starts from
+    # `base_folder`.
     # `**` = any depth. List only files with your own keys.
     "bib_files": [],
     # Optional. Crossref and OpenAlex allow more requests per second to clients
@@ -144,24 +154,26 @@ PAGE_ONLY = ("theme", "mode", "helper", "cite_style")
 PROTECTIVE = ("exclude_paths", "ignore_dirs", "no_llm", "no_rename")
 
 
-# In `roots`: the library folder itself, with everything in it. For PDFs that sit
-# loose in one folder.
+# As a watched folder: the base folder itself, with everything in it.
 WHOLE = "."
+# The library folder offered to someone who has none.
+LIBRARY_NAME = "papers-dump"
 
 
 @dataclass(frozen=True)
 class Config:
     """Resolved settings for one run of the program."""
 
-    dropbox_root: Path          # absolute, symlinks resolved
+    base: Path                  # what stored paths start from; absolute, symlinks resolved
     index_db: Path              # local SQLite index (rebuildable cache)
-    roots: list[str] = field(default_factory=list)
+    library: str = LIBRARY_NAME          # the library folder, as a stored path
+    set_up: bool = False                 # has it been chosen?
+    other_folders: list[str] = field(default_factory=list)
     # Folders of collections shared with coauthors (collections.json), watched
-    # like roots, and the collection each belongs to. Read when the settings load.
+    # too, and the collection each belongs to. Read when the settings load.
     shared_folders: list[str] = field(default_factory=list)
     shared_collections: dict[str, str] = field(default_factory=dict)   # folder -> name
-    dump: str = "papers-dump"
-    state_dir: str = ".refs"
+    state_dir: str = f"{LIBRARY_NAME}/.refs"
     exclude_paths: list[str] = field(default_factory=list)
     ignore_dirs: frozenset[str] = frozenset()
     no_llm: list[str] = field(default_factory=list)
@@ -189,37 +201,45 @@ class Config:
     cite_style: str = "apa"
 
     def absolute(self, rel: str) -> Path:
-        """Turn a Dropbox-relative path into a real path on this machine."""
-        return self.dropbox_root / rel
+        """Turn a stored path into a real path on this machine."""
+        if rel == "~" or rel.startswith("~/"):
+            return self._home / rel[2:]
+        return self.base / rel                     # (a full path stays itself)
+
+    def relative(self, path: Path | str) -> str:
+        """The stored path of a file or folder on this machine (absolute, with
+        no links in it): from the base folder, or "~/...", or in full."""
+        return _relative(str(path), str(self.base), str(self._home))
+
+    @cached_property
+    def _home(self) -> Path:
+        return Path.home().resolve()
 
     @cached_property
     def watched(self) -> list[str]:
-        """Every folder refs indexes: the roots, plus each shared collection's
-        folder that is not inside one of them already."""
-        if WHOLE in self.roots:
-            return list(self.roots)
-        root_prefixes = tuple(r.rstrip("/") + "/" for r in self.roots)
-        root_set = set(self.roots)
-        extra = [f for f in self.shared_folders
-                 if f not in root_set and not f.startswith(root_prefixes)]
-        return list(dict.fromkeys([*self.roots, *extra]))
+        """Every folder refs indexes: the library folder, the other folders,
+        and each shared collection's folder that is not inside one of them."""
+        if not self.set_up:
+            return []
+        chosen = list(dict.fromkeys([self.library, *self.other_folders]))
+        shared = [f for f in self.shared_folders if not any(inside(f, folder) for folder in chosen)]
+        return [*chosen, *shared]
 
     def watched_names(self) -> list[str]:
         """The watched folders, as people read them."""
-        return [short_home(self.dropbox_root) if r == WHOLE else r for r in self.watched]
+        return [short_home(self.absolute(r)) for r in self.watched]
 
     @cached_property
     def _watched_match(self) -> tuple[frozenset[str], tuple[str, ...]]:
-        clean = [r.strip("/") for r in self.watched]
+        clean = [r.rstrip("/") for r in self.watched]
         return frozenset(clean), tuple(r + "/" for r in clean if r)
 
     def is_watched(self, rel: str) -> bool:
-        """Is this library-relative path (a file or a folder) inside a watched folder?"""
-        rel = rel.strip("/")
-        if WHOLE in self.roots:
-            return rel not in {"", WHOLE} and not rel.startswith("..")
+        """Is this stored path (a file or a folder) inside a watched folder?"""
         exact, prefixes = self._watched_match
-        return rel in exact or rel.startswith(prefixes)
+        rel = rel.rstrip("/")
+        return rel in exact or rel.startswith(prefixes) \
+            or (WHOLE in exact and bool(rel) and not rel.startswith(OUTSIDE))
 
     @cached_property
     def _no_llm_match(self) -> tuple[frozenset[str], tuple[str, ...]]:
@@ -234,6 +254,36 @@ class Config:
         return rel in exact or rel.startswith(prefixes)
 
 
+# --- Stored paths -----------------------------------------------------------
+
+# How a stored path starts when it is not in the base folder.
+OUTSIDE = ("~/", "/")
+
+
+def inside(rel: str, folder: str) -> bool:
+    """Is this stored path in `folder` (another one), or the folder itself?"""
+    if folder == WHOLE:
+        return not rel.startswith(OUTSIDE)
+    return rel == folder or rel.startswith(folder + "/")
+
+
+def _relative(path: str, base: str, home: str) -> str:
+    for top, start in ((base, ""), (home, "~/")):
+        if path == top:
+            return start or WHOLE
+        if path.startswith(top.rstrip("/") + "/"):
+            return unicodedata.normalize("NFC", start + path[len(top.rstrip("/")) + 1:])
+    return unicodedata.normalize("NFC", path)
+
+
+def stored(text: str, base: Path) -> str:
+    """A folder or file as settings and records name it ("~/x", "/x", or "x" from
+    the base folder), as a stored path."""
+    if text.startswith(("~", "/")):
+        return _relative(str(Path(text).expanduser().resolve()), str(base), str(Path.home().resolve()))
+    return unicodedata.normalize("NFC", text.strip("/"))
+
+
 # --- Loading ----------------------------------------------------------------
 
 def find_dropbox() -> Path | None:
@@ -245,25 +295,51 @@ def find_dropbox() -> Path | None:
     for candidate in candidates:
         if candidate.is_dir():
             # resolve() follows symlinks, so ~/Dropbox and the CloudStorage path
-            # end up as the same string. Every stored path is relative to this.
+            # end up as the same string. Stored paths depend on it.
             return candidate.resolve()
     return None
 
 
-def _library_root(watched: list[str]) -> Path:
-    """No library folder set: Dropbox if there is one. Before setup (nothing
-    watched yet) your home folder stands in, so refs starts and onboarding can
-    ask; once folders are watched, a missing library is an error, because
-    scanning the wrong folder would make the whole library look deleted."""
-    found = find_dropbox()
-    if found is not None:
-        return found
-    if not watched:
-        return Path.home().resolve()
-    raise SystemExit(
-        "Could not find the library folder (no Dropbox found). Set it on the settings page, "
-        "or add `dropbox_root = \"/path/to/folder\"` to ~/.config/refs/config.toml."
-    )
+def _new_names(user: dict) -> dict:
+    """The folder settings of an older settings file, under today's names. Then
+    everything was in one large folder (`dropbox_root`, found when it was a
+    Dropbox): the folders to watch in it (`roots`), and the one for new papers
+    (`dump`). settings.save() writes the new names when a folder is changed."""
+    if not OLD_NAMES & user.keys() or "library" in user:
+        return user
+    new = {key: value for key, value in user.items() if key not in OLD_NAMES}
+    large = user.get("dropbox_root") or os.environ.get("REFS_BASE_FOLDER") or find_dropbox()
+    if not user.get("roots"):                    # setup was never finished
+        return new
+    if not large:
+        raise SystemExit(
+            "Could not find the library folder (no Dropbox found). Set it on the settings page, "
+            "or add `library = \"/path/to/folder\"` to ~/.config/refs/config.toml.")
+    new["base_folder"] = str(large)
+    new["library"] = str(user.get("dump") or LIBRARY_NAME).strip("/")
+    new["other_folders"] = [r for r in user["roots"] if r.strip("/") != new["library"]]
+    new.setdefault("state_dir", ".refs")
+    return new
+
+
+OLD_NAMES = {"dropbox_root", "roots", "dump"}
+
+
+def _places(settings: dict) -> tuple[Path, str, bool]:
+    """The base folder, the library folder (a stored path) and whether it was
+    chosen. Until it is, a new folder in Dropbox or your home folder stands in,
+    so refs starts and setup can ask."""
+    library = str(settings["library"]).strip()
+    base = os.environ.get("REFS_BASE_FOLDER") or str(settings["base_folder"]).strip()
+    if base:
+        base = Path(base).expanduser().resolve()
+    elif not library:
+        base = (find_dropbox() or Path.home()).resolve()
+    elif library.startswith(("~", "/")):
+        base = Path(library).expanduser().resolve().parent
+    else:
+        raise SystemExit(f"config.toml: give the library folder in full, like library = \"~/{library}\".")
+    return base, stored(library or LIBRARY_NAME, base), bool(library)
 
 
 def config_path() -> Path:
@@ -275,7 +351,7 @@ def _build(user: dict | None = None) -> Config:
     """Build a Config from DEFAULTS merged with an optional parsed TOML dict."""
     settings = dict(DEFAULTS)
     if user:
-        merged = dict(user)
+        merged = _new_names(user)
         # Lists that protect files only ever grow: what config.toml lists is
         # added to the defaults, so excluding one more folder there can never
         # quietly un-exclude the default ones.
@@ -284,11 +360,10 @@ def _build(user: dict | None = None) -> Config:
                 merged[key] = list(dict.fromkeys([*DEFAULTS[key], *merged[key]]))
         settings.update(merged)
 
-    root_setting = os.environ.get("REFS_DROPBOX_ROOT") or settings.get("dropbox_root")
-    dropbox_root = (Path(root_setting).expanduser().resolve() if root_setting
-                    else _library_root(list(settings["roots"])))
+    base, library, chosen = _places(settings)
+    state_dir = stored(settings["state_dir"], base) or f"{library}/.refs"
 
-    # The index is a cache and stays OUT of Dropbox: syncing a live SQLite file
+    # The index is a cache and stays out of synced folders: syncing a live SQLite file
     # between machines corrupts it.
     index_setting = os.environ.get("REFS_INDEX_DB") or settings.get("index_db")
     index_db = (
@@ -297,22 +372,29 @@ def _build(user: dict | None = None) -> Config:
         else Path.home() / "Library" / "Application Support" / "refs" / "index.db"
     )
 
-    shared = _shared_folders(dropbox_root / settings["state_dir"] / "collections.json")
+    shared = _shared_folders(base, state_dir)
+
+    def folders(key: str) -> list[str]:
+        return list(dict.fromkeys(stored(f, base) for f in settings[key] if f.strip()))
+
     return Config(
-        dropbox_root=dropbox_root,
+        base=base,
         index_db=index_db,
-        roots=list(settings["roots"]),
+        library=library,
+        set_up=chosen,
+        other_folders=[f for f in folders("other_folders") if f != library],
         shared_folders=sorted(shared),
         shared_collections=shared,
-        dump=settings["dump"],
-        state_dir=settings["state_dir"],
-        exclude_paths=list(settings["exclude_paths"]),
+        state_dir=state_dir,
+        exclude_paths=folders("exclude_paths"),
         ignore_dirs=frozenset(name.lower() for name in settings["ignore_dirs"]),
-        no_llm=list(settings["no_llm"]),
+        no_llm=folders("no_llm"),
         no_rename=list(settings["no_rename"]),
         bib_files=list(settings["bib_files"]),
         notes_folder=_notes_folder(settings, user or {}),
-        auto_process=_choice(settings["auto_process"], "auto_process", {"all", "dump", "none"}),
+        # ("dump": the library folder's name in older files.)
+        auto_process=_choice("library" if settings["auto_process"] == "dump" else settings["auto_process"],
+                             "auto_process", {"all", "library", "none"}),
         embedding_model=str(settings["embedding_model"]),
         fields=_tags(settings, "fields"),
         methods=_tags(settings, "methods"),
@@ -360,7 +442,7 @@ def load(config_file: Path | None = None) -> Config:
 
     Environment variables (used mainly by the tests):
       REFS_CONFIG        path to a config file other than ~/.config/refs/config.toml
-      REFS_DROPBOX_ROOT  Dropbox folder to use
+      REFS_BASE_FOLDER   the base folder to use
       REFS_INDEX_DB      where to keep the SQLite index
     """
     # Optional user file: only the keys present there replace the defaults.
@@ -388,25 +470,26 @@ def short_home(path: Path | str | None) -> str:
     return text
 
 
-def _shared_folders(registry: Path) -> dict[str, str]:
+def _shared_folders(base: Path, state_dir: str) -> dict[str, str]:
     """The folders of shared collections in collections.json (collection.py),
     each with its collection's name, read directly: a missing or half-written
     file means none."""
     import json
     try:
-        entries = json.loads(registry.read_text()).get("collections") or {}
+        registry = Path(state_dir).expanduser() if state_dir.startswith("~") else base / state_dir
+        entries = json.loads((registry / "collections.json").read_text()).get("collections") or {}
     except (OSError, ValueError, AttributeError):
         return {}
-    return {str(e["folder"]).strip("/"): name for name, e in sorted(entries.items())
+    return {stored(str(e["folder"]), base): name for name, e in sorted(entries.items())
             if isinstance(e, dict) and e.get("shared") and e.get("folder")}
 
 
 def not_set_up(cfg: Config) -> str | None:
-    """Why refs cannot do its job yet, or None when it can. With the generic
-    defaults no folder is scanned until you choose some."""
-    if not cfg.roots:
-        return ("Not set up yet: no folders to watch. Run `refs init`, or open "
-                "http://refs.localhost:8377 (or `refs serve --open`), to choose them.")
+    """Why refs cannot do its job yet, or None when it can. No folder is
+    scanned until you choose your library folder."""
+    if not cfg.set_up:
+        return ("Not set up yet: no library folder. Run `refs init`, or open "
+                "http://refs.localhost:8377 (or `refs serve --open`), to choose it.")
     return None
 
 

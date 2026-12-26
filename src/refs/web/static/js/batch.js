@@ -28,12 +28,12 @@ export function paintMarks() {
 }
 export function clearMarks() { state.marked.clear(); paintMarks(); }
 
-// The PDF an action takes for a paper: the copy in the quick-add folder if there
+// The PDF an action takes for a paper: the copy in the library folder if there
 // is one, else the one in the folder you are looking at, else its first.
 export function primaryPath(item) {
   const locs = item.locations ?? [];
-  const inDump = (l) => l.path === state.dump || l.path.startsWith(state.dump + "/");
-  return (locs.find(inDump) ?? locs.find((l) => l.context === state.context) ?? locs[0])?.path ?? null;
+  const inLibrary = (l) => l.path === state.library || l.path.startsWith(state.library + "/");
+  return (locs.find(inLibrary) ?? locs.find((l) => l.context === state.context) ?? locs[0])?.path ?? null;
 }
 
 export async function batchAct(name) {

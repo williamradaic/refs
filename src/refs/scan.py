@@ -31,7 +31,7 @@ from .config import WHOLE, Config
 
 @dataclass
 class ScanReport:
-    """What one scan found. Lists hold Dropbox-relative paths."""
+    """What one scan found. Lists hold stored paths."""
 
     seen: int = 0
     unchanged: int = 0

@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS files (
 );
 
 CREATE TABLE IF NOT EXISTS paths (
-    path        TEXT PRIMARY KEY,   -- relative to the Dropbox root
+    path        TEXT PRIMARY KEY,   -- a stored path (config.py)
     hash        TEXT NOT NULL REFERENCES files(hash),
     inode       INTEGER,
     mtime       REAL,
@@ -203,7 +203,7 @@ def _set_up(cfg: Config, conn: sqlite3.Connection) -> None:
 
     # The search table gained a `notes` column. Only that table is rebuilt (from
     # the rows already in the index), not the whole index: a full rebuild
-    # would mean reading every PDF in Dropbox again.
+    # would mean reading every PDF again.
     old_search = [r["name"] for r in conn.execute("PRAGMA table_info(search)")]
     rebuild_search = bool(old_search) and "notes" not in old_search
     if rebuild_search:
@@ -276,7 +276,7 @@ def _schema_current(conn: sqlite3.Connection) -> bool:
 def count_marks(cfg: Config, conn: sqlite3.Connection, local_paths: dict[str, str]) -> int:
     """Count your markup in every file not counted yet (reading.py).
 
-    `local_paths` maps a Dropbox-relative path to its hash, for files that are
+    `local_paths` maps a stored path to its hash, for files that are
     on this Mac (counting an online-only file would force a download). A file
     is counted once: annotating it changes its content, so it comes back as a
     new hash. Returns how many files were counted.
@@ -714,7 +714,7 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
     """Re-derive metadata for a single work from its read records + user edits,
     write it to disk, and update only its rows in `files` and `search`.
 
-    Avoids walking Dropbox and rebuilding the whole FTS5 table on /edit,
+    Avoids walking the folders and rebuilding the whole FTS5 table on /edit,
     /confirm, /doi, and published-update applies.
     """
     candidates = [r for h in (work.get("files") or [])
@@ -991,6 +991,9 @@ def search(
     top_similarity and margin (best similarity minus the fifth best).
     """
     filters = {FILTER_ALIASES.get(k, k): v.lower() for k, v in (filters or {}).items()}
+    for key in {"area", "context"} & filters.keys():
+        if filters[key] == "dump":                   # the library folder's older name
+            filters[key] = "library"
     unknown = set(filters) - PATH_FILTERS - FILE_FILTERS
     if unknown:
         raise ValueError(f"unknown filter(s): {', '.join(sorted(unknown))}")
@@ -1227,8 +1230,8 @@ def search(
             first = r["locations"][0]
             return (first["context"] or "", first["path"])
         results.sort(key=folder_order)
-    # Then the library copy (in the quick-add folder, area "dump") first among
+    # Then the library copy (area "library") first among
     # each result's locations: the one opened, cited and handed to agents.
     for item in results:
-        item["locations"].sort(key=lambda loc: loc["area"] != "dump")
+        item["locations"].sort(key=lambda loc: loc["area"] != "library")
     return results[:limit] if limit else results

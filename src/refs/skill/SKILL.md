@@ -1,13 +1,12 @@
 ---
 name: refs
-description: Look up the user's own library of papers with the local `refs` command, which indexes the PDFs in their folders (research literature, course readings, a quick-add folder) and knows which project each belongs to. Use it whenever a task involves a paper, author, citation or reading list: finding a paper or its PDF, checking whether the user already has something, getting a BibTeX entry or citekey, adding \cite entries to a project's .bib, resolving a \cite key in a .tex file, listing a project's papers, or saving a new paper (URL, DOI, arXiv id, NBER number) to read later. Prefer it over web search for papers the user may already have, even when refs is not mentioned by name.
+description: Look up the user's own library of papers with the local `refs` command, which indexes the PDFs in their folders (research literature, course readings) and knows which project each belongs to. Use it whenever a task involves a paper, author, citation or reading list: finding a paper or its PDF, checking whether the user already has something, getting a BibTeX entry or citekey, adding \cite entries to a project's .bib, resolving a \cite key in a .tex file, listing a project's papers, or saving a new paper (URL, DOI, arXiv id, NBER number) to read later. Prefer it over web search for papers the user may already have, even when refs is not mentioned by name.
 ---
 
 # refs: the user's paper library
 
 `refs` is a command-line reference manager on this Mac. It indexes the PDFs in
-the folders the user chose (inside their Dropbox, iCloud Drive or another
-library folder), knows which project each one belongs to from its
+the user's library folder and any other folders they chose, knows which project each one belongs to from its
 folders, and holds metadata checked against Crossref and OpenAlex. A web view
 runs at http://refs.localhost:8377 (`/?q=<search>` opens a search).
 
@@ -15,8 +14,8 @@ Look things up here first: it answers from the user's own files, with
 registry-checked metadata, which is better than a web search for anything
 already in the library.
 
-To learn this library: `refs status --json` gives the library folder, the
-watched folders (`roots`), the quick-add folder (`dump`), the folders whose
+To learn this library: `refs status --json` gives the library folder
+(`library`), the other folders with papers (`other_folders`), the folders whose
 text must never go to an AI (`never_sent_to_ai`) and totals; `refs project
 list --json` lists the projects. If `refs` says it is not set up, tell
 the user to run `refs init` (or open the page); do not set it up for them.
@@ -46,7 +45,7 @@ Each JSON result has `title`, `authors` (surnames), `year`, `venue`, `doi`,
 from the paper itself), `read_status` (set by the user, or detected from their
 highlights in the PDF), `queued` (when they put it on their reading queue, or
 null), `collections` (the projects it belongs to) and `locations`
-(`path` relative to the library folder, plus `context`) and `appendices` (the
+(`absolute_path`, and `path`, the shorter name refs uses for it, plus `context`) and `appendices` (the
 paper's online appendices: `path`, `label`, `pages`; they are not the paper and have
 no citekey: cite the paper) and `notices` (retractions, expressions of concern and
 corrections Crossref lists, worst first; empty for most papers. Tell the user before
@@ -117,12 +116,12 @@ project's .bib, and search by title words or `author:` and `year:` to be sure.
 refs add <URL | DOI | arXiv id | NBER number | path/to/file.pdf>
 ```
 
-This downloads the PDF when it is openly available into the quick-add folder,
+This downloads the PDF when it is openly available into the library folder,
 reads it with the AI model (about $0.001 a paper, on the user's API key; without
 a key, only a printed DOI, arXiv or NBER number is used) and looks it up in the
 registries; a paywalled paper is saved without a PDF and
-attaches itself when the PDF later lands in the quick-add folder. Run it when
-asked to save or add a paper. A PDF saved into the quick-add folder by any
+attaches itself when the PDF later lands in the library folder. Run it when
+asked to save or add a paper. A PDF saved into the library folder by any
 other means is picked up by the running refs service on its own, so there is
 no need to call `add` for it.
 

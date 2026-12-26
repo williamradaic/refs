@@ -120,16 +120,17 @@ def _folder_blocked(cfg: Config, folder_rel: str, no_rename_lower: frozenset[str
         if folder.lower() in blocked_names:
             return f"inside a managed folder ({folder})"
     # Walk up from the folder: a .git anywhere above means a repository.
-    folder = cfg.absolute(folder_rel) if parts else cfg.dropbox_root
+    folder = cfg.absolute(folder_rel) if parts else cfg.base
+    top = {cfg.base, Path.home().resolve()}
     if git_cache is None:
-        while folder != cfg.dropbox_root and folder != folder.parent:
+        while folder not in top and folder != folder.parent:
             if (folder / ".git").exists():
                 return "inside a Git repository"
             folder = folder.parent
         return None
     chain: list[str] = []
     in_git = False
-    while folder != cfg.dropbox_root and folder != folder.parent:
+    while folder not in top and folder != folder.parent:
         key = str(folder)
         if key in git_cache:
             in_git = git_cache[key]
@@ -273,7 +274,7 @@ def undo(cfg: Config, count: int = 1) -> list[tuple[str, str, str]]:
 
 @dataclass
 class Proposal:
-    path: str           # Dropbox-relative path now
+    path: str           # the stored path now
     new_name: str       # the name it would get (same folder)
     file_hash: str
     work_id: str

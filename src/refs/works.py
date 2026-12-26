@@ -2,7 +2,7 @@
 
 A *file* is one PDF content. A *work* is the paper itself. Two downloads of the
 same article, or its working paper and its published version, are several files
-of one work. Works are stored as small JSON files in Dropbox (<state>/works/),
+of one work. Works are stored as small JSON files in the library (<state>/works/),
 one per work.
 
 What persists in a work file and is never regenerated:
@@ -563,7 +563,7 @@ def _sync_core(cfg: Config, all_reads: dict[str, dict]) -> tuple[dict[str, str],
             _mut(wid).pop("bib_keys", None)
             dirty.add(wid)
 
-    # 4. Write only the files that changed (keeps Dropbox quiet).
+    # 4. Write only the files that changed (keeps a syncing app quiet).
     wdir = works_dir(cfg)
     for wid in dirty:
         # A new work can be made again: many at once do not wait for the disk.
@@ -634,7 +634,7 @@ def new_stub(record: dict, source_url: str | None, citekey: str, wid: str | None
 def create_stub(cfg: Config, record: dict, source_url: str | None) -> dict:
     """Save a work that has no PDF yet (quick add of a paywalled paper).
 
-    Its keys are stored, so when the PDF later lands in the dump and is
+    Its keys are stored, so when the PDF later lands in the library folder and is
     processed, sync() attaches it here instead of creating a second work.
     """
     surnames = [a["family"] for a in record.get("authors") or [] if a.get("family")]

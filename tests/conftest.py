@@ -34,9 +34,8 @@ def fake_encoder(texts: list[str], query: bool) -> np.ndarray:
 # <term>/<course>, phd/research/<project>, a papers-dump): a watched folder
 # around each group of projects, and private folders to keep out. These settings describe it; the shipped defaults are generic.
 TEST_LIBRARY = {
-    "roots": ["phd", "phd/coursework/2026-fall", "phd/coursework/2026-spring", "phd/research", "phd/referee",
-              "papers-dump"],
-    "dump": "papers-dump",
+    "library": "papers-dump",
+    "other_folders": ["phd", "phd/coursework/2026-fall", "phd/coursework/2026-spring", "phd/research", "phd/referee"],
     "state_dir": "phd/tools/refs",
     "exclude_paths": ["phd/admission", "phd/move-in"],
     "ignore_dirs": [*config.DEFAULTS["ignore_dirs"], "admin"],

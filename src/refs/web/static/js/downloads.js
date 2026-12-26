@@ -18,7 +18,7 @@ import { sentence } from "./words.js";
 // The PDFs directly in ~/Downloads (the setting), newest first. The server sorts
 // each into paper / maybe / other from what is printed in it (downloads.py), on
 // this Mac and for free; papers and maybes are listed, the rest on request.
-// Ticked files are moved (or copied) into the quick-add folder or a folder you
+// Ticked files are moved (or copied) into the library folder or a folder you
 // pick, then read as one job. Files refs already has stay where they are.
 const DL_KIND = { paper: "paper", maybe: "maybe", other: "not a paper?", unreadable: "unreadable",
   incomplete: "downloading?" };
@@ -88,7 +88,7 @@ function drawDownloadsDetail() {
   $("detail").innerHTML = `<div class="takein"><h1>Take in from Downloads</h1>
     <p>PDFs saved in ${esc(data.where)}, newest first. Tick the ones to bring into ${APP}. Each is then read like any new paper (${aiCost()} a PDF).</p>
     <section><h2 class="heading">Into</h2>
-      <dl class="facts"><dt>Folder</dt><dd>${esc(data.dump)}</dd></dl>
+      <dl class="facts"><dt>Folder</dt><dd>${esc(data.library)}</dd></dl>
       <input class="field" name="dlinto" aria-label="Projects to put them in" value="${esc(state.dlInto ?? "")}"
         placeholder="Projects: #bets #thesis" spellcheck="false" autocomplete="off"></section>
     <section><h2 class="heading">How</h2>

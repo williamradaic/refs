@@ -11,7 +11,7 @@ from refs import bib, config, works
 def cfg(tmp_path, monkeypatch):
     root = tmp_path / "Dropbox"
     (root / "phd").mkdir(parents=True)
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "none.toml"))
     return config.load()
@@ -190,7 +190,7 @@ def test_keys_from_project_bib_files_become_search_keys(cfg, tmp_path, monkeypat
                year=1995, doi="10.2307/2171802", venue="Econometrica")
     write_read(cfg, "ccc", title="Measuring Market Power", family="Nevo", year=2001,
                doi=None, venue="Econometrica")
-    project = cfg.dropbox_root / "phd/research/bets/paper"
+    project = cfg.base / "phd/research/bets/paper"
     project.mkdir(parents=True)
     (project / "references.bib").write_text(
         "@article{BLP95, title={Automobile prices}, doi={10.2307/2171802}}\n"   # by DOI
@@ -203,7 +203,7 @@ def test_keys_from_project_bib_files_become_search_keys(cfg, tmp_path, monkeypat
 
     by_file = works.sync(cfg)
     all_works = works.load_all(cfg)
-    assert all_works[by_file["aaa"]]["bib_keys"] == {"BLP95": "Dropbox/phd/research/bets/paper/references.bib"}
+    assert all_works[by_file["aaa"]]["bib_keys"] == {"BLP95": "phd/research/bets/paper/references.bib"}
     assert list(all_works[by_file["ccc"]]["bib_keys"]) == ["Nevo:01"]
 
     # The keys are searchable (these works have no PDF on disk, so they are

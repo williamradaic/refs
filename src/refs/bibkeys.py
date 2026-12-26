@@ -55,7 +55,7 @@ def bib_paths(cfg: Config) -> list[Path]:
     """The .bib files the `bib_files` patterns, and the collections, point to.
 
     A pattern starting with "~" or "/" is a path on this Mac; anything else is
-    relative to the Dropbox root. `**` matches any depth of folders.
+    relative to the base folder (config.py). `**` matches any depth of folders.
     """
     from . import collection
 
@@ -64,7 +64,7 @@ def bib_paths(cfg: Config) -> list[Path]:
     own = [e["bib_file"] for e in collection.load(cfg).values() if e.get("bib_file")]
     for pattern in [*cfg.bib_files, *own]:
         base = os.path.expanduser(pattern) if pattern.startswith(("~", "/")) \
-            else str(cfg.dropbox_root / pattern)
+            else str(cfg.base / pattern)
         for match in glob.glob(base, recursive=True):
             path = Path(match)
             if path.suffix == ".bib" and path.is_file():
@@ -74,14 +74,7 @@ def bib_paths(cfg: Config) -> list[Path]:
 
 def label(cfg: Config, path: Path) -> str:
     """A short, machine-independent name for a .bib file, for display."""
-    try:
-        return "Dropbox/" + str(path.relative_to(cfg.dropbox_root))
-    except ValueError:
-        pass
-    try:
-        return "~/" + str(path.relative_to(Path.home()))
-    except ValueError:
-        return str(path)
+    return cfg.relative(path)
 
 
 def compute(cfg: Config, works: dict[str, dict]) -> tuple[dict[str, dict[str, str]], dict]:

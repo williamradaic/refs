@@ -18,7 +18,7 @@ H = {"X-Refs": "1"}
 def library(cfg):
     """Three papers with a PDF each: a, b and c."""
     for name in "abc":
-        pdf(cfg.dropbox_root / f"papers-dump/{name}.pdf", f"the text of paper {name}")
+        pdf(cfg.base / f"papers-dump/{name}.pdf", f"the text of paper {name}")
     conn = scan(cfg)
     ids = {}
     for number, name in enumerate("abc"):
@@ -55,7 +55,7 @@ def test_every_paper_is_counted_once(cfg):
 
 def test_a_paper_whose_pdf_is_gone_is_still_a_paper(cfg):
     conn, _ = library(cfg)
-    (cfg.dropbox_root / "papers-dump/a.pdf").unlink()
+    (cfg.base / "papers-dump/a.pdf").unlink()
     scanner.scan(cfg, conn)
     found = about.numbers(cfg, conn)
     assert (found["papers"], found["with_pdf"]) == (3, 2)
@@ -105,9 +105,9 @@ def test_a_finished_add_names_its_paper(cfg, monkeypatch):
 def test_a_pdf_refs_already_has_can_go_on_the_queue(cfg):
     conn, ids = library(cfg)
     client = TestClient(create_app(watch=False))
-    body = (cfg.dropbox_root / "papers-dump/a.pdf").read_bytes()
+    body = (cfg.base / "papers-dump/a.pdf").read_bytes()
     first = client.post("/api/upload?name=a.pdf", headers=H, content=body).json()
     assert "Already in the library" in first["message"] and not works.load_one(cfg, ids["a"])["user"].get("queued")
     client.post("/api/upload?name=a.pdf&queue=true", headers=H, content=body)
     assert works.load_one(cfg, ids["a"])["user"]["queued"]
-    assert len(list((cfg.dropbox_root / "papers-dump").glob("*.pdf"))) == 3        # no second copy
+    assert len(list((cfg.base / "papers-dump").glob("*.pdf"))) == 3        # no second copy

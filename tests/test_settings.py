@@ -18,8 +18,8 @@ ORIGINAL = """\
 # My refs settings.
 
 # Where my papers are.
-roots = ["papers", "inbox"]   # papers, and the quick-add folder
-dump = "inbox"
+library = "inbox"
+other_folders = ["papers"]   # not the slides
 contact_email = "jane@example.edu"
 """
 
@@ -32,55 +32,102 @@ def lib(tmp_path, monkeypatch):
     path = tmp_path / "config.toml"
     path.write_text(ORIGINAL)
     monkeypatch.setenv("REFS_CONFIG", str(path))
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     lib.root, lib.path = root.resolve(), path
     return lib
 
 
 def test_saving_changes_only_those_keys_and_keeps_comments(lib):
-    cfg = settings.save({"roots": ["papers", "classes", "inbox"], "auto_process": "dump"})
+    cfg = settings.save({"other_folders": ["papers", "classes"], "auto_process": "library"})
     text = lib.path.read_text()
     assert "# Where my papers are." in text and "# My refs settings." in text
     assert 'contact_email = "jane@example.edu"' in text
-    assert cfg.roots == ["papers", "classes", "inbox"] and cfg.auto_process == "dump"
+    assert cfg.watched == ["inbox", "papers", "classes"] and cfg.auto_process == "library"
     assert (lib.path.parent / "config.toml.bak").read_text() == ORIGINAL
-    assert config.load().roots == ["papers", "classes", "inbox"]
+    assert config.load().watched == ["inbox", "papers", "classes"]
 
 
-def test_the_quick_add_folder_is_always_watched(lib):
-    # Left out of the watched folders, it is added back; a new one is created.
-    assert settings.save({"roots": ["papers"]}).roots == ["papers", "inbox"]
-    cfg = settings.save({"dump": "to-read"})
-    assert cfg.roots == ["papers", "inbox", "to-read"] and (lib.root / "to-read").is_dir()
-    # Inside a watched folder already: nothing to add.
-    assert settings.save({"dump": "papers/new", "roots": ["papers"]}).roots == ["papers"]
+def test_another_library_folder_leaves_nothing_behind(lib):
+    (lib.root / ".refs").mkdir()
+    lib.path.write_text(f'state_dir = ".refs"\nno_llm = ["papers/referee"]\n{ORIGINAL}')
+    cfg = settings.save({"library": "to-read"})
+    # Made; the old one is still in the list, and the records stay where they are.
+    assert cfg.watched == ["to-read", "papers", "inbox"] and (lib.root / "to-read").is_dir()
+    assert cfg.state_dir == ".refs" and cfg.is_confidential("papers/referee/x.pdf")
+    # A folder that has records of its own (moved, or from another Mac) brings them.
+    (lib.root / "moved/.refs/works").mkdir(parents=True)
+    assert settings.save({"library": "moved"}).state_dir == "moved/.refs"
+
+
+def test_a_new_mac_finds_the_records_beside_the_library_folder(tmp_path, monkeypatch):
+    # Where they are when the library was once a whole Dropbox.
+    (tmp_path / "Dropbox/.refs/works").mkdir(parents=True)
+    (tmp_path / "Dropbox/refs-library").mkdir()
+    monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.delenv("REFS_BASE_FOLDER", raising=False)
+    cfg = settings.save({"library": str(tmp_path / "Dropbox/refs-library")})
+    assert cfg.absolute(cfg.state_dir) == (tmp_path / "Dropbox/.refs").resolve()
+
+
+def test_older_folder_settings_get_todays_names_when_one_changes(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    for folder in ("Dropbox/refs-library", "Dropbox/Research", "Dropbox/.refs", "oil/papers"):
+        (home / folder).mkdir(parents=True)
+    path = tmp_path / "config.toml"
+    old = 'roots = ["Research", "refs-library"]\ndump = "refs-library"\nauto_process = "dump"\nno_llm = ["Research/referee"]\n'
+    path.write_text(old)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("REFS_CONFIG", str(path))
+    before = config.load()
+    shown = {f["key"]: f["value"] for f in settings.current(before)["fields"]}
+    assert (shown["library"], shown["other_folders"], shown["auto_process"]) == ("~/Dropbox/refs-library", ["~/Dropbox/Research"], "library")
+    settings.save({"theme": "bondi"})
+    assert path.read_text().startswith(old)                        # untouched until a folder changes
+    after = settings.save({"other_folders": ["~/Dropbox/Research", str(home / "oil/papers")]})
+    text = path.read_text()
+    assert "roots" not in text and "dump" not in text.replace('"dump"', "") and 'library = "~/Dropbox/refs-library"' in text
+    assert after.other_folders == ["Research", "~/oil/papers"] and after.no_llm == ["Research/referee"]
+    assert (after.base, after.library, after.state_dir) == (before.base, before.library, ".refs")
+    # Elsewhere altogether: what the records say about "refs-library/..." still holds.
+    moved = settings.save({"library": "~/Papers"})
+    assert (moved.base, moved.library, moved.state_dir) == (before.base, "~/Papers", ".refs")
+    assert moved.watched == ["~/Papers", "Research", "~/oil/papers", "refs-library"] and moved.no_llm == ["Research/referee"]
 
 
 def test_a_new_file_starts_with_a_header(lib):
     lib.path.unlink()
-    settings.save({"roots": ["papers"]})
+    settings.save({"library": "inbox"})
     assert lib.path.read_text().startswith("# refs settings.")
 
 
-def test_folders_from_the_dialog_are_stored_inside_the_library(lib, tmp_path):
-    cfg = settings.save({"roots": [str(lib.root / "papers"), "classes/"]})
-    assert cfg.roots == ["papers", "classes", "inbox"]
-    with pytest.raises(settings.SettingError, match="not inside the library folder") as error:
-        settings.save({"roots": [str(tmp_path)]})
-    assert error.value.key == "roots"
-    with pytest.raises(settings.SettingError, match="no folder 'paper'"):
-        settings.save({"roots": ["paper"]})          # a typo is caught, not saved
-    assert config.load().roots == ["papers", "classes", "inbox"]
+def test_other_folders_can_be_anywhere(lib, tmp_path):
+    (tmp_path / "oil").mkdir()
+    cfg = settings.save({"other_folders": [str(lib.root / "papers"), "classes/", str(tmp_path / "oil")]})
+    assert cfg.other_folders == ["papers", "classes", str(tmp_path / "oil")]
+    with pytest.raises(settings.SettingError, match="There is no folder") as error:
+        settings.save({"other_folders": ["paper"]})          # a typo is caught, not saved
+    assert error.value.key == "other_folders" and config.load().other_folders == cfg.other_folders
+
+
+def test_a_library_folder_holds_only_papers(lib, tmp_path, monkeypatch):
+    # refs renames what is in it.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for folder in (tmp_path, lib.root):
+        with pytest.raises(settings.SettingError, match="more than papers"):
+            settings.save({"library": str(folder)})
+    with pytest.raises(settings.SettingError, match="There is no folder"):
+        settings.save({"library": str(tmp_path / "no/such")})
+    assert lib.path.read_text() == ORIGINAL
 
 
 def test_protective_lists_store_only_additions(lib):
     settings.save({"no_llm": ["papers/referee"], "exclude_paths": ["papers/visa"]})
     text = lib.path.read_text()
-    assert 'exclude_paths = ["papers/visa"]' in text and 'no_llm = ["papers/referee"]' in text
+    assert f'exclude_paths = ["{lib.root}/papers/visa"]' in text and f'no_llm = ["{lib.root}/papers/referee"]' in text
     cfg = config.load()
     shown = {f["key"]: f for f in settings.current(cfg)["fields"]}
-    assert shown["exclude_paths"]["value"] == ["papers/visa"] and cfg.no_llm == ["papers/referee"]
+    assert shown["exclude_paths"]["value"] == [f"{lib.root}/papers/visa"] and cfg.no_llm == ["papers/referee"]
     # A list that is only in the file adds to the defaults too.
     lib.path.write_text(text + 'ignore_dirs = ["Admin"]\n')
     assert {".git", "figures", "admin"} <= config.load().ignore_dirs
@@ -101,9 +148,9 @@ def test_bad_values_are_refused_and_nothing_is_written(lib):
     assert lib.path.read_text() == ORIGINAL
 
 
-def test_notes_folder_and_dump(lib, tmp_path):
+def test_notes_folder_and_library(lib, tmp_path):
     folder = tmp_path / "Paper notes"
-    cfg = settings.save({"notes_folder": str(folder), "dump": "to-read"})
+    cfg = settings.save({"notes_folder": str(folder), "library": "to-read"})
     assert cfg.notes_folder == folder.resolve()
     assert folder.is_dir() and (lib.root / "to-read").is_dir()               # created for you
     assert settings.save({"notes_folder": ""}).notes_folder is None
@@ -117,7 +164,7 @@ def test_notes_folder_and_dump(lib, tmp_path):
 
 def test_older_vault_settings_are_kept_until_the_folder_is_changed(lib, tmp_path):
     lib.path.write_text(ORIGINAL + f'obsidian_vault = "{tmp_path}/v"\nobsidian_folder = "phd"\n')
-    assert settings.save({"dump": "inbox"}).notes_folder == tmp_path / "v" / "phd"
+    assert settings.save({"auto_process": "none"}).notes_folder == tmp_path / "v" / "phd"
     assert "obsidian_vault" in lib.path.read_text()
     assert settings.save({"notes_folder": str(tmp_path / "n")}).notes_folder == (tmp_path / "n").resolve()
     assert "obsidian" not in lib.path.read_text()
@@ -151,7 +198,7 @@ def test_the_look_has_defaults_and_is_checked(lib):
 
 
 def test_a_change_of_looks_keeps_the_last_real_backup(lib):
-    settings.save({"auto_process": "dump"})
+    settings.save({"auto_process": "library"})
     settings.save({"theme": "harbor"})
     assert (lib.path.parent / "config.toml.bak").read_text() == ORIGINAL
     settings.save({"theme": "bondi", "auto_process": "all"})
@@ -172,7 +219,7 @@ def test_every_setting_belongs_to_a_section(lib):
     order = [sections.index(f.section) for f in settings.FIELDS]
     assert order == sorted(order)
     for f in settings.FIELDS:
-        assert f.key in config.DEFAULTS or f.key == "dropbox_root"
+        assert f.key in config.DEFAULTS or f.key == "base"
         assert set(f.labels) == set(f.choices) or not f.labels
 
 
@@ -196,14 +243,14 @@ def test_spending_this_month(lib):
 def test_api_saves_and_uses_new_settings_at_once(lib):
     client = TestClient(create_app())
     shown = client.get("/api/settings").json()
-    assert {f["key"] for f in shown["fields"]} >= {"roots", "dump", "notes_folder"}
+    assert {f["key"] for f in shown["fields"]} >= {"library", "other_folders", "notes_folder"}
     # Changing anything needs the page's own header.
-    assert client.post("/api/settings", json={"changes": {"dump": "inbox"}}).status_code == 403
-    answer = client.post("/api/settings", json={"changes": {"dump": "inbox"}}, headers=H)
+    assert client.post("/api/settings", json={"changes": {"library": "to-read"}}).status_code == 403
+    answer = client.post("/api/settings", json={"changes": {"library": "to-read"}}, headers=H)
     assert answer.status_code == 200
-    assert client.get("/api/sidebar").json()["dump"] == "inbox"   # no restart needed
-    bad = client.post("/api/settings", json={"changes": {"roots": ["nope"]}}, headers=H)
-    assert bad.status_code == 400 and bad.json()["key"] == "roots"
+    assert client.get("/api/sidebar").json()["library"] == "to-read"   # no restart needed
+    bad = client.post("/api/settings", json={"changes": {"other_folders": ["nope"]}}, headers=H)
+    assert bad.status_code == 400 and bad.json()["key"] == "other_folders"
 
 
 def test_api_key_is_stored_never_shown(lib, monkeypatch):
@@ -235,7 +282,7 @@ def test_api_look_is_saved_at_once_and_drawn_by_the_server(lib, monkeypatch):
         assert 'data-theme="bondi" data-mode="light" data-helper="off"' in client.get(page).text
     bad = client.post("/api/preferences", json={"changes": {"theme": "aqua"}}, headers=H)
     assert bad.status_code == 400 and bad.json()["key"] == "theme"
-    assert client.post("/api/preferences", json={"changes": {"dump": "x"}}, headers=H).status_code == 400
+    assert client.post("/api/preferences", json={"changes": {"library": "x"}}, headers=H).status_code == 400
     # What the browser remembered from before does not undo a choice.
     old = client.post("/api/preferences", json={"changes": {"mode": "dark", "cite_style": "aer"}, "only_unset": True},
                       headers=H)

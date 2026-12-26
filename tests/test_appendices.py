@@ -23,7 +23,7 @@ def cfg(tmp_path, monkeypatch):
     root = tmp_path / "Dropbox"
     for folder in ("phd", "papers-dump"):
         (root / folder).mkdir(parents=True)
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "app-support" / "index.db"))
     monkeypatch.setattr("refs.updates.load", lambda *a, **k: {"items": []})
     return config.load()
@@ -62,8 +62,8 @@ def hash_of(conn, rel):
 @pytest.fixture
 def paper_and_appendix(cfg):
     """The paper and its supplement in the library folder, both read."""
-    pdf(cfg.dropbox_root / "papers-dump/main.pdf", "the paper", 3)
-    pdf(cfg.dropbox_root / "papers-dump/supp.pdf", "extra zanzibar tables", 2, mark="zanzibar")
+    pdf(cfg.base / "papers-dump/main.pdf", "the paper", 3)
+    pdf(cfg.base / "papers-dump/supp.pdf", "extra zanzibar tables", 2, mark="zanzibar")
     conn = scan(cfg)
     main, extra = hash_of(conn, "papers-dump/main.pdf"), hash_of(conn, "papers-dump/supp.pdf")
     write_read(cfg, main, TITLE, doi="10.2307/2171802")
@@ -134,7 +134,7 @@ def test_marks_in_the_appendix_are_found_but_do_not_count_as_reading(cfg, paper_
 
 def test_annotating_the_appendix_keeps_it_one(cfg, paper_and_appendix):
     conn, _, extra = paper_and_appendix
-    path = cfg.dropbox_root / "papers-dump/supp.pdf"
+    path = cfg.base / "papers-dump/supp.pdf"
     pdfs.add(path, pdfs.mark(page=1, kind="Text", content="check this"))
     os.utime(path, (1, 1))
     scanner.scan(cfg, conn)
@@ -156,7 +156,7 @@ def test_appendix_before_its_paper(cfg):
 
 
 def test_paper_without_a_pdf_still_lists_its_appendix(cfg):
-    pdf(cfg.dropbox_root / "papers-dump/supp.pdf")
+    pdf(cfg.base / "papers-dump/supp.pdf")
     conn = scan(cfg)
     write_read(cfg, hash_of(conn, "papers-dump/supp.pdf"), f"Supplement to {TITLE}")
     scanner.scan(cfg, conn)
@@ -184,8 +184,8 @@ def test_supplement_filed_as_a_version_moves_out(cfg):
 
 
 def test_attach_a_paper_that_is_an_appendix_and_take_it_back(cfg):
-    pdf(cfg.dropbox_root / "papers-dump/main.pdf", "main")
-    pdf(cfg.dropbox_root / "papers-dump/other.pdf", "other")
+    pdf(cfg.base / "papers-dump/main.pdf", "main")
+    pdf(cfg.base / "papers-dump/other.pdf", "other")
     conn = scan(cfg)
     main, other = hash_of(conn, "papers-dump/main.pdf"), hash_of(conn, "papers-dump/other.pdf")
     write_read(cfg, main, TITLE, doi="10.2307/2171802")
@@ -258,7 +258,7 @@ def test_the_paper_is_not_trashed_because_it_has_an_appendix(cfg, paper_and_appe
 
 
 def test_upload_and_cli_file_an_appendix_without_reading_it(cfg, monkeypatch, tmp_path, capsys):
-    pdf(cfg.dropbox_root / "papers-dump/main.pdf", "main")
+    pdf(cfg.base / "papers-dump/main.pdf", "main")
     conn = scan(cfg)
     write_read(cfg, hash_of(conn, "papers-dump/main.pdf"), TITLE, doi="10.2307/2171802")
     scanner.scan(cfg, conn)
@@ -287,7 +287,7 @@ def test_upload_and_cli_file_an_appendix_without_reading_it(cfg, monkeypatch, tm
 
 
 def test_pipeline_looks_up_the_paper_not_the_supplement(cfg, monkeypatch):
-    pdf(cfg.dropbox_root / "papers-dump/s.pdf", "Supplement " * 30)
+    pdf(cfg.base / "papers-dump/s.pdf", "Supplement " * 30)
     Author = llm.Author
     reading = llm.Reading(kind="appendix", title=f"Supplement to {TITLE}", appendix_to=TITLE,
                           authors=[Author(given="Steven", family="Berry")], year=1995, venue="Econometrica",

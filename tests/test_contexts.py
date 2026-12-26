@@ -3,7 +3,7 @@
 from refs import config
 from refs.contexts import Layout, layout_for
 
-LAYOUT = Layout(["Papers", "Research", "Research/Joint work", "inbox"], "inbox", {"Shared with Jane/lit": "bets"})
+LAYOUT = Layout("inbox", ["Papers", "Research", "Research/Joint work", "~/thesis"], {"Shared with Jane/lit": "bets"})
 derive = LAYOUT.derive
 
 
@@ -26,13 +26,15 @@ def test_the_inner_of_two_watched_folders_counts():
 
 
 def test_library_shared_and_unwatched_folders():
-    assert derive("inbox/w32515.pdf").key == "dump"
+    assert (derive("inbox/w32515.pdf").key, derive("inbox/w32515.pdf").slug) == ("library", None)
+    assert (derive("inbox/tax/x.pdf").key, derive("inbox/tax/x.pdf").slug) == ("library/tax", "tax")
+    assert derive("~/thesis/auctions/x.pdf").key == "thesis/auctions"        # a folder beside the others
     ctx = derive("Shared with Jane/lit/tax/x.pdf")
     assert (ctx.key, ctx.area, ctx.slug, ctx.below) == ("shared/bets", "shared", "bets", "tax")
     assert derive("Elsewhere/a/x.pdf").key == "Elsewhere"
 
 
 def test_the_layout_follows_the_settings(tmp_path, monkeypatch):
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(tmp_path))
-    cfg = config.from_toml_text('roots = ["Papers"]\ndump = "inbox"\n')
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(tmp_path))
+    cfg = config.from_toml_text('library = "inbox"\nother_folders = ["Papers"]\n')
     assert layout_for(cfg).derive("Papers/IO/x.pdf").key == "Papers/IO"

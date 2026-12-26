@@ -150,7 +150,7 @@ async function drawDetail() {
   html += section("Record", `<dl class="facts">${brief}</dl>`);
   html += `<div class="picker" data-for="${esc(firstPath ?? "")}"></div>`;
   html += section("Files", files);
-  if (!item.locations.length) html += `<p class="dim">Save its PDF into ${esc(state.dump)} and ${APP} attaches it to this record.</p>`;
+  if (!item.locations.length) html += `<p class="dim">Save its PDF into ${esc(state.library)} and ${APP} attaches it to this record.</p>`;
   if (work) html += appendicesHtml(extras);
   tab[1] = html;
 
@@ -163,7 +163,7 @@ async function drawDetail() {
   const at = (iso, t) => day(iso) + (t != null && iso ? ` <span class="dim">${clock(t)}</span>` : "");
   html = row("Citekey", esc(item.citekey ?? ""));
   for (const [key, file] of Object.entries(work?.bib_keys ?? {})) {
-    html += row("Also", `${esc(key)} <span class="dim">in ${esc(file.replace(/^(~|Dropbox)\//, ""))}</span>`);
+    html += row("Also", `${esc(key)} <span class="dim">in ${esc(file.replace(/^~\//, ""))}</span>`);
   }
   html += (work?.aliases ?? []).map((key) => row("Also", esc(key))).join("");
   html += row("DOI", doi) + row("Status", esc(said)) + row("Kind", esc(item.kind === "unknown" ? "" : item.kind ?? "")) + row("Added", at(item.added, item.added_at))

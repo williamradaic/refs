@@ -21,7 +21,7 @@ def home(tmp_path, monkeypatch):
 
 @pytest.fixture
 def paper(cfg):  # noqa: F811
-    pdf(cfg.dropbox_root / "papers-dump/main.pdf", "the paper")
+    pdf(cfg.base / "papers-dump/main.pdf", "the paper")
     conn = scan(cfg)
     file_hash = hash_of(conn, "papers-dump/main.pdf")
     write_read(cfg, file_hash, TITLE, doi="10.2307/2171802")
@@ -33,7 +33,7 @@ def paper(cfg):  # noqa: F811
 
 
 def drag_back(cfg, home, name):  # noqa: F811
-    os.rename(home / ".Trash" / name, cfg.dropbox_root / "papers-dump" / name)
+    os.rename(home / ".Trash" / name, cfg.base / "papers-dump" / name)
 
 
 def test_removed_paper_and_appendix_stay_removed(cfg, paper_and_appendix, home):  # noqa: F811
@@ -49,7 +49,7 @@ def test_removed_paper_and_appendix_stay_removed(cfg, paper_and_appendix, home):
 
 def test_entry_whose_pdf_is_already_gone_stays_removed(cfg, paper):  # noqa: F811
     conn, _, work = paper
-    (cfg.dropbox_root / "papers-dump/main.pdf").unlink()
+    (cfg.base / "papers-dump/main.pdf").unlink()
     scanner.scan(cfg, conn)
     assert list(works.load_all(cfg)) == [work["id"]]          # losing a PDF is not removing the paper
     works.remove(cfg, conn, work["id"], trash_files=False)
@@ -74,7 +74,7 @@ def test_dragging_the_pdf_back_restores_everything(cfg, paper, home):  # noqa: F
 def test_annotated_pdf_is_removed_and_restored(cfg, paper, home):  # noqa: F811
     """Marking a PDF changes its hash; its read record is under the first one."""
     conn, _, work = paper
-    pdf(cfg.dropbox_root / "papers-dump/main.pdf", "the paper", mark="paper")
+    pdf(cfg.base / "papers-dump/main.pdf", "the paper", mark="paper")
     scanner.scan(cfg, conn)
     works.remove(cfg, conn, work["id"])
     scanner.scan(cfg, conn)
@@ -98,9 +98,9 @@ def test_pdf_back_after_the_paper_was_added_again_joins_it(cfg, paper, home):  #
 
 def test_copy_in_a_managed_folder_keeps_its_record(cfg, paper, monkeypatch):  # noqa: F811
     conn, file_hash, work = paper
-    pdf(cfg.dropbox_root / "phd/managed/main.pdf", "x")
-    (cfg.dropbox_root / "phd/managed/main.pdf").write_bytes(
-        (cfg.dropbox_root / "papers-dump/main.pdf").read_bytes())
+    pdf(cfg.base / "phd/managed/main.pdf", "x")
+    (cfg.base / "phd/managed/main.pdf").write_bytes(
+        (cfg.base / "papers-dump/main.pdf").read_bytes())
     scanner.scan(cfg, conn)
     monkeypatch.setattr(rename, "blocked_reason",
                         lambda cfg, rel: "managed" if "managed" in rel else None)

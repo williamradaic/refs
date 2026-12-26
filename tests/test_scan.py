@@ -6,6 +6,7 @@ or Dropbox would, scans again, and checks what the scanner concluded.
 
 import os
 import shutil
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ BLP = f"{READING}/berry-levinsohn-pakes-1995-automobile-prices-in-market-equilib
 def lib(tmp_path, monkeypatch):
     """A fake Dropbox root with its own throwaway index."""
     root = tmp_path / "Dropbox"
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "no-such-config.toml"))
     (root / "phd").mkdir(parents=True)
@@ -298,7 +299,7 @@ def test_a_new_index_opened_by_many_at_once(tmp_path):
 
     from refs.config import Config
     for i in range(15):
-        cfg = Config(dropbox_root=tmp_path, index_db=tmp_path / str(i) / "index.db")
+        cfg = Config(base=tmp_path, index_db=tmp_path / str(i) / "index.db")
         together = threading.Barrier(8, timeout=10)
 
         def open_it(_):
@@ -311,3 +312,40 @@ def test_a_new_index_opened_by_many_at_once(tmp_path):
 
         with ThreadPoolExecutor(8) as pool:
             assert list(pool.map(open_it, range(8))) == [0] * 8
+
+
+@pytest.mark.generic_defaults
+def test_a_folder_elsewhere_on_the_mac_is_part_of_the_library(tmp_path, monkeypatch):
+    """Its papers are found, read, listed and watched where they are, and never renamed on their own."""
+    from refs import librarybib, rename, safety
+    from refs.watch import Watcher
+    home = tmp_path / "home"
+    for rel in ("Dropbox/papers-dump/a.pdf", "oil/papers/auctions/b.pdf", "oil/data/c.pdf"):
+        (home / rel).parent.mkdir(parents=True, exist_ok=True)
+        (home / rel).write_bytes(rel.encode())
+    (tmp_path / "config.toml").write_text('library = "~/Dropbox/papers-dump"\nother_folders = ["~/oil/papers"]\n')
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
+    cfg = config.load()
+    b = "~/oil/papers/auctions/b.pdf"
+    with closing(index.connect(cfg)) as conn:
+        assert sorted(scan.scan(cfg, conn).added) == ["papers-dump/a.pdf", b]
+        assert conn.execute("SELECT slug FROM paths WHERE path=?", (b,)).fetchone()[0] == "auctions"
+        watcher = Watcher(cfg, notifier=None)
+        assert watcher.relevant(str(home.resolve() / "oil/papers/auctions/b.pdf"), False)
+        # Renamed by you, and put back.
+        new = rename.apply(cfg, b, "doe-2020-auctions.pdf")
+        assert new == "~/oil/papers/auctions/doe-2020-auctions.pdf" and cfg.absolute(new).is_file()
+        rename.undo(cfg)
+        assert cfg.absolute(b).is_file() and not scan.scan(cfg, conn).changes
+        # The folder goes away (a disk, say): its papers stay in the list.
+        (home / "oil").rename(home / "away")
+        assert scan.scan(cfg, conn).blocked[0]["path"] == "~/oil/papers"
+        assert conn.execute("SELECT COUNT(*) FROM paths").fetchone()[0] == 2
+    # The paths in library.bib lead there from where that file is.
+    assert librarybib._from_bib(cfg, b) == "../../../oil/papers/auctions/b.pdf"
+    assert librarybib._from_bib(cfg, "papers-dump/a.pdf") == "../a.pdf"
+    assert not safety.library_missing(cfg)
+    (home / "Dropbox/papers-dump").rename(home / "gone")
+    assert safety.library_missing(cfg)

@@ -32,8 +32,8 @@ def home(tmp_path, monkeypatch):
 @pytest.fixture
 def conn(cfg):  # noqa: F811
     """Two papers in the library folder."""
-    pdf(cfg.dropbox_root / "papers-dump/one.pdf", "the first paper " + "about cars " * 60)
-    pdf(cfg.dropbox_root / "papers-dump/two.pdf", "the second paper " + "about taxes " * 60)
+    pdf(cfg.base / "papers-dump/one.pdf", "the first paper " + "about cars " * 60)
+    pdf(cfg.base / "papers-dump/two.pdf", "the second paper " + "about taxes " * 60)
     conn = scan(cfg)
     for name, title in (("one", TITLE), ("two", "Taxes and Other Troubles")):
         path = f"papers-dump/{name}.pdf"
@@ -223,7 +223,7 @@ def test_a_second_copy_is_combined_not_listed(cfg, conn, name):  # noqa: F811
 @pytest.mark.parametrize("noted", [True, False])
 def test_an_annotated_pdf_keeps_its_paper_in_a_new_index(cfg, conn, noted):  # noqa: F811
     work = one(cfg)
-    path = cfg.dropbox_root / "papers-dump/one.pdf"
+    path = cfg.base / "papers-dump/one.pdf"
     old = hash_of(conn, "papers-dump/one.pdf")
     pdf(path, "the first paper " + "about cars " * 60, mark=True)
     scanner.scan(cfg, conn)
@@ -245,7 +245,7 @@ def test_an_annotated_pdf_keeps_its_paper_in_a_new_index(cfg, conn, noted):  # n
 
 def test_a_missing_library_is_not_an_empty_one(cfg, conn, tmp_path, capsys):  # noqa: F811
     before = conn.execute("SELECT COUNT(*) FROM paths").fetchone()[0]
-    os.rename(cfg.dropbox_root, tmp_path / "elsewhere")
+    os.rename(cfg.base, tmp_path / "elsewhere")
     report = scanner.scan(cfg, conn)
     assert report.blocked[0]["by"] == "missing" and not report.removed
     assert conn.execute("SELECT COUNT(*) FROM paths").fetchone()[0] == before
@@ -254,14 +254,14 @@ def test_a_missing_library_is_not_an_empty_one(cfg, conn, tmp_path, capsys):  # 
     said = client.post("/api/collections/new", json={"name": "x"}, headers=X)
     assert said.status_code == 409 and "not there" in said.json()["detail"]
     assert cli.main(["scan"]) == 1 and "not there" in capsys.readouterr().err
-    assert not cfg.dropbox_root.exists()                        # and none is made in its place
+    assert not cfg.base.exists()                        # and none is made in its place
 
 
 def test_a_watched_folder_that_is_gone_keeps_its_papers(cfg, conn, tmp_path):  # noqa: F811
-    os.rename(cfg.dropbox_root / "papers-dump", tmp_path / "elsewhere")
+    os.rename(cfg.base / "papers-dump", tmp_path / "elsewhere")
     report = scanner.scan(cfg, conn)
     assert not report.removed and report.blocked == [{"path": "papers-dump", "by": "missing", "why": "not found", "pdfs": 2}]
-    os.rename(tmp_path / "elsewhere", cfg.dropbox_root / "papers-dump")
+    os.rename(tmp_path / "elsewhere", cfg.base / "papers-dump")
     assert not scanner.scan(cfg, conn).blocked
 
 
@@ -304,7 +304,7 @@ def test_a_full_disk_leaves_no_piece_of_a_pdf(cfg, conn, monkeypatch):  # noqa: 
         raise OSError(errno.ENOSPC, "No space left on device")
     monkeypatch.setattr(Path, "write_bytes", full)
     before = sorted(cfg.absolute("papers-dump").iterdir())
-    body = (cfg.dropbox_root / "papers-dump/one.pdf").read_bytes() + b"\n%%EOF\n"
+    body = (cfg.base / "papers-dump/one.pdf").read_bytes() + b"\n%%EOF\n"
     client = TestClient(create_app(watch=False), raise_server_exceptions=False)
     said = client.post("/api/upload?name=new.pdf", content=body, headers=X)
     assert said.status_code == 507 and "disk is full" in said.json()["detail"]
@@ -351,7 +351,7 @@ def test_what_counts_as_a_whole_pdf(tmp_path, content, whole):
 def test_every_paper_is_listed(cfg):  # noqa: F811
     for i in range(850):
         name = f"n{i}.pdf"
-        (cfg.dropbox_root / "papers-dump" / name).write_bytes(b"%%PDF-1.4 %d\n%%%%EOF" % i)
+        (cfg.base / "papers-dump" / name).write_bytes(b"%%PDF-1.4 %d\n%%%%EOF" % i)
     conn = scan(cfg)
     for path, file_hash in conn.execute("SELECT path, hash FROM paths").fetchall():
         write_read(cfg, file_hash, f"Paper {path}")

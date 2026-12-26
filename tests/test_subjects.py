@@ -18,9 +18,9 @@ ECONOMICS = subjects.BY_NAME["Economics"]
 def path(tmp_path, monkeypatch):
     (tmp_path / "Dropbox" / "papers").mkdir(parents=True)
     path = tmp_path / "config.toml"
-    path.write_text('roots = ["papers"]\ndump = "papers"\n')
+    path.write_text('library = "papers"\n')
     monkeypatch.setenv("REFS_CONFIG", str(path))
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(tmp_path / "Dropbox"))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(tmp_path / "Dropbox"))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     return path
 

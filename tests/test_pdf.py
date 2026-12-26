@@ -36,7 +36,7 @@ def test_quotes_kept_by_an_older_refs_are_read_again(path, tmp_path, monkeypatch
     root = tmp_path / "Dropbox"
     (root / "papers-dump").mkdir(parents=True)
     path([LINES], [pdfs.mark("Me")]).rename(root / "papers-dump" / "a.pdf")
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setitem(config.DEFAULTS, "annotation_authors", ["Me"])
     cfg = config.load()

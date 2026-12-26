@@ -209,7 +209,7 @@ export async function follow(start, label, { verb = "adding", keepId = null, col
     }
   } catch {
     sayBad(`${APP} stopped answering while ${verb} ${label}.${
-      verb === "adding" ? ` If the PDF was saved, it is in ${state.dump}.` : ""}`);
+      verb === "adding" ? ` If the PDF was saved, it is in ${state.library}.` : ""}`);
   }
   loadSidebar();
   search(keepId);
@@ -240,9 +240,9 @@ function dropWords(event) {
   }
   // Some browsers do not say what is being dragged until it is dropped.
   const what = pdfs ? count(pdfs, "PDF") : items.length > 1 ? count(items.length, "file") : "it";
-  const { collection, dump } = state;
+  const { collection, library } = state;
   return [`Drop to add ${what}${collection ? ` to ${collection}` : ""}`,
-    `${pdfs === 1 ? "It is" : "They are"} saved in ${dump ? dump : "your library folder"} with ${
+    `${pdfs === 1 ? "It is" : "They are"} saved in ${library || "your library folder"} with ${
       pdfs === 1 ? "a tidy name" : "tidy names"}. A .bib or RIS file opens the import window.`];
 }
 

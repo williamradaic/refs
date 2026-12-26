@@ -1,7 +1,7 @@
 [project]
 name = "refs"
 version = "0.1.0"
-description = "A folder-aware reference manager that sits on top of Dropbox."
+description = "A folder-aware reference manager."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

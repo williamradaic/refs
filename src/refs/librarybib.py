@@ -9,11 +9,11 @@ It lives in refs' own folder in the library (`<state>/library.bib`, next to
 works/ and collections.json). The folder watcher (watch.py) rewrites it a few
 seconds after works or collections change, and checks once a minute for
 changes that arrived from another Mac. It is written only when its text
-changes, so Dropbox stays quiet.
+changes, so a syncing app stays quiet.
 
 The `file` field uses JabRef's format (`:path:PDF`, the one Zotero and
 Mendeley read too) with a path relative to the .bib file, so it holds on
-another Mac whose Dropbox is mounted elsewhere.
+another Mac whose folders are elsewhere.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import bib, collection, config, index, safety, works
+from . import bib, collection, config, index, library, safety, works
 
 if TYPE_CHECKING:
     import sqlite3
@@ -48,13 +48,16 @@ def _escape_jabref(text: str) -> str:
 
 
 def _library_copy(cfg: Config, locations: list[str]) -> str | None:
-    """The PDF the entry points to: the copy in the library (quick-add) folder
+    """The PDF the entry points to: the copy in the library folder
     if there is one, else the first by path."""
     if not locations:
         return None
-    dump = cfg.dump.strip("/") + "/"
-    ordered = sorted(locations)
-    return next((p for p in ordered if p.startswith(dump)), ordered[0])
+    return library.copy_of(cfg, locations) or min(locations)
+
+
+def _from_bib(cfg: Config, rel: str) -> str:
+    """The way to a PDF from the folder library.bib is in."""
+    return os.path.relpath(cfg.absolute(rel), path(cfg).parent)
 
 
 def render(cfg: Config, conn: sqlite3.Connection) -> str:
@@ -76,10 +79,6 @@ def render(cfg: Config, conn: sqlite3.Connection) -> str:
         for n in collection.cleaned(json.loads(row["collections"])):
             names[n] = None
 
-    here = path(cfg).parent
-    # Compute relative prefix from state_dir to dropbox_root once instead of per work.
-    rel_root = os.path.relpath(cfg.dropbox_root, here)
-    rel_prefix = "" if rel_root == "." else rel_root.rstrip("/") + "/"
     entries = []
     for work in sorted(all_works.values(), key=lambda w: w["citekey"]):
         if "meta" not in work:
@@ -91,7 +90,7 @@ def render(cfg: Config, conn: sqlite3.Connection) -> str:
         attached = ([("", pdf)] if pdf else []) + extras.get(work["id"], [])
         if attached:
             extra.append(("file", ";".join(
-                f"{_escape_jabref(label)}:{_escape_jabref(rel_prefix + rel)}:PDF" for label, rel in attached)))
+                f"{_escape_jabref(label)}:{_escape_jabref(_from_bib(cfg, rel))}:PDF" for label, rel in attached)))
         # Index first; explicit memberships of a work the index has not seen yet too.
         indexed = member_of.get(work["id"])
         explicit = collection.explicit(work)

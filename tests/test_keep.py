@@ -46,9 +46,9 @@ def lib(tmp_path, monkeypatch):
     (root / "papers-dump").mkdir(parents=True)
     (tmp_path / "home/.Trash").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
-    (tmp_path / "config.toml").write_text('roots = ["papers-dump"]\nannotation_authors = ["William"]\n')
+    (tmp_path / "config.toml").write_text('library = "papers-dump"\nannotation_authors = ["William"]\n')
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
 
     class Lib:

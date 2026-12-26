@@ -136,8 +136,8 @@ def test_a_name_the_description_capitalises_stays_a_name():
 def lib(tmp_path, monkeypatch):
     root = tmp_path / "Dropbox"
     (root / "Papers").mkdir(parents=True)
-    (tmp_path / "config.toml").write_text('roots = ["Papers"]\ndump = "Papers"\n')
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    (tmp_path / "config.toml").write_text('library = "Papers"\n')
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
     monkeypatch.setattr(keys, "get_api_key", lambda *_: None)

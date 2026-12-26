@@ -20,7 +20,7 @@ WORK = {
 def cfg(tmp_path: Path) -> Config:
     vault = tmp_path / "vault"
     (vault / ".obsidian").mkdir(parents=True)
-    base = Config(dropbox_root=tmp_path, index_db=tmp_path / "index.db")
+    base = Config(base=tmp_path, index_db=tmp_path / "index.db")
     return dataclasses.replace(base, notes_folder=vault / "phd" / "refs")
 
 
@@ -70,7 +70,7 @@ def test_missing_folder_means_no_write(cfg, tmp_path):
 def plain(tmp_path: Path) -> Config:
     folder = tmp_path / "paper notes"
     folder.mkdir()
-    return Config(dropbox_root=tmp_path, index_db=tmp_path / "index.db", notes_folder=folder)
+    return Config(base=tmp_path, index_db=tmp_path / "index.db", notes_folder=folder)
 
 
 def test_a_note_in_a_vault_links_to_obsidian(cfg):
@@ -121,7 +121,7 @@ def test_a_folder_that_went_missing_is_not_made_again(plain):
 
 def test_pdfs_beside_the_notes_are_still_watched(tmp_path):
     from refs.watch import Watcher
-    cfg = Config(dropbox_root=tmp_path, index_db=tmp_path / "i.db", roots=["papers"],
+    cfg = Config(base=tmp_path, index_db=tmp_path / "i.db", set_up=True, other_folders=["papers"],
                  notes_folder=tmp_path / "papers")
     watcher = Watcher(cfg, notifier=None)
     assert watcher.relevant(str(tmp_path / "papers" / "a.pdf"), False)
@@ -135,7 +135,7 @@ def test_the_page_opens_a_note_file(plain, monkeypatch):
     from fastapi.testclient import TestClient
 
     from refs.web import app
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(plain.dropbox_root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(plain.base))
     monkeypatch.setenv("REFS_INDEX_DB", str(plain.index_db))
     monkeypatch.setitem(app.config.DEFAULTS, "notes_folder", str(plain.notes_folder))
     ran = []

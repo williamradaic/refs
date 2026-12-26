@@ -1,4 +1,4 @@
-"""Quick add: turn a link or identifier into a PDF in the dump folder.
+"""Quick add: turn a link or identifier into a PDF in the library folder.
 
     refs add https://www.nber.org/papers/w32515
     refs add 2301.01234
@@ -10,7 +10,7 @@ what this Mac's network address gives it). The "+ refs" bookmarklet does
 better: it reads the page and fetches the PDF in your browser, signed in as
 you, and hands both over (the /capture page). When no PDF can be had, the
 paper is still saved as a work without a file, and the PDF attaches itself
-when you later drop it into the dump.
+when you later drop it into the library folder.
 """
 
 from __future__ import annotations
