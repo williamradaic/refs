@@ -27,54 +27,27 @@
       "port": 8378
     },
     {
-      "name": "refs-sandbox",
-      "runtimeExecutable": "env",
+      "name": "refs-demo",
+      "runtimeExecutable": "uv",
       "runtimeArgs": [
-        "REFS_CONFIG=local/sandbox/config.toml",
-        "REFS_DROPBOX_ROOT=local/sandbox/Dropbox",
-        "REFS_INDEX_DB=local/sandbox/index.db",
-        "uv",
         "run",
-        "refs",
-        "serve",
-        "--port",
-        "8379",
-        "--no-watch"
+        "python",
+        "tests/demo.py",
+        "8381"
       ],
-      "port": 8379
+      "port": 8381
     },
     {
       "name": "refs-first-run",
-      "runtimeExecutable": "env",
+      "runtimeExecutable": "uv",
       "runtimeArgs": [
-        "REFS_CONFIG=local/first-run/config.toml",
-        "REFS_DROPBOX_ROOT=local/first-run/Dropbox",
-        "REFS_INDEX_DB=local/first-run/index.db",
-        "uv",
         "run",
-        "refs",
-        "serve",
-        "--port",
-        "8380"
+        "python",
+        "tests/demo.py",
+        "8380",
+        "--setup"
       ],
       "port": 8380
-    },
-    {
-      "name": "refs-demo",
-      "runtimeExecutable": "env",
-      "runtimeArgs": [
-        "REFS_CONFIG=local/demo/config.toml",
-        "REFS_DROPBOX_ROOT=local/demo/Dropbox",
-        "REFS_INDEX_DB=local/demo/index.db",
-        "uv",
-        "run",
-        "refs",
-        "serve",
-        "--port",
-        "8381",
-        "--no-watch"
-      ],
-      "port": 8381
     }
   ]
 }

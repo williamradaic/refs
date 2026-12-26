@@ -12,7 +12,7 @@ import { search, select } from "./list.js";
 import { copyKeys, openBar, openPaperMenu, selectedKeys, selectedWorks } from "./menus.js";
 import { saveNote } from "./notes.js";
 import { closeOver, pickedPaper, revealDetails, togglePanel } from "./panels.js";
-import { openAddTo, openMoveTo } from "./pickers.js";
+import { openAddTo } from "./pickers.js";
 import { toggleMode } from "./prefs.js";
 import { clearSearch } from "./searchbar.js";
 import { openSettings } from "./settings.js";
@@ -31,7 +31,7 @@ import { count } from "./words.js";
 const KEYSETS = {
   list:  [["j k", "move"], ["⏎", "open"], ["q", "queue"], ["r", "status"], ["n", "note"], ["c b y", "copy"], ["1–4", "tabs"],
           [".", "menu"], ["[ ]", "sidebars"], ["?", "all keys"]],
-  marked: [["x", "select"], ["⌘A", "all"], ["#", "add to"], ["F", "move"], ["C", "copy to folder"], ["c b y", "copy"], ["esc", "clear"],
+  marked: [["x", "select"], ["⌘A", "all"], ["#", "add to"], ["c b y", "copy"], ["esc", "clear"],
            [".", "menu"], ["?", "all keys"]],
   note:  [["esc", "save and leave"], ["⌘S", "save"]],
   triage: [["j k", "move"], ["⏎", "accept"], ["1–3", "choose"], ["s", "skip"], ["x", "tick"], ["A", "accept ticked"],
@@ -99,12 +99,6 @@ document.addEventListener("keydown", async (event) => {
   else if (key === "A") act("appendix");
   else if (key === "p") act("preview");
   else if (key === "f") act("reveal");
-  else if (key === "F" || key === "C") {
-    event.preventDefault();
-    if (state.marked.size) { batchAct(key === "C" ? "copy" : "move"); return; }
-    const p = state.items[state.selected]?.locations[0]?.path;
-    if (p) openMoveTo([p], key === "C" ? "copy" : "move");
-  }
   else if (key === "#") {
     event.preventDefault();
     if (state.marked.size) { batchAct("collect"); return; }

@@ -11,13 +11,15 @@ Finder is the same as re-filing it in the app. The rules, tried in order:
 
 Example, with "Research" watched:
     Research/bets/readings/03-demand-estimation-ii/blp.pdf
-    -> key "Research/bets", area "Research", slug "bets", section "readings",
-       topic "Demand estimation II", order 3
+    -> key "Research/bets", area "Research", slug "bets",
+       below "readings/03-demand-estimation-ii"
+
+The folders below a project are only words to search by. Headings in a project
+come from the projects inside it (collection.py).
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import PurePosixPath
@@ -26,13 +28,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .config import Config
 
-# "03-demand-estimation-ii" -> order 3, name "demand-estimation-ii"
-ORDERED_RE = re.compile(r"^(\d{1,3})[-_ .]+(.+)$")
-_TOPIC_SPLIT_RE = re.compile(r"[-_\s]+")
-
-ROMAN = {"ii", "iii", "iv", "vi", "vii", "viii", "ix"}
-
-
 @dataclass(frozen=True)
 class Context:
     """Where a file lives, in the vocabulary of projects."""
@@ -40,27 +35,12 @@ class Context:
     key: str                        # stable identifier, e.g. "Research/bets"
     area: str                       # the watched folder's name, or dump, shared, other
     slug: str | None = None         # the project's folder: "bets"
-    section: str | None = None      # first folder below the project: "readings"
-    topic: str | None = None        # "Demand estimation II"
-    topic_order: int | None = None  # 3
+    below: str = ""                 # the folders inside it: "readings/03-demand"
 
-
-def pretty_topic(folder: str) -> tuple[str, int | None]:
-    """"03-demand-estimation-ii" -> ("Demand estimation II", 3)."""
-    order: int | None = None
-    name = folder
-    ordered = ORDERED_RE.match(folder)
-    if ordered:
-        order, name = int(ordered.group(1)), ordered.group(2)
-    words = _TOPIC_SPLIT_RE.split(name.strip())
-    # Roman numerals are upper-cased; "i" only when it is the last word, since
-    # elsewhere it is more likely part of a phrase.
-    words = [
-        w.upper() if (w.lower() in ROMAN or (w.lower() == "i" and i == len(words) - 1 and i > 0)) else w
-        for i, w in enumerate(words)
-    ]
-    label = " ".join(w for w in words if w)
-    return (label[:1].upper() + label[1:] if label else folder), order
+    @property
+    def in_readings(self) -> bool:
+        """In a folder of a "readings" folder (also "Required Readings")?"""
+        return any("reading" in folder.lower() for folder in self.below.split("/")[:-1])
 
 
 # --- The layout of one library -----------------------------------------------
@@ -83,7 +63,6 @@ class Layout:
         """Work out the context of a file from its library-relative path."""
         dirs = PurePosixPath(rel_path).parts[:-1]   # folders only, file name dropped
 
-        # --- Step 1: find the context and how many folders it uses up -------
         key, area, slug = "other", "other", None
         used = 0   # number of leading folders that belong to the context itself
 
@@ -107,19 +86,7 @@ class Layout:
             area = key = dirs[0]
             used = 1
 
-        # --- Step 2: read section and topic from the folders below the context
-        below = dirs[used:]
-        section = below[0] if below else None
-
-        topic, topic_order = None, None
-        for i, folder in enumerate(below):
-            # A "readings" folder (also "Required Readings") groups papers by topic:
-            # the folder right under it names the topic.
-            if "reading" in folder.lower() and i + 1 < len(below):
-                topic, topic_order = pretty_topic(below[i + 1])
-                break
-
-        return Context(key, area, slug, section, topic, topic_order)
+        return Context(key, area, slug, "/".join(dirs[used:]))
 
 
 @lru_cache(maxsize=64)

@@ -14,7 +14,7 @@ import { chooseImportFolder } from "./folder_import.js";
 import { takeInbox } from "./inbox.js";
 import { renderList, search, sortItems } from "./list.js";
 import { noteSaved, saveNote } from "./notes.js";
-import { collect, openAddTo, openMoveTo } from "./pickers.js";
+import { collect, openAddTo } from "./pickers.js";
 import { mergePapers, removePapers } from "./questions.js";
 import { workLink } from "./router.js";
 import { loadSidebar, markSidebar } from "./sidebar.js";
@@ -123,8 +123,6 @@ $("detail").addEventListener("click", async (event) => {
   if (el.dataset.identify) identify(el.dataset.identify);
   else if (el.dataset.open) post("/api/open", { path: el.dataset.open });
   else if (el.dataset.reveal) post("/api/open", { path: el.dataset.reveal, reveal: true });
-  else if (el.dataset.fileto) openMoveTo([el.dataset.fileto]);
-  else if (el.dataset.copyto) openMoveTo([el.dataset.copyto], "copy");
   else if (el.dataset.batch) batchAct(el.dataset.batch);
   else if (event.target.dataset.qpin && state.currentWork) {
     const item = state.items[state.selected];
@@ -192,7 +190,7 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.appendixOff && state.currentWork) detachAppendix(el.dataset.appendixOff);
   else if (el.dataset.appendixAdd) { const f = $("appendix-form"); f.hidden = !f.hidden; if (!f.hidden) $("appendix-link").focus(); }
   else if (el.dataset.appendixChoose) $("appendix-file").click();
-  else if (el.dataset.dl) takeDownloads(el.dataset.dl);
+  else if (el.dataset.dl) takeDownloads();
   else if (el.dataset.inbox) takeInbox();
   else if (el.dataset.folderDo) chooseImportFolder();
   else if (el.dataset.pull) pullMarks(el.dataset.pull);

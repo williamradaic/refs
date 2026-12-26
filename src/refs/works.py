@@ -798,7 +798,7 @@ def merge(cfg: Config, keep_id: str, drop_id: str) -> dict:
 def remove(cfg: Config, conn, work_id: str, *, trash_files: bool = True) -> dict:
     """Remove a work from the library: move its PDFs (if any and `trash_files`)
     to the macOS Trash and archive its work record in `<state>/trash/`.
-    Managed folders (canvas-sync, Git, Overleaf) are skipped rather than touched.
+    Managed folders (Git, Overleaf) are skipped rather than touched.
 
     The read records of its files are archived too: `sync` makes a work for
     every read record, so one left behind would bring the paper back without

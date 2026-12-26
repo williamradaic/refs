@@ -8,7 +8,7 @@ everything in its children.
 Two kinds of membership:
 
   explicit  stored on the work, `user.collections` (works.py): you put the
-            paper there (the page, `refs collection add`, a Zotero import).
+            paper there (the page, `refs project add`, a Zotero import).
   implicit  read off the folders (contexts.py): a PDF in a project's folder,
             such as a shared one, is in that collection; it cannot be removed
             except by moving the file.
@@ -47,7 +47,7 @@ _CLEAN_RE = re.compile(r"[^a-z0-9._-]+")
 
 
 class Invalid(ValueError):
-    """A collection name or setting that cannot be used; the message says why."""
+    """A project name or setting that cannot be used; the message says why."""
 
 
 # The page can send two changes at once, each on its own thread. Every function
@@ -72,8 +72,35 @@ def clean_name(text: str) -> str:
              for part in text.strip().lstrip("#").split("/")]
     name = "/".join(parts)
     if not NAME_RE.match(name):
-        raise Invalid(f"{text!r} cannot be a collection name (use letters, digits, - and /)")
+        raise Invalid(f"{text!r} cannot be a project name (use letters, digits, - and /)")
     return name
+
+
+def topic_part(heading: str) -> str | None:
+    """A heading of a reading list as the name of a part: "Demand estimation II"
+    -> "demand-estimation-ii"; a number in front goes. None if no name is left."""
+    try:
+        return clean_name(re.sub(r"^[\d\s&,.+_-]+(?=\D)", "", heading.strip()).replace("/", "-"))
+    except Invalid:
+        return None
+
+
+def place_parts(registry: dict[str, dict], project: str, parts: list[dict]) -> None:
+    """Give new parts of a project ({"name", "label", "number"}, in the order of
+    their reading list) their place and heading. A part that has one keeps it.
+    The list's own numbers ("Week 3") count when every part has one; else the
+    parts follow the ones already there."""
+    known = {n for n, e in registry.items() if parent(n) == project and e.get("order") is not None}
+    last = max((registry[n]["order"] for n in known), default=0)
+    numbers = [p["number"] for p in parts]
+    own = None not in numbers and len(set(numbers)) == len(numbers)
+    for at, part in enumerate(parts, start=1):
+        entry = registry.setdefault(f"{project}/{part['name']}", _new_entry())
+        if entry.get("order") is None:
+            last += 1
+            entry["order"] = part["number"] if own else last
+        if not entry.get("label"):
+            entry["label"] = part["label"]
 
 
 def matches(name: str, wanted: str) -> bool:
