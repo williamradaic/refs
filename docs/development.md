@@ -93,6 +93,7 @@ linked by that commit, and taken out in the next.
 | `rename.py`, `organize.py` | tidy names, copies into a shared folder, new folders, identical files (journaled, undoable) |
 | `downloads.py` | PDFs in ~/Downloads: which look like papers (read on this Mac, free), taking them into the library, trashing copies refs has |
 | `capture.py` | quick add: reading links and identifiers, finding a PDF, the bookmarklet's key |
+| `searches.py` | saved searches: their names and texts, in `searches.json` |
 | `suggest.py` | what a search that found nothing probably meant ("mortage" for "mortgage") |
 | `ask.py` | the model ranks a shortlist when local search is unsure |
 | `doctor.py`, `agents.py`, `service.py`, `keys.py` | `refs doctor` and `uninstall`, the agent skill, the login service, the Keychain |
@@ -165,7 +166,7 @@ is already a work by itself is left there, and the page offers to attach it.
 | Index (rebuildable cache), the text of the PDFs (about 120 MB per 1,000 papers), search vectors, AI answers, reading ledger | `~/Library/Application Support/refs/index.db` |
 | Daily copies of the records, messages about them | `~/Library/Application Support/refs/copies/<library>/` |
 | Search model (about 130 MB, downloaded once), registry cache | `~/Library/Caches/refs/` |
-| Works, read records, rename journal, `review.json`, `collections.json`, `notices.json`, `library.bib`, annotation backups (synced) | `.refs/` in the library folder, or `state_dir` |
+| Works, read records, rename journal, `review.json`, `collections.json`, `searches.json`, `notices.json`, `library.bib`, annotation backups (synced) | `.refs/` in the library folder, or `state_dir` |
 | Reading notes | `<notes_folder>/<citekey>.md` (`obsidian_vault` and `obsidian_folder` in older settings files are still read) |
 | AI service keys (one each), OpenAlex key (optional) | macOS Keychain, item `refs` |
 | Login service, log | `~/Library/LaunchAgents/com.williamradaic.refs.plist`, `~/Library/Logs/refs.log` |

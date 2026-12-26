@@ -335,7 +335,7 @@ def rename(cfg: Config, old: str, new: str, conn: sqlite3.Connection | None = No
     A name in another project ("220a" -> "coursework/220a") moves it there. Its
     place was one among its old siblings, so it is forgotten, or becomes `order`.
     """
-    from . import works
+    from . import searches, works
 
     if conn is not None:
         settle_looks(cfg, conn)
@@ -360,6 +360,7 @@ def rename(cfg: Config, old: str, new: str, conn: sqlite3.Connection | None = No
     if moved:
         registry = {n: e for n, e in registry.items() if not matches(n, old)} | moved
         save(cfg, registry)
+    searches.project_renamed(cfg, old, new)
     return count
 
 

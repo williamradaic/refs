@@ -12,3 +12,7 @@ export function sentence(text) {
 
 // A search without what a minus leaves out: -survey, -"field experiment", -author:smith.
 export const wordsKept = (query) => query.replace(/(^|\s)[-−](?:["“”„][^"“”„]*["“”„]?|\S+)/g, "$1");
+
+// A search with filters after it. A quote still open is closed first, or it would take them in.
+export const withFilters = (query, filters) =>
+  [query.trim().split(/\s+/).join(" ") + ((query.match(/["“”„]/g)?.length ?? 0) % 2 ? '"' : ""), ...filters].join(" ");
