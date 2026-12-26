@@ -9,7 +9,9 @@ the system tells us). The browser and you notice nothing.
 from __future__ import annotations
 
 import ctypes
+import ipaddress
 import os
+import socket
 import struct
 import subprocess
 import sys
@@ -29,11 +31,27 @@ class Protocol(AutoHTTPProtocol):
 
 def mine(port: int, server_port: int) -> bool:
     """Is the connection from local `port` to this server from your account?
-    True as well when the system does not say (it always should)."""
-    uid = (_linux if sys.platform.startswith("linux") else _mac)(port, server_port)
-    if uid is None and sys.platform == "darwin":
-        return _lsof(port)
-    return uid is None or uid in {os.getuid(), 0}
+    Fails closed when the system cannot identify the peer."""
+    if sys.platform.startswith("linux"):
+        uid = _linux(port, server_port)
+        return uid is not None and uid in {os.getuid(), 0}
+    if sys.platform == "darwin":
+        uid = _mac(port, server_port)
+        if uid is not None:
+            return uid in {os.getuid(), 0}
+        return _lsof(port, server_port)
+    return False
+
+
+def _is_loopback_hex(addr_hex: str) -> bool:
+    """True if a hex address from /proc/net/tcp or /proc/net/tcp6 is loopback."""
+    if len(addr_hex) == 8:
+        return ipaddress.IPv4Address(socket.ntohl(int(addr_hex, 16))).is_loopback
+    if len(addr_hex) == 32:
+        words = [socket.ntohl(int(addr_hex[i:i + 8], 16)) for i in range(0, 32, 8)]
+        ip = ipaddress.IPv6Address(struct.pack("!4I", *words))
+        return ip.is_loopback or (ip.ipv4_mapped is not None and ip.ipv4_mapped.is_loopback)
+    return False
 
 
 def _linux(port: int, server_port: int) -> int | None:
@@ -43,10 +61,14 @@ def _linux(port: int, server_port: int) -> int | None:
                 next(handle)
                 for line in handle:
                     parts = line.split()
-                    if (int(parts[1].rsplit(":", 1)[1], 16) == port
-                            and int(parts[2].rsplit(":", 1)[1], 16) == server_port):
+                    local_addr, local_port = parts[1].rsplit(":", 1)
+                    remote_addr, remote_port = parts[2].rsplit(":", 1)
+                    if (int(local_port, 16) == port
+                            and int(remote_port, 16) == server_port
+                            and _is_loopback_hex(local_addr)
+                            and _is_loopback_hex(remote_addr)):
                         return int(parts[7])
-        except (OSError, StopIteration):
+        except (OSError, StopIteration, IndexError, ValueError):
             continue
     return None
 
@@ -93,13 +115,21 @@ def _find(data: bytes, port: int, server_port: int) -> int | None:
     return None
 
 
-def _lsof(port: int) -> bool:
+def _lsof(port: int, server_port: int) -> bool:
     """The slow way: does a program of yours have this connection? lsof lists
     only your own programs' connections, so another account's is not found."""
     try:
         done = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-u", str(os.getuid()), f"-iTCP:{port}", "-Fn"],
                               capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
-        return True
-    # "127.0.0.1:51234->127.0.0.1:8377": the asking end, not this server's own.
-    return any(line.startswith("n") and line.split("->")[0].endswith(f":{port}") for line in done.stdout.splitlines())
+        return False
+    # "n127.0.0.1:51234->127.0.0.1:8377": require both local and remote loopback endpoints.
+    expected_locals = {f"127.0.0.1:{port}", f"[::1]:{port}"}
+    expected_remotes = {f"127.0.0.1:{server_port}", f"[::1]:{server_port}"}
+    for line in done.stdout.splitlines():
+        if not line.startswith("n") or "->" not in line:
+            continue
+        local, remote = line[1:].split("->", 1)
+        if local in expected_locals and remote in expected_remotes:
+            return True
+    return False

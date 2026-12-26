@@ -205,6 +205,11 @@ def test_dates_carry_the_time_of_day_for_sorting(lib):
     records.write_json(path, work)
     for rel in (DUMP_NAME, f"{READINGS}/blp.pdf"):
         os.utime(lib.root / rel, (1_700_000_000, 1_700_000_000 + (rel == DUMP_NAME) * 3600))
+    conn = index.connect(lib.cfg)
+    try:
+        scan.scan(lib.cfg, conn)
+    finally:
+        conn.close()
 
     [item] = [i for i in lib.client.get("/api/search").json()["items"] if i["work_id"]]
     utc = lambda *a: datetime(*a, tzinfo=timezone.utc).timestamp()    # noqa: E731

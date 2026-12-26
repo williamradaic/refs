@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import subprocess
 import sys
 import zipfile
@@ -75,12 +76,16 @@ def make_extension(cfg: config.Config) -> Path:
     }
     path = extension_path(cfg)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.tmp")
-    with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as bundle:
-        bundle.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
-        bundle.writestr("server/start.json", json.dumps(start, indent=2))      # (the format wants a file here)
-        bundle.write(Path(__file__).parent / "web/static/icons/app-512.png", "icon.png")
-    temporary.replace(path)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp")
+    try:
+        with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
+            bundle.writestr("server/start.json", json.dumps(start, indent=2))      # (the format wants a file here)
+            bundle.write(Path(__file__).parent / "web/static/icons/app-512.png", "icon.png")
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
     return path
 
 
@@ -148,13 +153,25 @@ def connect_chatgpt(on: bool = True) -> None:
     else:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.refs.tmp")
-    temporary.write_text(tomlkit.dumps(document), encoding="utf-8")
-    if path.exists():
-        temporary.chmod(path.stat().st_mode & 0o777)       # it can hold secrets of other servers
-    else:
-        temporary.chmod(0o600)
-    temporary.replace(path)
+    try:
+        mode = path.stat().st_mode & 0o777       # it can hold secrets of other servers
+    except OSError:
+        mode = 0o600
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(6)}.refs.tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        try:
+            os.fchmod(fd, mode)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                fd = -1
+                handle.write(tomlkit.dumps(document))
+        finally:
+            if fd >= 0:
+                os.close(fd)
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def about() -> dict:

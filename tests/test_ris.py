@@ -140,10 +140,10 @@ def test_in_through_the_page_and_out_again(lib, tmp_path, capsys):
         assert set(saved) == {"BLP95", "nevo2001measuring"}
         assert saved["BLP95"]["meta"]["status"] == "imported" and "demand and supply" in saved["BLP95"]["description"]
 
-        whole = page.post("/api/ris", json={"name": "219a/io"}).json()
+        whole = page.post("/api/ris", json={"name": "219a/io"}, headers=H).json()
         assert (whole["count"], whole["filename"]) == (2, "219a-io.ris")
         assert [i["key"] for i in batch.parse_input(whole["ris"])] == ["BLP95", "nevo2001measuring"]
-        single = page.post("/api/ris", json={"work_ids": [saved["BLP95"]["id"], "gone"]}).json()
+        single = page.post("/api/ris", json={"work_ids": [saved["BLP95"]["id"], "gone"]}, headers=H).json()
         assert (single["count"], single["filename"]) == (1, "BLP95.ris")
 
     out = tmp_path / "all.ris"

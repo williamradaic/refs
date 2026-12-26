@@ -13,6 +13,7 @@ import copy
 import dataclasses
 import errno
 import hashlib
+import inspect
 from email.parser import BytesParser
 from email.policy import default as email_policy
 import json
@@ -27,6 +28,7 @@ from contextlib import asynccontextmanager, closing
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 
 from fastapi import Body, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -36,7 +38,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, chatapps, cite, collection, config, downloads, extract, folderimport,
                 fulltext, highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, query, reading, records, rename, resolve,
-                ris, safety, searches, settings, shared, storage, subjects, suggest, updates, venues, works, zotero)
+                ris, safety, searches, settings, shared, subjects, suggest, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
 from .. import contexts as contexts_mod     # sidebar() has a local named `contexts`
@@ -47,19 +49,81 @@ from . import peer
 from . import undo as undoing            # an endpoint below is called `undo`
 
 STATIC = Path(__file__).parent / "static"
+MAX_PDF_UPLOAD = 150 * 1024 * 1024          # 150 MB cap for PDF uploads and capture endpoints
+_CID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_MAX_JOBS = 200
+_JOB_TTL = 3600                             # prune completed jobs after 1 hour
+_MAX_CAPTURES = 500
+_SUBRESOURCE_DESTS = frozenset({"image", "script", "style", "font", "audio", "video", "object", "embed", "iframe"})
 
 
-def _refs_origin(origin: str) -> bool:
-    """Is this Origin header one of refs' own addresses (any port)?"""
-    from urllib.parse import urlsplit
-    host = (urlsplit(origin).hostname or "").lower()
-    return host in {"localhost", "127.0.0.1", "::1", "refs.test"} or host.endswith(".localhost")
+async def _read_body_limited(request: Request, max_bytes: int = MAX_PDF_UPLOAD) -> bytes:
+    """Stream the request body up to `max_bytes`, raising 413 as soon as the limit is exceeded."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                raise HTTPException(413, "upload is too large")
+        except ValueError:
+            pass
+    buf = bytearray()
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        if len(buf) + len(chunk) > max_bytes:
+            raise HTTPException(413, "upload is too large")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _cli_flag(flag: str, value: str) -> list[str]:
+    """Pass a CLI option value safely even when `value` begins with `-`."""
+    return [f"{flag}={value}"] if value.startswith("-") else [flag, value]
+
+
+def _request_port(request: Request) -> int | None:
+    """The port this server is listening on, or None for Starlette's synthetic TestClient host."""
+    server = request.scope.get("server")
+    if server and server[0] not in {"testserver", "refs.test"}:
+        return server[1]
+    return None
+
+
+def _refs_origin(origin: str, request_port: int | None = None) -> bool:
+    """Is this Origin/Referer header one of refs' own addresses (and port, when known)?"""
+    parsed = urlsplit(origin)
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    host = (parsed.hostname or "").lower()
+    if not (host in {"localhost", "127.0.0.1", "::1", "refs.test", "testserver"} or host.endswith(".localhost")):
+        return False
+    if request_port is not None and host not in {"refs.test", "testserver"}:
+        origin_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if origin_port != request_port:
+            return False
+    return True
+
+
+def _validate_bib_path(bib_file: str | None, target: Path | None) -> None:
+    """Ensure a collection's .bib path ends with .bib, has no `..` traversal, and is not a directory."""
+    if bib_file and ".." in Path(bib_file).parts:
+        raise HTTPException(400, "a .bib file path cannot contain '..'")
+    if target is not None:
+        if target.suffix.lower() != ".bib":
+            raise HTTPException(400, "the file must end with .bib")
+        if target.is_dir():
+            raise HTTPException(400, f"{target.name} is a folder, not a .bib file")
+
+
+def _supports_include_appendices() -> bool:
+    return "include_appendices" in inspect.signature(index.search).parameters
 
 
 def create_app(watch: bool = False) -> FastAPI:
     """The server. `watch=True` also follows the folders for changes (watch.py)
     for as long as the server runs, which is how `refs serve` starts it."""
     cfg = config.load()
+    cfg_lock = threading.Lock()
     watcher = None
     if watch:
         from ..watch import Watcher
@@ -97,27 +161,8 @@ def create_app(watch: bool = False) -> FastAPI:
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
     # --- who may talk to this server -----------------------------------------------
-    # 1. Only this computer. The server already listens on 127.0.0.1 only; this
-    #    check is a second lock in case it is ever started some other way.
-    @app.middleware("http")
-    async def local_only(request, call_next):
-        client = request.client.host if request.client else ""
-        if client not in {"127.0.0.1", "::1", "testclient"}:
-            return PlainTextResponse(f"{APP} only answers this computer.", status_code=403)
-        # ... and only you: other accounts on this Mac reach 127.0.0.1 too (peer.py).
-        # Asked once for each connection, which can take 50 ms on a Mac.
-        server = request.scope.get("server")
-        connection = request.scope.get("state", {}).get("connection", {})
-        if client != "testclient" and server and not connection.get("mine"):
-            if not await run_in_threadpool(peer.mine, request.client.port, server[1]):
-                return PlainTextResponse(f"This {APP} belongs to another account on this computer.", status_code=403)
-            connection["mine"] = True
-        response = await call_next(request)
-        # Another website may not show refs inside its own page, where it could
-        # trick you into pressing refs' buttons.
-        response.headers["X-Frame-Options"] = "SAMEORIGIN"
-        response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
-        return response
+    # Starlette runs middleware in LIFO order (last registered runs first on incoming
+    # requests): TrustedHostMiddleware -> local_only -> revalidate -> same_site_only -> library_there.
 
     # While the library folder is not there (a disk not connected, a folder
     # moved), nothing in it can be changed; settings can.
@@ -126,25 +171,43 @@ def create_app(watch: bool = False) -> FastAPI:
 
     @app.middleware("http")
     async def library_there(request, call_next):
+        cur = cfg
         if request.method == "POST" and not request.url.path.startswith(_WITHOUT_LIBRARY) \
-                and not config.not_set_up(cfg) and safety.library_missing(cfg):
-            said = f"The library folder is not there: {config.short_home(cfg.absolute(cfg.library))}. Nothing was changed."
+                and not config.not_set_up(cur) and await run_in_threadpool(safety.library_missing, cur):
+            said = f"The library folder is not there: {config.short_home(cur.absolute(cur.library))}. Nothing was changed."
             return JSONResponse({"error": said, "detail": said}, status_code=409)
         return await call_next(request)
 
     # 3. Only from refs' own page. A browser names the site a request comes from
-    #    (Origin) on every POST; anything that changes something must come from a
-    #    refs address. The bookmarklet's token-authenticated capture endpoints
-    #    (/api/capture-upload, /capture-form) verify the per-Mac secret instead so
-    #    they still work when a publisher sets Cross-Origin-Opener-Policy.
+    #    (Origin / Sec-Fetch-Site); anything that reads or changes /api/* must come
+    #    from a refs address on this port. The bookmarklet's token-authenticated
+    #    capture endpoints (/api/capture-upload, /capture-form, /api/capture-status/*)
+    #    verify the per-Mac secret instead so they still work across origins.
     _TOKEN_CAPTURE_PATHS = {"/api/capture-upload", "/capture-form"}
 
     @app.middleware("http")
     async def same_site_only(request, call_next):
+        path = request.url.path
+        port = _request_port(request)
+        sec_fetch_site = (request.headers.get("sec-fetch-site") or "").lower()
+        sec_fetch_dest = (request.headers.get("sec-fetch-dest") or "").lower()
+        origin = request.headers.get("origin")
+        referer = request.headers.get("referer")
+        capture_cors = path in _TOKEN_CAPTURE_PATHS or path.startswith("/api/capture-status/")
+
+        if path.startswith("/api/") and not capture_cors:
+            if sec_fetch_site in {"cross-site", "same-site"}:
+                return PlainTextResponse(f"{APP} only answers its own page.", status_code=403)
+            if origin is not None and not _refs_origin(origin, port):
+                return PlainTextResponse(f"{APP} only answers its own page.", status_code=403)
+            if sec_fetch_dest in _SUBRESOURCE_DESTS:
+                return PlainTextResponse(f"{APP} only answers its own page.", status_code=403)
+            if referer is not None and not _refs_origin(referer, port):
+                return PlainTextResponse(f"{APP} only answers its own page.", status_code=403)
+
         if request.method not in {"GET", "HEAD", "OPTIONS"} \
-                and request.url.path not in _TOKEN_CAPTURE_PATHS:
-            origin = request.headers.get("origin")
-            if origin is not None and not _refs_origin(origin):
+                and path not in _TOKEN_CAPTURE_PATHS:
+            if (origin is not None and not _refs_origin(origin, port)) or sec_fetch_site in {"cross-site", "same-site"}:
                 return PlainTextResponse(f"{APP} only takes changes from its own page.", status_code=403)
         return await call_next(request)
 
@@ -168,6 +231,30 @@ def create_app(watch: bool = False) -> FastAPI:
             response.headers["Cache-Control"] = "no-cache"
         return response
 
+    # 1. Only this computer. The server already listens on 127.0.0.1 only; this
+    #    check is a second lock in case it is ever started some other way.
+    #    Registered after library_there/same_site_only/revalidate so it runs FIRST.
+    @app.middleware("http")
+    async def local_only(request, call_next):
+        client = request.client.host if request.client else ""
+        if client not in {"127.0.0.1", "::1", "testclient"}:
+            return PlainTextResponse(f"{APP} only answers this computer.", status_code=403)
+        # ... and only you: other accounts on this Mac reach 127.0.0.1 too (peer.py).
+        # Asked once for each connection, which can take 50 ms on a Mac.
+        server = request.scope.get("server")
+        connection = request.scope.get("state", {}).get("connection", {})
+        if client != "testclient" and server and not connection.get("mine"):
+            if not await run_in_threadpool(peer.mine, request.client.port, server[1]):
+                return PlainTextResponse(f"This {APP} belongs to another account on this computer.", status_code=403)
+            connection["mine"] = True
+        response = await call_next(request)
+        # Another website may not show refs inside its own page, where it could
+        # trick you into pressing refs' buttons.
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
     # 2. Only under its own names. This stops a web page elsewhere from pointing
     #    a domain it controls at 127.0.0.1 and talking to refs through the browser.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[
@@ -178,6 +265,45 @@ def create_app(watch: bool = False) -> FastAPI:
     # take from seconds to minutes. The request returns at once with a job id,
     # and the page asks how the job is doing until it finishes.
     jobs: dict[str, dict] = {}
+    jobs_lock = threading.Lock()
+
+    def _prune_jobs_locked() -> None:
+        now = time.time()
+        expired = [jid for jid, info in jobs.items()
+                   if info.get("state") != "running" and now - info.get("finished", info.get("started", 0)) > _JOB_TTL]
+        for jid in expired:
+            jobs.pop(jid, None)
+        if len(jobs) > _MAX_JOBS:
+            finished = sorted(
+                ((info.get("finished", info.get("started", 0)), jid)
+                 for jid, info in jobs.items() if info.get("state") != "running"),
+            )
+            for _, jid in finished[: max(0, len(jobs) - _MAX_JOBS)]:
+                jobs.pop(jid, None)
+
+    def _new_job(label: str, message: str = "") -> str:
+        job_id = secrets.token_hex(4)
+        with jobs_lock:
+            _prune_jobs_locked()
+            jobs[job_id] = {"state": "running", "label": label, "message": message, "started": time.time()}
+        return job_id
+
+    def _update_job(job_id: str, **fields) -> None:
+        with jobs_lock:
+            entry = jobs.get(job_id)
+            if entry is None:
+                return
+            entry.update(fields)
+            if fields.get("state") in {"done", "failed"}:
+                entry["finished"] = time.time()
+
+    def _get_job(job_id: str) -> dict | None:
+        with jobs_lock:
+            _prune_jobs_locked()
+            found = jobs.get(job_id)
+            if found is None:
+                return None
+            return {**found, "seconds": int(time.time() - found["started"])}
 
     def start_add(thing: str | list[str], label: str, queue: bool = False, hints: dict | None = None,
                   collections: list[str] | None = None, appendix_of: str | None = None) -> dict:
@@ -186,28 +312,29 @@ def create_app(watch: bool = False) -> FastAPI:
         not fetch the page again. A list of `thing`s (PDFs taken in from
         Downloads) is one job: `refs add` for each in turn, with "2 of 5" as
         the message while it runs."""
-        job_id = secrets.token_hex(4)
-        jobs[job_id] = {"state": "running", "label": label, "message": "", "started": time.time()}
+        job_id = _new_job(label)
         options = ["--queue"] if queue else []
         for key, flag in (("doi", "--doi"), ("pdf_url", "--pdf-url"), ("source_url", "--source-url")):
             if (hints or {}).get(key):
-                options += [flag, str(hints[key])]
+                options += _cli_flag(flag, str(hints[key]))
         if hints and (hints.get("doi") or hints.get("pdf_url")):
             options.append("--no-page")
         for name in collections or []:                # projects to put it in
-            options += ["--to", name]
+            options += _cli_flag("--to", str(name))
         if appendix_of:                               # a work id: file it as that paper's appendix
-            options = ["--appendix-of", appendix_of]
+            options = _cli_flag("--appendix-of", str(appendix_of))
         things = [thing] if isinstance(thing, str) else list(thing)
 
         def run() -> None:
             failed, last = [], ""
             for n, one in enumerate(things, 1):
                 if len(things) > 1:
-                    jobs[job_id]["message"] = f"{n} of {len(things)}: {Path(one).name}"
+                    _update_job(job_id, message=f"{n} of {len(things)}: {Path(one).name}")
                 try:
-                    done = subprocess.run([sys.executable, "-m", "refs.cli", "add", one, *options],
-                                          capture_output=True, text=True, timeout=1800)
+                    cmd = ([sys.executable, "-m", "refs.cli", "add", *options, "--", one]
+                           if one.startswith("-")
+                           else [sys.executable, "-m", "refs.cli", "add", one, *options])
+                    done = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
                     last = (done.stdout or done.stderr).strip()
                     if last.startswith("Traceback "):       # a bug: its last line says what went wrong
                         last = f"{APP} hit an error: {last.splitlines()[-1]}"
@@ -217,13 +344,13 @@ def create_app(watch: bool = False) -> FastAPI:
                     last = f"{type(error).__name__}: {error}"
                     failed.append(f"{Path(one).name}: {last}")
             if len(things) == 1:
-                jobs[job_id].update(state="failed" if failed else "done", message=last,
-                                    work=None if failed or appendix_of else added_work(last))
+                _update_job(job_id, state="failed" if failed else "done", message=last,
+                            work=None if failed or appendix_of else added_work(last))
             else:
                 summary = f"read {len(things) - len(failed)} of {len(things)} PDFs"
-                jobs[job_id].update(state="failed" if len(failed) == len(things) else "done",
-                                    message="\n".join([summary + (f"; {len(failed)} failed" if failed else ""),
-                                                       *failed]))
+                _update_job(job_id, state="failed" if len(failed) == len(things) else "done",
+                            message="\n".join([summary + (f"; {len(failed)} failed" if failed else ""),
+                                               *failed]))
 
         threading.Thread(target=run, daemon=True).start()
         return {"job": job_id}
@@ -231,8 +358,9 @@ def create_app(watch: bool = False) -> FastAPI:
     def added_work(output: str) -> dict | None:
         """The paper `refs add` says it added (its second line names the
         citekey), so the page can call it by its name and show it."""
+        cur = cfg
         found = re.match(r"[^\n]*\n  (?:.*   )?@(\S+)", output)
-        work = found and next((w for w in works.load_all_readonly(cfg).values()
+        work = found and next((w for w in works.load_all_readonly(cur).values()
                                if w.get("citekey") == found[1]), None)
         if not work or "meta" not in work:
             return None
@@ -243,19 +371,20 @@ def create_app(watch: bool = False) -> FastAPI:
         return {"id": work["id"], "label": f"{who} ({meta['year']})" if meta.get("year") else who,
                 "has_pdf": bool(work.get("files")), "review": meta.get("status") == "needs-review"}
 
-    def db():
-        return closing(index.connect(cfg))
+    def db(cur: config.Config | None = None):
+        return closing(index.connect(cur or cfg))
 
     def collect_known(paths: list[str], names: list[str]) -> list[str]:
         """PDFs refs already has, added again with collections: put their
         papers in those collections. Returns the names used."""
         if not names or not paths:
             return []
-        with db() as conn:
+        cur = cfg
+        with db(cur) as conn:
             ids = [row["work_id"] for path in paths
                    if (row := conn.execute("SELECT f.work_id FROM paths p JOIN files f ON f.hash = p.hash "
                                            "WHERE p.path=?", (path,)).fetchone()) and row["work_id"]]
-            used = shared.collect(cfg, conn, ids, names) if ids else []
+            used = shared.collect(cur, conn, ids, names) if ids else []
         if used:
             library_changed()
         return used
@@ -264,23 +393,26 @@ def create_app(watch: bool = False) -> FastAPI:
     def changes() -> dict:
         """What the folder watcher last did. The page polls this and reloads the
         list when `generation` moves, so a PDF saved in Finder shows up by itself."""
-        said = safety.messages(cfg)
+        cur = cfg
+        said = safety.messages(cur)
         if watcher is None:
-            return {"safety": said, "blocked": gone(), "program": access.program(), "library": library_name(),
+            return {"safety": said, "blocked": gone(cur), "program": access.program(), "library": library_name(cur),
                     "watching": False, "generation": 0, "last_pass": None, "message": "",
                     "progress": None, "pending": False, "recent": [], "openalex": settings.openalex(),
-                    "ai": providers.of(cfg).about()}
+                    "ai": providers.of(cur).about()}
         status = watcher.status()
-        return {**status, "safety": said, "blocked": gone() or [b for b in status["blocked"] if b["path"]],
-                "library": library_name(), "openalex": settings.openalex(), "ai": providers.of(cfg).about()}
+        return {**status, "safety": said, "blocked": gone(cur) or [b for b in status["blocked"] if b["path"]],
+                "library": library_name(cur), "openalex": settings.openalex(), "ai": providers.of(cur).about()}
 
-    def library_name() -> str:
-        return config.short_home(cfg.absolute(cfg.library))
+    def library_name(cur: config.Config | None = None) -> str:
+        c = cur or cfg
+        return config.short_home(c.absolute(c.library))
 
-    def gone() -> list[dict]:
+    def gone(cur: config.Config | None = None) -> list[dict]:
         """The library folder itself, when it is not there: asked each time, as
         a folder that is gone tells nobody."""
-        if config.not_set_up(cfg) or not safety.library_missing(cfg):
+        c = cur or cfg
+        if config.not_set_up(c) or not safety.library_missing(c):
             return []
         return [{"path": "", "by": "missing", "why": "not found"}]
 
@@ -293,10 +425,10 @@ def create_app(watch: bool = False) -> FastAPI:
 
     @app.get("/api/job/{job_id}")
     def job(job_id: str) -> dict:
-        found = jobs.get(job_id)
+        found = _get_job(job_id)
         if found is None:
             raise HTTPException(404)
-        return {**found, "seconds": int(time.time() - found["started"])}
+        return found
 
     # --- helpers ---------------------------------------------------------------
 
@@ -340,7 +472,7 @@ def create_app(watch: bool = False) -> FastAPI:
             _day_cache[bucket] = day
         return day
 
-    def dates(locations: list[dict], work: dict | None) -> tuple[float | None, float | None]:
+    def dates(locations: list[dict], work: dict | None, cur: config.Config | None = None) -> tuple[float | None, float | None]:
         """(added, modified) as moments.
 
         Added: when the earliest PDF of the work appeared on disk, or when it
@@ -349,14 +481,20 @@ def create_app(watch: bool = False) -> FastAPI:
         """
         min_created: float | None = None
         max_changed: float | None = None
-        start = str(cfg.base) + "/"
+        c = cur or cfg
+        start = str(c.base) + "/"
         for loc in locations:
-            try:
-                info = os.stat(cfg.absolute(rel) if (rel := loc["path"]).startswith(config.OUTSIDE) else start + rel)
-            except OSError:
-                continue
-            bt = getattr(info, "st_birthtime", info.st_mtime)
-            mt = info.st_mtime
+            bt = loc.get("birthtime")
+            mt = loc.get("mtime")
+            if bt is None or mt is None:
+                try:
+                    info = os.stat(c.absolute(rel) if (rel := loc["path"]).startswith(config.OUTSIDE) else start + rel)
+                except OSError:
+                    continue
+                if bt is None:
+                    bt = getattr(info, "st_birthtime", info.st_mtime)
+                if mt is None:
+                    mt = info.st_mtime
             if min_created is None or bt < min_created:
                 min_created = bt
             if max_changed is None or mt > max_changed:
@@ -384,11 +522,11 @@ def create_app(watch: bool = False) -> FastAPI:
                 "added_at": added, "modified_at": modified, "in_refs_at": entered}
 
     def shape(item: dict, all_works: dict, note_keys: set[str] = frozenset(),
-              *, extra: dict | None = None) -> dict:
+              *, extra: dict | None = None, cur: config.Config | None = None) -> dict:
         """One search result as the page needs it."""
         work = all_works.get(item["work_id"] or "")
         meta = (work or {}).get("meta") or {}
-        added, modified = dates(item["locations"], work)
+        added, modified = dates(item["locations"], work, cur=cur)
         entered = in_refs(item, work)
         user = (work or {}).get("user") or {}
         user_tags = user.get("tags") or []
@@ -453,14 +591,16 @@ def create_app(watch: bool = False) -> FastAPI:
             "reads": user.get("reads") or [],
         }
 
-    def stub_item(work: dict, note_keys: set[str] = frozenset()) -> dict:
+    def stub_item(work: dict, note_keys: set[str] = frozenset(),
+                  known_notices: dict | None = None, cur: config.Config | None = None) -> dict:
         """A work saved without a PDF, shaped like a search result."""
+        c = cur or cfg
         meta = work["meta"]
         user_tags = work["user"].get("tags") or []
         tags = works.shown_tags(work)
         citekey = work["citekey"]
         return {
-            **date_fields(dates([], work)[0], None, in_refs(None, work)),
+            **date_fields(dates([], work, cur=c)[0], None, in_refs(None, work)),
             "venue_label": venues.label(meta), "abbr": venues.abbreviation(meta.get("venue")),
             "id": work["id"], "work_id": work["id"], "citekey": citekey,
             "title": meta.get("title"), "year": meta.get("year"), "venue": meta.get("venue"),
@@ -468,7 +608,7 @@ def create_app(watch: bool = False) -> FastAPI:
             "kind": meta.get("kind"), "status": "no-file", "tags": tags, "user_tags": user_tags,
             "description": work.get("description"), "locations": [],
             "has_appendix": bool(work.get("appendices")),
-            "notices": notices.of(work, notices.load(cfg)),
+            "notices": notices.of(work, known_notices if known_notices is not None else notices.load(c)),
             "has_note": bool(citekey and notes.stem(citekey) in note_keys),
             "marks": 0, "marked_pages": 0,
             "bib_keys": work.get("bib_keys") or {},
@@ -481,8 +621,9 @@ def create_app(watch: bool = False) -> FastAPI:
     def page(name: str) -> HTMLResponse:
         """One of refs' pages, with the look chosen in settings written on its
         <html> tag, so it is drawn right from the start (prefs.js changes it)."""
-        look = (f'data-theme="{cfg.theme}" data-mode="{cfg.mode}" '
-                f'data-helper="{"on" if cfg.helper else "off"}" data-cite-style="{cfg.cite_style}"')
+        cur = cfg
+        look = (f'data-theme="{cur.theme}" data-mode="{cur.mode}" '
+                f'data-helper="{"on" if cur.helper else "off"}" data-cite-style="{cur.cite_style}"')
         text = (STATIC / name).read_text(encoding="utf-8")
         return HTMLResponse(re.sub(r'<html lang="en"[^>]*>', f'<html lang="en" {look}>', text, count=1))
 
@@ -504,20 +645,24 @@ def create_app(watch: bool = False) -> FastAPI:
     @app.get("/api/about")
     def about_refs() -> dict:
         """The About window: the version, the papers, and how far you have read."""
-        with db() as conn:
-            return about.numbers(cfg, conn)
+        cur = cfg
+        with db(cur) as conn:
+            return about.numbers(cur, conn)
 
     @app.get("/api/bookmarklet")
     def bookmarklet_token() -> dict:
         """The key built into the bookmarklet (capture.token). Another website
         cannot read this answer: the browser keeps it from them (no CORS), and
         TrustedHostMiddleware stops one that points its own name at 127.0.0.1."""
-        return {"token": capture.token(cfg), "proxy": cfg.library_proxy}
+        cur = cfg
+        return {"token": capture.token(cur), "proxy": cur.library_proxy}
 
     # --- reading the library --------------------------------------------------------
 
     @app.get("/api/search")
-    def search(q: str = "", within: str = "", view: str = "all", ask: str = "off", inside: bool = False) -> dict:
+    def search(request: Request, q: str = "", within: str = "", view: str = "all",
+               ask: str = "off", inside: bool = False,
+               x_refs: str | None = Header(default=None)) -> dict:
         """`q` uses the same syntax as `refs find`; `within` has the filters of
         what is open in the sidebar (a project, a folder, a tag). `view` is a sidebar preset;
         only papers are listed, unless the query has a `kind:` or `status:` filter:
@@ -528,10 +673,16 @@ def create_app(watch: bool = False) -> FastAPI:
         `inside`: also the papers that have the words only inside their PDF, last,
         each with its `passage` (fulltext.py); the answer's `inside` counts them all.
         `better`: what a search that finds nothing probably meant (suggest.py)."""
-        all_works = works.load_all_readonly(cfg)
-        note_keys = notes.existing_citekeys(cfg)
+        if ask != "off":
+            sec_fetch_site = (request.headers.get("sec-fetch-site") or "").lower()
+            if x_refs != "1" and sec_fetch_site != "same-origin":
+                raise HTTPException(403, "missing X-Refs header")
+        cur = cfg
+        all_works = works.load_all_readonly(cur)
+        note_keys = notes.existing_citekeys(cur)
         if view == "wanted":
-            items = [stub_item(w, note_keys) for w in all_works.values() if not w["files"]]
+            known_notices = notices.load(cur)
+            items = [stub_item(w, note_keys, known_notices, cur=cur) for w in all_works.values() if not w["files"]]
             return {"items": items}
         user = lambda i: (all_works.get(i["work_id"] or "") or {}).get("user", {})  # noqa: E731
         words, forced = asking.strip_force(q.split())
@@ -551,7 +702,7 @@ def create_app(watch: bool = False) -> FastAPI:
             keep = lambda i: bool(i["work_id"]) and i["work_id"] in all_works and (  # noqa: E731
                 reading.effective(all_works[i["work_id"]])[0] == view)
         elif view == "notices":                    # retracted or doubted, not marked as seen
-            known = notices.load(cfg)
+            known = notices.load(cur)
             keep = lambda i: i["work_id"] in all_works and bool(  # noqa: E731
                 notices.unseen(all_works[i["work_id"]], known))
         elif view == "aside":
@@ -560,49 +711,57 @@ def create_app(watch: bool = False) -> FastAPI:
             keep = lambda i: bool(user(i).get("queued"))  # noqa: E731
         else:
             keep = lambda i: not papers_only or bool(i["work_id"])  # noqa: E731
-        with db() as conn:
+        with db(cur) as conn:
             try:
-                outcome = asking.search(cfg, conn, terms, filters, mode=mode, keep=keep, inside=inside)
+                outcome = asking.search(cur, conn, terms, filters, mode=mode, keep=keep, inside=inside)
             except ValueError as error:
                 return {"items": [], "error": str(error)}
             found, in_text = fulltext.show(conn, terms, outcome.results, economics=conn.economics)
+            better = suggest.better(conn, words, outcome.results, keep, place) if q.strip() else None
+            unid = unidentified(conn, terms, all_works, note_keys, inside, cur=cur) if view == "all" and not filters else None
         if view == "queue" and not terms:          # up-next first, then oldest queued first
             found = sorted(found, key=lambda i: (user(i).get("queue_priority") != "next",
                                                  user(i).get("queued") or ""))
-        items = [shape(item, all_works, note_keys,
+        items = [shape(item, all_works, note_keys, cur=cur,
                        extra={"why": item.get("why"), "match": item.get("match"), "passage": item.get("passage")})
                  for item in found]
         answer = {"items": items, "asked": outcome.asked, "message": outcome.message, "inside": in_text}
         if q.strip():                              # nothing with these words: a slip of the keyboard?
-            with db() as conn:
-                answer["better"] = suggest.better(conn, words, outcome.results, keep, place)
+            answer["better"] = better
         if view == "all" and not filters:
-            with db() as conn:
-                answer["unidentified"] = unidentified(conn, terms, all_works, note_keys, inside)
+            answer["unidentified"] = unid
         return answer
 
     # --- saved searches (searches.py) --------------------------------------------
 
-    def papers_found(conn, text: str) -> int:
+    def papers_found(conn, text: str, search_cache: dict | None = None) -> int:
         """How many papers a search finds: the number the page gives over its
         results. Never asks the AI."""
         terms, filters = _split_query(query.strip_force(text.split())[0])
         papers_only = not {"kind", "status"} & set(filters)
-        keep = lambda i: not papers_only or bool(i["work_id"])  # noqa: E731
-        found = asking.search(cfg, conn, terms, filters, mode="off", keep=keep).results
+        needs_appendices = (filters.get("has") == "appendix"
+                            or any(k == "has" and v == "appendix" for k, v in filters.get("-", ())))
+        extra = {"include_appendices": needs_appendices} if _supports_include_appendices() else {}
+        found = [i for i in index.search(conn, terms, filters, limit=None, semantic=True,
+                                         _cache=search_cache, **extra)
+                 if not papers_only or bool(i["work_id"])]
         if not found and terms:                    # only inside the PDFs
-            found = asking.search(cfg, conn, terms, filters, mode="off", keep=keep, inside=True).results
+            found = [i for i in index.search(conn, terms, filters, limit=None, semantic=True, inside=True,
+                                             _cache=search_cache, **extra)
+                     if not papers_only or bool(i["work_id"])]
         return len(found)
 
     @app.get("/api/searches/counts")
     def searches_counts() -> dict:
         """By id, how many papers each saved search finds now; None for one that
         does not work (a filter written by a newer version)."""
+        cur = cfg
         counts: dict[str, int | None] = {}
-        with db() as conn:
-            for saved in searches.listing(cfg):
+        search_cache: dict = {}
+        with db(cur) as conn:
+            for saved in searches.listing(cur):
                 try:
-                    counts[saved["id"]] = papers_found(conn, saved["query"])
+                    counts[saved["id"]] = papers_found(conn, saved["query"], search_cache)
                 except ValueError:
                     counts[saved["id"]] = None
         return counts
@@ -613,10 +772,11 @@ def create_app(watch: bool = False) -> FastAPI:
                       x_refs: str | None = Header(default=None)) -> dict:
         """Keep a search in the sidebar, or change the one with this `id`."""
         guard(x_refs)
+        cur = cfg
         try:
-            with db() as conn:
+            with db(cur) as conn:
                 papers_found(conn, text)           # refuses a filter that does not exist
-            return searches.save(cfg, name, text, id)
+            return searches.save(cur, name, text, id)
         except ValueError as error:
             raise HTTPException(400, str(error))
 
@@ -640,10 +800,11 @@ def create_app(watch: bool = False) -> FastAPI:
             return fulltext.of_paper(conn, terms, id, economics=conn.economics)
 
     def unidentified(conn, terms: list[str], all_works: dict, note_keys: set[str],
-                     inside: bool = False) -> dict | None:
+                     inside: bool = False, cur: config.Config | None = None) -> dict | None:
         """The PDFs refs has not identified (yet), for the end of the main list,
         and what can be done about them. Matched by words only: nothing about
         them is known but their names, which are never sent to the model."""
+        c = cur or cfg
         left = [row[0] for row in conn.execute(
             "SELECT hash FROM files WHERE status IS NULL AND hash IN (SELECT hash FROM paths)")]
         if not left:
@@ -651,13 +812,14 @@ def create_app(watch: bool = False) -> FastAPI:
         tried = ingest.looked_up(conn)
         found = index.search(conn, terms, {"status": "unprocessed"}, limit=None, inside=inside)
         found, _ = fulltext.show(conn, terms, found, economics=conn.economics)
-        return {"items": [shape(item, all_works, note_keys, extra={"match": item.get("match"), "passage": item.get("passage")})
+        return {"items": [shape(item, all_works, note_keys, cur=c,
+                                extra={"match": item.get("match"), "passage": item.get("passage")})
                           for item in found[:300]],
                 "matching": len(found), "total": len(left),
                 # Not looked up by their printed identifiers yet (only that is done without a key).
                 "untried": sum(h not in tried for h in left),
-                "key": settings.api_key_status(cfg) != "missing",
-                "dollars": budget.estimate(cfg, len(left)), "local": cfg.ai_provider == providers.LOCAL, "watching": watcher is not None}
+                "key": settings.api_key_status(c) != "missing",
+                "dollars": budget.estimate(c, len(left)), "local": c.ai_provider == providers.LOCAL, "watching": watcher is not None}
 
     def inbox_waiting(conn) -> int | None:
         return inbox.waiting(cfg, conn) if shared.folders(cfg) else None
@@ -825,10 +987,14 @@ def create_app(watch: bool = False) -> FastAPI:
     @app.get("/file")
     def file(path: str) -> FileResponse:
         """Serve one PDF, but only a path the index knows (no arbitrary files)."""
-        with db() as conn:
+        cur = cfg
+        with db(cur) as conn:
             if conn.execute("SELECT 1 FROM paths WHERE path=?", (path,)).fetchone() is None:
                 raise HTTPException(404)
-        return FileResponse(cfg.absolute(path), media_type="application/pdf",
+        target = cur.absolute(path)
+        if not target.is_file():
+            raise HTTPException(404)
+        return FileResponse(target, media_type="application/pdf",
                             content_disposition_type="inline")
 
     # --- changing things ---------------------------------------------------------------
@@ -839,12 +1005,16 @@ def create_app(watch: bool = False) -> FastAPI:
                  note: str | None = Body(default=None, embed=True),
                  x_refs: str | None = Header(default=None)) -> dict:
         guard(x_refs)
-        found = works.load_one(cfg, work_id)
-        if found is None or status not in reading.RANK:
+        if status not in reading.RANK:
             raise HTTPException(400)
-        before = copy.deepcopy(found)
-        reading.set_status(found, status, context=context, note=note)
-        return save_reading(found, before)
+        cur = cfg
+        with records.turn(works.works_dir(cur)):
+            found = works.load_one(cur, work_id)
+            if found is None:
+                raise HTTPException(400)
+            before = copy.deepcopy(found)
+            reading.set_status(found, status, context=context, note=note)
+            return save_reading(found, before, cur=cur)
 
     @app.post("/api/work/{work_id}/reads")
     def add_read_log(work_id: str, status: str = Body(default="read", embed=True),
@@ -854,23 +1024,25 @@ def create_app(watch: bool = False) -> FastAPI:
                      x_refs: str | None = Header(default=None)) -> dict:
         """Log a reading or re-reading event on a work."""
         guard(x_refs)
-        found = works.load_one(cfg, work_id)
-        if found is None:
-            raise HTTPException(404)
-        before = copy.deepcopy(found)
-        try:
-            reading.log_read(found, status, context=context, note=note, at=at)
-        except ValueError as error:
-            raise HTTPException(400, str(error))
-        # Raise current status if this reading log exceeds it.
-        cur, _ = reading.effective(found)
-        if reading.RANK.get(status, 0) > reading.RANK.get(cur, 0):
-            found["user"]["read_status"] = status
-            found["user"]["read_set"] = reading.now()
-            if status == "read":
-                for k in ("queued", "queue_note", "queue_for", "queue_priority"):
-                    found["user"].pop(k, None)
-        return save_reading(found, before)
+        cur = cfg
+        with records.turn(works.works_dir(cur)):
+            found = works.load_one(cur, work_id)
+            if found is None:
+                raise HTTPException(404)
+            before = copy.deepcopy(found)
+            try:
+                reading.log_read(found, status, context=context, note=note, at=at)
+            except ValueError as error:
+                raise HTTPException(400, str(error))
+            # Raise current status if this reading log exceeds it.
+            cur_status, _ = reading.effective(found)
+            if reading.RANK.get(status, 0) > reading.RANK.get(cur_status, 0):
+                found["user"]["read_status"] = status
+                found["user"]["read_set"] = reading.now()
+                if status == "read":
+                    for k in ("queued", "queue_note", "queue_for", "queue_priority"):
+                        found["user"].pop(k, None)
+            return save_reading(found, before, cur=cur)
 
     @app.post("/api/work/{work_id}/queue")
     def set_queue(work_id: str, on: bool | None = Body(default=None, embed=True),
@@ -880,33 +1052,40 @@ def create_app(watch: bool = False) -> FastAPI:
                   x_refs: str | None = Header(default=None)) -> dict:
         """Put a work on the reading queue, take it off, or update its queue note/priority."""
         guard(x_refs)
-        found = works.load_one(cfg, work_id)
-        if found is None:
-            raise HTTPException(404)
-        before = copy.deepcopy(found)
-        if on is None:
-            reading.update_queue(found, note=note, for_collection=for_collection, priority=priority)
-        else:
-            reading.set_queued(found, on, note=note, for_collection=for_collection, priority=priority)
-        return save_reading(found, before)
+        cur = cfg
+        with records.turn(works.works_dir(cur)):
+            found = works.load_one(cur, work_id)
+            if found is None:
+                raise HTTPException(404)
+            before = copy.deepcopy(found)
+            if on is None:
+                reading.update_queue(found, note=note, for_collection=for_collection, priority=priority)
+            else:
+                reading.set_queued(found, on, note=note, for_collection=for_collection, priority=priority)
+            return save_reading(found, before, cur=cur)
 
     def queue_known(path: str) -> None:
         """A PDF refs already has, added again for the queue."""
-        with db() as conn:
+        cur = cfg
+        with db(cur) as conn:
             row = conn.execute("SELECT f.work_id FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path=?",
                                (path,)).fetchone()
-        found = works.load_one(cfg, row["work_id"]) if row and row["work_id"] else None
-        if found is not None and not found["user"].get("queued"):
-            reading.set_queued(found, True)
-            save_reading(found)
+        if not row or not row["work_id"]:
+            return
+        with records.turn(works.works_dir(cur)):
+            found = works.load_one(cur, row["work_id"])
+            if found is not None and not found["user"].get("queued"):
+                reading.set_queued(found, True)
+                save_reading(found, cur=cur)
 
-    def save_reading(found: dict, before: dict | None = None) -> dict:
+    def save_reading(found: dict, before: dict | None = None, cur: config.Config | None = None) -> dict:
         """Write a work's read status or queue change, and copy it into the
         index so `read:` and `queued:` searches see it (no rescan needed).
         `before`: the work as it was, so that the change can be undone."""
+        c = cur or cfg
         token = edits.remember(before, found) if before else None
-        records.write_json(works.works_dir(cfg) / f"{found['id']}.json", found)
-        with db() as conn:
+        records.write_json(works.works_dir(c) / f"{found['id']}.json", found)
+        with db(c) as conn:
             conn.execute("UPDATE files SET read_status=?, queued=? WHERE work_id=?",
                          (reading.effective(found)[0], found["user"].get("queued"), found["id"]))
             conn.commit()
@@ -918,22 +1097,24 @@ def create_app(watch: bool = False) -> FastAPI:
         """Save your reading note (a Markdown file, notes.py).
         409 if the file changed since the page loaded it (edited in Obsidian, say)."""
         guard(x_refs)
-        found = works.load_one(cfg, work_id)
+        cur = cfg
+        found = works.load_one(cur, work_id)
         if found is None:
             raise HTTPException(404)
         try:
-            return {"note": notes.write(cfg, found, body, version)}
+            return {"note": notes.write(cur, found, body, version)}
         except notes.Conflict:
             raise HTTPException(409, "the note was changed in another program since this page loaded it")
         except FileNotFoundError as error:
             raise HTTPException(404, str(error))
 
-    def save_work(found: dict, before: dict | None = None) -> dict:
+    def save_work(found: dict, before: dict | None = None, cur: config.Config | None = None) -> dict:
         """Write a work, re-derive its metadata, and refresh its index rows.
         `before`: the work as it was, so that the change can be undone."""
+        c = cur or cfg
         token = edits.remember(before, found) if before else None
-        with db() as conn:
-            updated = index.refresh_work(cfg, conn, found)
+        with db(c) as conn:
+            updated = index.refresh_work(c, conn, found)
         library_changed()
         return {"work": updated, "undo": token}
 
@@ -943,18 +1124,20 @@ def create_app(watch: bool = False) -> FastAPI:
         papers put back, as their rows show them, and how many changes could not be
         taken back: `forgotten` since a restart, or `changed` again since."""
         guard(x_refs)
+        cur = cfg
         undone, forgotten, changed = {}, 0, 0
-        for token in reversed(tokens):
-            change = edits.take(token)
-            found = change and works.load_one(cfg, change["work"])
-            if not found:
-                forgotten += 1
-            elif undoing.put_back(found, change):
-                work = save_work(found)["work"]
-                undone[work["id"]] = {**read_fields(work), "tags": works.shown_tags(work),
-                                      "user_tags": work["user"].get("tags") or []}
-            else:
-                changed += 1
+        with records.turn(works.works_dir(cur)):
+            for token in reversed(tokens):
+                change = edits.take(token)
+                found = change and works.load_one(cur, change["work"])
+                if not found:
+                    forgotten += 1
+                elif undoing.put_back(found, change):
+                    work = save_work(found, cur=cur)["work"]
+                    undone[work["id"]] = {**read_fields(work), "tags": works.shown_tags(work),
+                                          "user_tags": work["user"].get("tags") or []}
+                else:
+                    changed += 1
         return {"undone": undone, "forgotten": forgotten, "changed": changed}
 
     def library_changed() -> None:
@@ -969,13 +1152,15 @@ def create_app(watch: bool = False) -> FastAPI:
     @app.get("/api/collections")
     def collections_list() -> dict:
         """Every collection, for the picker and the sidebar."""
-        with db() as conn:
-            return {"collections": listed(conn)}
+        cur = cfg
+        with db(cur) as conn:
+            return {"collections": listed(conn, cur=cur)}
 
-    def listed(conn, all_works: dict | None = None) -> list[dict]:
+    def listed(conn, all_works: dict | None = None, cur: config.Config | None = None) -> list[dict]:
         """collection.listing, and why a project's .bib file is not up to date (`bib_problem`)."""
-        wrong = livebib.problems(cfg)
-        return [row | {"bib_problem": wrong.get(row["name"])} for row in collection.listing(cfg, conn, all_works)]
+        c = cur or cfg
+        wrong = livebib.problems(c)
+        return [row | {"bib_problem": wrong.get(row["name"])} for row in collection.listing(c, conn, all_works)]
 
     @app.post("/api/collections/change")
     def collections_change(work_ids: list[str] = Body(embed=True), name: str = Body(embed=True),
@@ -989,27 +1174,27 @@ def create_app(watch: bool = False) -> FastAPI:
         (`shared_copies`) for the page to offer to trash. Nothing is deleted here.
         """
         guard(x_refs)
-        collections_moved()                  # a collection made shared elsewhere (the CLI)
+        cur = cfg
         try:
             name = collection.clean_name(name)
-            changed = collection.change(cfg, work_ids, name, add=add)
+            changed = collection.change(cur, work_ids, name, add=add)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
-        with db() as conn:
+        with db(cur) as conn:
             copied, not_copied, shared_copies = [], [], []
-            if add and name in shared.folders(cfg):
-                with ingest.exclusive(cfg):
-                    result = shared.copy_in(cfg, conn, work_ids, name)
+            if add and name in shared.folders(cur):
+                with ingest.exclusive(cur):
+                    result = shared.copy_in(cur, conn, work_ids, name)
                     if result["copied"]:
-                        scanner.scan(cfg, conn)
+                        scanner.scan(cur, conn)
                 copied, not_copied = result["copied"], result["refused"]
             elif not add:
-                shared_copies = shared.copies_of(cfg, conn, changed, name)
+                shared_copies = shared.copies_of(cur, conn, changed, name)
             unique_ids = list(dict.fromkeys(work_ids))
-            all_works = works.load_all_readonly(cfg) if len(unique_ids) > 20 else None
+            all_works = works.load_all_readonly(cur) if len(unique_ids) > 20 else None
             after = {}
             for work_id in unique_ids:
-                work_rec = all_works.get(work_id) if all_works is not None else works.load_one(cfg, work_id)
+                work_rec = all_works.get(work_id) if all_works is not None else works.load_one(cur, work_id)
                 if work_rec is not None:
                     after[work_id] = {"collections": index.update_collections(conn, work_rec),
                                       "own_collections": collection.explicit(work_rec)}
@@ -1027,12 +1212,16 @@ def create_app(watch: bool = False) -> FastAPI:
         if fresh.shared_folders != cfg.shared_folders:
             apply_settings(fresh)
 
-    def existing(name: str) -> str:
+    def existing(name: str, cur: config.Config | None = None, conn=None) -> str:
         """A collection's name as refs stores it, refusing one that does not
         exist (so a delete or rename never reports success for nothing)."""
+        c = cur or cfg
         name = collection.clean_name(name)
-        with db() as conn:
-            known = {c["name"] for c in collection.listing(cfg, conn)}
+        if conn is not None:
+            known = {col["name"] for col in collection.listing(c, conn)}
+        else:
+            with db(c) as own_conn:
+                known = {col["name"] for col in collection.listing(c, own_conn)}
         if name not in known:
             raise collection.Invalid(f"there is no project #{name}")
         return name
@@ -1042,15 +1231,15 @@ def create_app(watch: bool = False) -> FastAPI:
         """Forget a collection: its registry entry and your memberships (the
         page offers this for an empty one)."""
         guard(x_refs)
+        cur = cfg
         try:
-            name = existing(name)
-            with db() as conn:
-                count = collection.delete(cfg, name, conn)
+            with db(cur) as conn:
+                name = existing(name, cur, conn)
+                count = collection.delete(cur, name, conn)
+                index.refresh_derived(cur, conn)
+                conn.commit()
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
-        with db() as conn:
-            index.refresh_derived(cfg, conn)
-            conn.commit()
         library_changed()
         collections_moved()
         return {"name": collection.clean_name(name), "papers": count}
@@ -1067,6 +1256,7 @@ def create_app(watch: bool = False) -> FastAPI:
                         x_refs: str | None = Header(default=None)) -> dict:
         """A new collection (or new details for one): `refs project new` on the page."""
         guard(x_refs)
+        cur = cfg
         # None leaves the folder as it is; "" (the edit form, emptied) clears it.
         folder = folder.strip() if folder is not None else None
         if shared and not folder:
@@ -1075,18 +1265,20 @@ def create_app(watch: bool = False) -> FastAPI:
             raise HTTPException(400, "say which folder to make")
         try:
             name = collection.clean_name(name)
-            old = collection.load(cfg).get(name) or {}
+            old = collection.load(cur).get(name) or {}
             bib_file = (bib_file or "").strip()
+            if bib_file:
+                _validate_bib_path(bib_file, collection.bib_path(cur, {"bib_file": bib_file}))
             if bib_live and not (old.get("bib_live") and old.get("bib_file") == bib_file):
-                livebib.check(cfg, collection.bib_path(cfg, {"bib_file": bib_file}))
+                livebib.check(cur, collection.bib_path(cur, {"bib_file": bib_file}))
             if make_folder:
                 # Only inside the
                 # watched folders, a place refs may write. Made before the
                 # collection is saved, so a refused folder saves nothing.
-                folder = organize.make_folder(cfg, folder, anywhere=shared)
-            with db() as conn:                 # the others keep their colors
-                collection.settle_looks(cfg, conn)
-            entry = collection.register(cfg, name, folder=folder, shared=shared,
+                folder = organize.make_folder(cur, folder, anywhere=shared)
+            with db(cur) as conn:                 # the others keep their colors
+                collection.settle_looks(cur, conn)
+            entry = collection.register(cur, name, folder=folder, shared=shared,
                                         bib_file=bib_file, bib_live=bib_live,
                                         icon=icon, color=color)
         except collection.Invalid as error:
@@ -1214,20 +1406,19 @@ def create_app(watch: bool = False) -> FastAPI:
         every paper's membership. Papers in it by their folder stay as they are.
         A name in another project moves it there, to the place `order` if given."""
         guard(x_refs)
+        cur = cfg
         try:
-            old, new = existing(old), collection.clean_name(new)
-            if old == new:
-                raise collection.Invalid("that is its name already")
-            with db() as conn:
-                if any(collection.matches(c["name"], new) for c in collection.listing(cfg, conn)):
+            with db(cur) as conn:
+                old, new = existing(old, cur, conn), collection.clean_name(new)
+                if old == new:
+                    raise collection.Invalid("that is its name already")
+                if any(collection.matches(c["name"], new) for c in collection.listing(cur, conn)):
                     raise collection.Invalid(f"#{new} exists already")
-            with db() as conn:
-                count = collection.rename(cfg, old, new, conn, order)
+                count = collection.rename(cur, old, new, conn, order)
+                index.refresh_derived(cur, conn)
+                conn.commit()
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
-        with db() as conn:
-            index.refresh_derived(cfg, conn)
-            conn.commit()
         library_changed()
         collections_moved()
         return {"old": old, "name": new, "papers": count}
@@ -1238,21 +1429,23 @@ def create_app(watch: bool = False) -> FastAPI:
                                x_refs: str | None = Header(default=None)) -> dict:
         """Append works (or all works in the collection) to the collection's `.bib` file."""
         guard(x_refs)
+        cur = cfg
         try:
             name = collection.clean_name(name)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
-        entry = collection.load(cfg).get(name)
-        target = collection.bib_path(cfg, entry) if entry else None
+        entry = collection.load(cur).get(name)
+        target = collection.bib_path(cur, entry) if entry else None
         if target is None:
             raise HTTPException(404, f"#{name} has no .bib file set (edit its details to add one)")
-        all_works = works.load_all_readonly(cfg)
+        _validate_bib_path(entry.get("bib_file") if entry else None, target)
+        all_works = works.load_all_readonly(cur)
         if work_ids:
             chosen = [all_works[wid] for wid in dict.fromkeys(work_ids)
                       if wid in all_works and "meta" in all_works[wid]]
         else:
             terms, filters = _split_query([f"#{name}"])
-            with db() as conn:
+            with db(cur) as conn:
                 ids = dict.fromkeys(i["work_id"] for i in index.search(conn, terms, filters, limit=None)
                                     if i["work_id"] in all_works and "meta" in all_works[i["work_id"]])
             chosen = sorted((all_works[i] for i in ids), key=lambda w: w["citekey"] or "")
@@ -1263,11 +1456,12 @@ def create_app(watch: bool = False) -> FastAPI:
         if added:
             from .. import bibkeys
             added_ids = {a["id"] for a in added}
-            mutable = works.load_all(cfg)
-            bibkeys.learn(cfg, mutable)
-            for wid in added_ids:
-                if wid in mutable:
-                    records.write_json(works.works_dir(cfg) / f"{wid}.json", mutable[wid])
+            with records.turn(works.works_dir(cur)):
+                mutable = works.load_all(cur)
+                bibkeys.learn(cur, mutable)
+                for wid in added_ids:
+                    if wid in mutable:
+                        records.write_json(works.works_dir(cur) / f"{wid}.json", mutable[wid])
         return {
             "added": [w["citekey"] for w in added],
             "present": [{"citekey": w["citekey"], "key": k} for w, k in present],
@@ -1277,22 +1471,24 @@ def create_app(watch: bool = False) -> FastAPI:
     @app.get("/api/collections/bibtex")
     def collections_bibtex(name: str) -> dict:
         """The BibTeX of every paper in a collection (its parts included)."""
+        cur = cfg
         try:
             name = collection.clean_name(name)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
         terms, filters = _split_query([f"#{name}"])
-        all_works = works.load_all_readonly(cfg)
-        with db() as conn:
+        all_works = works.load_all_readonly(cur)
+        with db(cur) as conn:
             ids = dict.fromkeys(i["work_id"] for i in index.search(conn, terms, filters, limit=None)
                                 if i["work_id"] in all_works and "meta" in all_works[i["work_id"]])
         found = sorted((all_works[i] for i in ids), key=lambda w: w["citekey"] or "")
         return {"name": name, "count": len(found), "bibtex": "\n".join(bib.entry(w) for w in found)}
 
-    def chosen_works(work_ids: list[str], name: str) -> tuple[list[dict], str]:
+    def chosen_works(work_ids: list[str], name: str, cur: config.Config | None = None) -> tuple[list[dict], str]:
         """The papers with these ids, or those of the collection `name` (its
         parts included), and its cleaned name."""
-        all_works = works.load_all_readonly(cfg)
+        c = cur or cfg
+        all_works = works.load_all_readonly(c)
         ids = list(work_ids)
         if name:
             try:
@@ -1300,24 +1496,28 @@ def create_app(watch: bool = False) -> FastAPI:
             except collection.Invalid as error:
                 raise HTTPException(400, str(error))
             terms, filters = _split_query([f"#{name}"])
-            with db() as conn:
+            with db(c) as conn:
                 ids = [i["work_id"] for i in index.search(conn, terms, filters, limit=None)]
         return [all_works[i] for i in dict.fromkeys(ids) if i in all_works and "meta" in all_works[i]], name
 
     @app.post("/api/citations")
     def citations(style: str = Body(embed=True), work_ids: list[str] = Body(default=[], embed=True),
-                  name: str = Body(default="", embed=True)) -> dict:
+                  name: str = Body(default="", embed=True),
+                  x_refs: str | None = Header(default=None)) -> dict:
         """Finished references for some papers, or for a whole collection, as a
         reference list. Changes nothing (a POST because the ids can be many)."""
+        guard(x_refs)
         if style not in cite.STYLES:
             raise HTTPException(400, f"no such citation style: {style}")
         return cite.references(chosen_works(work_ids, name)[0], style)
 
     @app.post("/api/ris")
     def ris_file(work_ids: list[str] = Body(default=[], embed=True),
-                 name: str = Body(default="", embed=True)) -> dict:
+                 name: str = Body(default="", embed=True),
+                 x_refs: str | None = Header(default=None)) -> dict:
         """The text of an RIS file for some papers, or for a whole collection,
         and a name for it. Changes nothing (a POST because the ids can be many)."""
+        guard(x_refs)
         found, name = chosen_works(work_ids, name)
         found = sorted(found, key=lambda w: w["citekey"] or "")
         stem = name or (found[0]["citekey"] if len(found) == 1 else f"refs-{len(found)}-papers")
@@ -1329,17 +1529,18 @@ def create_app(watch: bool = False) -> FastAPI:
         """Show a collection's folder (or its .bib file) in Finder. Only the
         places its registry entry names, never a path sent by the page."""
         guard(x_refs)
+        cur = cfg
         try:
-            entry = collection.load(cfg).get(collection.clean_name(name))
+            entry = collection.load(cur).get(collection.clean_name(name))
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
         if entry is None:
             raise HTTPException(404, "that project has no details saved")
-        place = (cfg.absolute(entry["folder"]) if what == "folder" and entry.get("folder")
-                 else collection.bib_path(cfg, entry) if what == "bib" else None)
+        place = (cur.absolute(entry["folder"]) if what == "folder" and entry.get("folder")
+                 else collection.bib_path(cur, entry) if what == "bib" else None)
         if place is None or not place.exists():
             raise HTTPException(404, f"no {'folder' if what == 'folder' else '.bib file'} for #{name} on this Mac")
-        subprocess.run(["open", "-R", str(place)])
+        subprocess.run(["open", "-R", str(place)], capture_output=True, timeout=15)
         return {"ok": True}
 
     @app.post("/api/work/{work_id}/edit")
@@ -1348,41 +1549,50 @@ def create_app(watch: bool = False) -> FastAPI:
         """Save your corrections. They override the pipeline and are never overwritten.
         An empty `fields` removes all corrections (back to the pipeline's record)."""
         guard(x_refs)
-        found = works.load_one(cfg, work_id)
-        if found is None:
-            raise HTTPException(404)
         clean = {k: v for k, v in fields.items() if k in works.EDITABLE and v not in ("", None)}
         if "year" in clean:
-            clean["year"] = int(clean["year"])
-        before = copy.deepcopy(found)
-        found["user"]["overrides"] = clean
-        found["user"]["override_source"] = "you"
-        found["user"]["confirmed"] = bool(clean)
-        works.sync_keys(found)
-        return save_work(found, before)
+            try:
+                clean["year"] = int(clean["year"])
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{clean['year']!r} is not a year") from None
+        cur = cfg
+        with records.turn(works.works_dir(cur)):
+            found = works.load_one(cur, work_id)
+            if found is None:
+                raise HTTPException(404)
+            before = copy.deepcopy(found)
+            found["user"]["overrides"] = clean
+            found["user"]["override_source"] = "you"
+            found["user"]["confirmed"] = bool(clean)
+            works.sync_keys(found)
+            return save_work(found, before, cur=cur)
 
     @app.post("/api/work/{work_id}/confirm")
     def confirm(work_id: str, x_refs: str | None = Header(default=None)) -> dict:
         """Accept the record as it is: it leaves the review queue."""
         guard(x_refs)
-        found = works.load_one(cfg, work_id)
-        if found is None:
-            raise HTTPException(404)
-        before = copy.deepcopy(found)
-        found["user"]["confirmed"] = True
-        return save_work(found, before)
+        cur = cfg
+        with records.turn(works.works_dir(cur)):
+            found = works.load_one(cur, work_id)
+            if found is None:
+                raise HTTPException(404)
+            before = copy.deepcopy(found)
+            found["user"]["confirmed"] = True
+            return save_work(found, before, cur=cur)
 
     @app.post("/api/work/{work_id}/notices/seen")
     def notices_seen(work_id: str, x_refs: str | None = Header(default=None)) -> dict:
         """You know this paper was retracted: it leaves Triage, and stays flagged."""
         guard(x_refs)
-        found = works.load_one(cfg, work_id)
-        if found is None:
-            raise HTTPException(404)
-        before = copy.deepcopy(found)
-        notices.mark_seen(found, notices.load(cfg))
-        token = edits.remember(before, found)
-        records.write_json(works.works_dir(cfg) / f"{work_id}.json", found)
+        cur = cfg
+        with records.turn(works.works_dir(cur)):
+            found = works.load_one(cur, work_id)
+            if found is None:
+                raise HTTPException(404)
+            before = copy.deepcopy(found)
+            notices.mark_seen(found, notices.load(cur))
+            token = edits.remember(before, found)
+            records.write_json(works.works_dir(cur) / f"{work_id}.json", found)
         return {"ok": True, "undo": token}
 
     @app.post("/api/work/{work_id}/doi")
@@ -1390,7 +1600,8 @@ def create_app(watch: bool = False) -> FastAPI:
                 x_refs: str | None = Header(default=None)) -> dict:
         """Replace the record with the registry's record for a DOI you supply."""
         guard(x_refs)
-        found = works.load_one(cfg, work_id)
+        cur = cfg
+        found = works.load_one(cur, work_id)
         doi = doi.strip().lower().removeprefix("https://doi.org/")
         try:
             record = resolve.by_doi(doi) if found and doi else None
@@ -1400,12 +1611,16 @@ def create_app(watch: bool = False) -> FastAPI:
             raise HTTPException(404, "no registry record for that DOI")
         fields = {k: v for k, v in record.to_dict().items() if k in works.EDITABLE and v}
         fields["venue"] = venues.clean(fields.get("venue"))
-        before = copy.deepcopy(found)
-        found["user"]["overrides"] = {**fields, "kind": found["meta"].get("kind")}
-        found["user"]["override_source"] = f"{record.source}, DOI given by you"
-        found["user"]["confirmed"] = True
-        works.sync_keys(found)
-        return save_work(found, before)
+        with records.turn(works.works_dir(cur)):
+            found = works.load_one(cur, work_id)
+            if found is None:
+                raise HTTPException(404)
+            before = copy.deepcopy(found)
+            found["user"]["overrides"] = {**fields, "kind": found["meta"].get("kind")}
+            found["user"]["override_source"] = f"{record.source}, DOI given by you"
+            found["user"]["confirmed"] = True
+            works.sync_keys(found)
+            return save_work(found, before, cur=cur)
 
     @app.post("/api/work/{work_id}/tags")
     def edit_work_tags(work_id: str, add_user: list[str] = Body(default=[], embed=True),
@@ -1415,24 +1630,28 @@ def create_app(watch: bool = False) -> FastAPI:
                        x_refs: str | None = Header(default=None)) -> dict:
         """Add/remove personal tags (`user.tags`) or hide/restore model tags."""
         guard(x_refs)
-        found = works.load_one(cfg, work_id)
-        if found is None:
-            raise HTTPException(404, f"no work {work_id}")
-        before = copy.deepcopy(found)
-        works.change_tags(cfg, found, add_user=add_user, remove_user=remove_user,
-                          hide_auto=hide_auto, restore_auto=restore_auto)
-        with db() as conn:
-            return {"work": found, **save_tags(conn, found, before)}
+        cur = cfg
+        with records.turn(works.works_dir(cur)):
+            found = works.load_one(cur, work_id)
+            if found is None:
+                raise HTTPException(404, f"no work {work_id}")
+            before = copy.deepcopy(found)
+            works.change_tags(cur, found, add_user=add_user, remove_user=remove_user,
+                              hide_auto=hide_auto, restore_auto=restore_auto)
+            with db(cur) as conn:
+                return {"work": found, **save_tags(conn, found, before, cur=cur)}
 
-    def save_tags(conn, found: dict, before: dict) -> dict:
+    def save_tags(conn, found: dict, before: dict, cur: config.Config | None = None) -> dict:
+        c = cur or cfg
         token = edits.remember(before, found)
-        records.write_json(works.works_dir(cfg) / f"{found['id']}.json", found)
+        records.write_json(works.works_dir(c) / f"{found['id']}.json", found)
         return {"tags": index.update_tags(conn, found), "user_tags": found["user"].get("tags") or [], "undo": token}
 
-    def known_tags() -> list[dict]:
+    def known_tags(cur: config.Config | None = None) -> list[dict]:
         """Every tag in use: how many papers have it, and whether you gave it to any."""
+        c = cur or cfg
         found: dict[str, dict] = {}
-        for work in works.load_all_readonly(cfg).values():
+        for work in works.load_all_readonly(c).values():
             mine = {works.same_tag(t) for t in work["user"].get("tags") or []}
             for key, name in {works.same_tag(t): t for t in works.shown_tags(work)}.items():
                 tag = found.setdefault(key, {"name": name, "works": 0, "yours": False})
@@ -1450,20 +1669,21 @@ def create_app(watch: bool = False) -> FastAPI:
         """Give papers a tag of yours, or take it off. One the library has is
         written as it is there, and a paper that shows it already is left alone."""
         guard(x_refs)
+        cur = cfg
         same = works.same_tag(tag)
         if not same:
             raise HTTPException(400, "a tag needs a name")
-        name = next((t["name"] for t in known_tags() if works.same_tag(t["name"]) == same), " ".join(tag.split()))
+        name = next((t["name"] for t in known_tags(cur) if works.same_tag(t["name"]) == same), " ".join(tag.split()))
         after: dict[str, dict] = {}
-        with db() as conn:
+        with records.turn(works.works_dir(cur)), db(cur) as conn:
             for work_id in dict.fromkeys(work_ids):
-                found = works.load_one(cfg, work_id)
+                found = works.load_one(cur, work_id)
                 mine = [t for t in (found["user"].get("tags") or []) if works.same_tag(t) == same] if found else []
                 if found is None or (any(works.same_tag(t) == same for t in works.shown_tags(found)) if add else not mine):
                     continue
                 before = copy.deepcopy(found)
-                works.change_tags(cfg, found, add_user=[name] if add else [], remove_user=[] if add else mine)
-                after[work_id] = save_tags(conn, found, before)
+                works.change_tags(cur, found, add_user=[name] if add else [], remove_user=[] if add else mine)
+                after[work_id] = save_tags(conn, found, before, cur=cur)
         return {"tag": name, "changed": list(after), "undo": [done.pop("undo") for done in after.values()], "works": after}
 
     @app.post("/api/work/{work_id}/merge")
@@ -1790,10 +2010,12 @@ def create_app(watch: bool = False) -> FastAPI:
                   x_refs: str | None = Header(default=None)) -> dict:
         """Open a PDF in the default viewer, or show it in Finder."""
         guard(x_refs)
-        with db() as conn:
+        cur = cfg
+        with db(cur) as conn:
             if conn.execute("SELECT 1 FROM paths WHERE path=?", (path,)).fetchone() is None:
                 raise HTTPException(404)
-        subprocess.run(["open", *(["-R"] if reveal else []), str(cfg.absolute(path))])
+        subprocess.run(["open", *(["-R"] if reveal else []), str(cur.absolute(path))],
+                       capture_output=True, timeout=15)
         return {"ok": True}
 
     @app.post("/api/notes/open")
@@ -1805,8 +2027,8 @@ def create_app(watch: bool = False) -> FastAPI:
         path = notes.open_path(cfg, file)
         if path is None:
             raise HTTPException(404, "that note is not there any more")
-        if subprocess.run(["open", str(path)]).returncode:
-            subprocess.run(["open", "-t", str(path)])
+        if subprocess.run(["open", str(path)], capture_output=True, timeout=15).returncode:
+            subprocess.run(["open", "-t", str(path)], capture_output=True, timeout=15)
         return {"ok": True}
 
     # --- settings (settings.py) ---------------------------------------------------------
@@ -1818,7 +2040,8 @@ def create_app(watch: bool = False) -> FastAPI:
         says). Without a watcher (--no-watch) a plain scan runs, which reads
         nothing new."""
         nonlocal cfg
-        cfg = new_cfg
+        with cfg_lock:
+            cfg = new_cfg
         if watcher is not None:
             watcher.reconfigure(new_cfg)
         else:
@@ -1834,7 +2057,8 @@ def create_app(watch: bool = False) -> FastAPI:
         """Use new settings that only the page has a use for. Nothing else in
         the file is taken up, because the folders are not scanned again."""
         nonlocal cfg
-        cfg = replace(cfg, **settings.page_only(new_cfg))
+        with cfg_lock:
+            cfg = replace(cfg, **settings.page_only(new_cfg))
 
     @app.post("/api/preferences")
     def save_preferences(changes: dict = Body(embed=True), only_unset: bool = Body(default=False, embed=True),
@@ -1856,7 +2080,8 @@ def create_app(watch: bool = False) -> FastAPI:
                            x_refs: str | None = Header(default=None)) -> dict:
         """Open config.toml in the Mac's text editor, or show it in Finder."""
         guard(x_refs)
-        subprocess.run(["open", "-R" if reveal else "-t", str(settings.ensure_file())])
+        subprocess.run(["open", "-R" if reveal else "-t", str(settings.ensure_file())],
+                       capture_output=True, timeout=15)
         return {"ok": True}
 
     @app.get("/api/settings")
@@ -1867,18 +2092,19 @@ def create_app(watch: bool = False) -> FastAPI:
         except SystemExit as error:                   # the file has a mistake in it
             return JSONResponse({"error": str(error)}, status_code=400)
 
-    def unknown_model(changes: dict) -> str | None:
+    def unknown_model(changes: dict, cur: config.Config | None = None) -> str | None:
         """Why a newly named model cannot be used, if its service says so. A
         service that cannot be asked (no key yet, offline) is no reason not to save."""
+        c = cur or cfg
         model = str(changes.get("ai_model") or "").strip()
-        provider = providers.PROVIDERS.get(changes.get("ai_provider", cfg.ai_provider))
+        provider = providers.PROVIDERS.get(changes.get("ai_provider", c.ai_provider))
         if model and provider and provider.local:
             try:
-                address = settings.normalize("ai_address", changes.get("ai_address", cfg.ai_address), cfg)
+                address = settings.normalize("ai_address", changes.get("ai_address", c.ai_address), c)
             except settings.SettingError:
                 return None                           # saving says so
             problem = providers.problem_with(providers.of(
-                dataclasses.replace(cfg, ai_provider=provider.id, ai_model=model, ai_address=address)), "")
+                dataclasses.replace(c, ai_provider=provider.id, ai_model=model, ai_address=address)), "")
             return problem if problem and ("no model called" in problem or "not on this Mac" in problem) else None
         key = keys.get_api_key(provider.id) if model and provider else None
         if not key or any(c.isspace() for c in model):
@@ -1895,15 +2121,22 @@ def create_app(watch: bool = False) -> FastAPI:
         your OK for the batch it starts (budget.py). `zotero_import`: the Zotero
         library to bring in ({"folder", "copy_pdfs"}), on the first run only."""
         guard(x_refs)
-        first_run = config.not_set_up(cfg) is not None
-        if problem := unknown_model(changes):
+        cur = cfg
+        first_run = config.not_set_up(cur) is not None
+        zotero_folder: str | None = None
+        if zotero_import is not None:
+            raw_folder = zotero_import.get("folder") if isinstance(zotero_import, dict) else None
+            if not isinstance(raw_folder, str) or not raw_folder.strip():
+                return JSONResponse({"error": "zotero_import needs a folder"}, status_code=400)
+            zotero_folder = raw_folder.strip()
+        if problem := unknown_model(changes, cur):
             return JSONResponse({"error": problem, "key": "ai_model"}, status_code=400)
         try:
             new_cfg = settings.save(changes)
         except settings.SettingError as error:
             return JSONResponse({"error": str(error), "key": error.key}, status_code=400)
-        if zotero_import and first_run and config.not_set_up(new_cfg) is None:
-            zotero.request(new_cfg, Path(zotero_import["folder"]).expanduser(),
+        if zotero_folder and first_run and config.not_set_up(new_cfg) is None:
+            zotero.request(new_cfg, Path(zotero_folder).expanduser(),
                            copy_pdfs=bool(zotero_import.get("copy_pdfs", True)))
         if set(changes) <= set(config.PAGE_ONLY):
             use_look(new_cfg)
@@ -1948,11 +2181,12 @@ def create_app(watch: bool = False) -> FastAPI:
                       x_refs: str | None = Header(default=None)) -> dict:
         """Open the macOS folder dialog (it appears on this Mac, in front)."""
         guard(x_refs)
+        cur = cfg
         if kind == "bib":                          # a file, wherever it is on this Mac
-            chosen = settings.choose_bib(prompt, cfg.base)
+            chosen = settings.choose_bib(prompt, cur.base)
         else:
-            start = cfg.notes_folder.parent if kind == "notes" and cfg.notes_folder \
-                else cfg.base if kind == "folders" else Path.home()
+            start = cur.notes_folder.parent if kind == "notes" and cur.notes_folder \
+                else cur.base if kind == "folders" else Path.home()
             chosen = settings.choose_folder(prompt, start)
         if chosen is None:
             return {"path": None}
@@ -1965,32 +2199,35 @@ def create_app(watch: bool = False) -> FastAPI:
     def onboarding_state() -> dict:
         """Whether refs still needs setting up, and what the first-run page offers."""
         from .. import service
+        cur = cfg
         # A base folder refs was given (REFS_BASE_FOLDER) comes first.
         places = onboarding.places()
-        if cfg.base != Path.home().resolve() and all(p["path"] != str(cfg.base) for p in places):
-            places.insert(0, {"label": cfg.base.name, "path": str(cfg.base)})
+        if cur.base != Path.home().resolve() and all(p["path"] != str(cur.base) for p in places):
+            places.insert(0, {"label": cur.base.name, "path": str(cur.base)})
         return {
-            "needed": config.not_set_up(cfg) is not None,
+            "needed": config.not_set_up(cur) is not None,
             "places": places,                         # where the library folder could be
             "home": str(Path.home().resolve()),
             "library_name": config.LIBRARY_NAME,
             "program": access.program(),              # what macOS must allow (access.py)
-            "notes": config.short_home(cfg.notes_folder),        # set already, or ""
+            "notes": config.short_home(cur.notes_folder),        # set already, or ""
             "notes_in_vaults": [f"{v}/{settings.NOTES_IN_VAULT}" for v in settings.obsidian_vaults()],
             "notes_name": onboarding.NOTES_FOLDER,
             "zotero": str(zotero.find() or "") or None,    # its data folder, if it is here
-            "ai": cfg.ai_provider,
-            "ai_services": settings.ai_services(cfg),
+            "ai": cur.ai_provider,
+            "ai_services": settings.ai_services(cur),
             "subjects": subjects.listing(),
-            "subject": subjects.matching(cfg.fields, cfg.methods),   # None: lists of your own
+            "subject": subjects.matching(cur.fields, cur.methods),   # None: lists of your own
             "watching": watcher is not None,
             "service": "running" if service.is_loaded() else "installed" if service.PLIST.exists() else "none",
-            "read_cap": cfg.read_monthly_cap,
+            "read_cap": cur.read_monthly_cap,
         }
 
     @app.get("/api/onboarding/survey")
-    def onboarding_survey(root: str) -> dict:
+    def onboarding_survey(root: str):
         """The folders in one, with PDF counts (only looks)."""
+        if config.not_set_up(cfg) is None:
+            raise HTTPException(403, f"{APP} is already set up")
         folder = Path(root).expanduser()
         if not folder.parent.is_dir():                    # (the folder itself may be new)
             return JSONResponse({"error": f"there is no folder {root}"}, status_code=400)
@@ -1999,6 +2236,8 @@ def create_app(watch: bool = False) -> FastAPI:
     @app.get("/api/onboarding/zotero")
     def onboarding_zotero(folder: str):
         """What a Zotero library holds (only looks)."""
+        if config.not_set_up(cfg) is None:
+            raise HTTPException(403, f"{APP} is already set up")
         try:
             return zotero.survey(Path(folder).expanduser())
         except zotero.Unreadable as error:
@@ -2140,10 +2379,15 @@ def create_app(watch: bool = False) -> FastAPI:
         cutoff = time.time() - 600
         for k in [cid for cid, v in captures.items() if v.get("at", 0) < cutoff]:
             captures.pop(k, None)
+        if len(captures) > _MAX_CAPTURES:
+            oldest = sorted((v.get("at", 0), cid) for cid, v in captures.items())
+            for _, cid in oldest[: len(captures) - _MAX_CAPTURES]:
+                captures.pop(cid, None)
 
     def _ingest_captured_pdf(body: bytes, url: str, meta: dict, queue: bool,
                              collections: list[str], cid: str | None = None) -> dict:
         """Save and add a PDF handed over by the bookmarklet, deduplicating on `cid` and SHA-256."""
+        cur = cfg
         if cid:
             with captures_lock:
                 _prune_captures()
@@ -2154,7 +2398,7 @@ def create_app(watch: bool = False) -> FastAPI:
         hints = {"doi": meta.get("doi") or None, "pdf_url": None,
                  "source_url": url if url.lower().startswith(("http://", "https://")) else None}
         label = str(meta.get("title") or url or "paper.pdf")[:160]
-        with db() as conn:
+        with db(cur) as conn:
             known = conn.execute(
                 "SELECT p.path, f.status FROM paths p JOIN files f USING(hash) WHERE p.hash=?",
                 (hashlib.sha256(body).hexdigest(),)).fetchone()
@@ -2164,16 +2408,17 @@ def create_app(watch: bool = False) -> FastAPI:
                       "message": f"Already in the library: {known['path']}"
                                  + (f"; now in {', '.join('#' + n for n in used)}" if used else "")}
         elif known is not None:
-            result = start_add(str(cfg.absolute(known["path"])), label, queue, hints, collections) | {
+            result = start_add(str(cur.absolute(known["path"])), label, queue, hints, collections) | {
                 "ok": True, "bytes": len(body), "title": label}
         else:
-            folder = cfg.absolute(cfg.library)
+            folder = cur.absolute(cur.library)
             folder.mkdir(parents=True, exist_ok=True)
             path = capture.save(body, folder)
             result = start_add(str(path), label, queue, hints, collections) | {
                 "ok": True, "bytes": len(body), "title": label}
         if cid:
             with captures_lock:
+                _prune_captures()
                 captures[cid] = {"at": time.time(), "result": result}
         return result
 
@@ -2203,7 +2448,6 @@ def create_app(watch: bool = False) -> FastAPI:
     @app.post("/api/capture-upload")
     async def capture_upload_direct(request: Request, cid: str = "", url: str = "",
                                     doi: str = "", title: str = "",
-                                    token: str = "",
                                     x_refs_token: str | None = Header(default=None)) -> JSONResponse:
         """Direct token-authenticated raw PDF upload from the bookmarklet.
 
@@ -2212,11 +2456,15 @@ def create_app(watch: bool = False) -> FastAPI:
         """
         headers = _cors_headers(request)
         try:
-            _verify_bookmarklet_token(x_refs_token or token)
-            body = await request.body()
-            prefs = _load_capture_prefs()
-            meta = {"doi": doi or None, "title": title or None}
-            result = _ingest_captured_pdf(body, url, meta, prefs["queue"], prefs["collections"], cid=cid or None)
+            await run_in_threadpool(_verify_bookmarklet_token, x_refs_token)
+            body = await _read_body_limited(request, MAX_PDF_UPLOAD)
+
+            def _finish() -> dict:
+                prefs = _load_capture_prefs()
+                meta = {"doi": doi or None, "title": title or None}
+                return _ingest_captured_pdf(body, url, meta, prefs["queue"], prefs["collections"], cid=cid or None)
+
+            result = await run_in_threadpool(_finish)
             return JSONResponse(result, headers=headers)
         except HTTPException as exc:
             return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=headers)
@@ -2224,33 +2472,46 @@ def create_app(watch: bool = False) -> FastAPI:
     @app.post("/api/capture-raw")
     async def capture_raw(request: Request, cid: str = "", url: str = "", doi: str = "",
                           title: str = "", queue: bool = False, to: str = "",
-                          token: str = "",
                           x_refs: str | None = Header(default=None),
                           x_refs_token: str | None = Header(default=None)) -> dict:
         """Same-origin raw binary PDF upload from /capture (zero base64 overhead)."""
         guard(x_refs)
-        _verify_bookmarklet_token(x_refs_token or token)
-        body = await request.body()
+        await run_in_threadpool(_verify_bookmarklet_token, x_refs_token)
+        body = await _read_body_limited(request, MAX_PDF_UPLOAD)
         cols = [n.strip().lstrip("#") for n in to.split(",") if n.strip()]
         meta = {"doi": doi or None, "title": title or None}
-        return _ingest_captured_pdf(body, url, meta, queue, cols, cid=cid or None)
+        return await run_in_threadpool(_ingest_captured_pdf, body, url, meta, queue, cols, cid or None)
 
     @app.post("/capture-form")
     async def capture_form(request: Request) -> RedirectResponse:
         """Multipart <form> fallback when a site has BOTH strict COOP and strict connect-src CSP."""
-        body = await request.body()
-        parts = _parse_multipart(request.headers.get("content-type", ""), body)
-        token = parts.get("token", b"").decode("utf-8", "ignore").strip()
-        _verify_bookmarklet_token(token)
-        cid = parts.get("cid", b"").decode("utf-8", "ignore").strip() or secrets.token_hex(6)
-        url = parts.get("url", b"").decode("utf-8", "ignore").strip()
-        doi = parts.get("doi", b"").decode("utf-8", "ignore").strip()
-        title = parts.get("title", b"").decode("utf-8", "ignore").strip()
-        pdf_bytes = parts.get("pdf", b"")
-        prefs = _load_capture_prefs()
-        _ingest_captured_pdf(pdf_bytes, url, {"doi": doi or None, "title": title or None},
-                             prefs["queue"], prefs["collections"], cid=cid)
-        return RedirectResponse(f"/capture?cid={cid}", status_code=303)
+        content_type = request.headers.get("content-type", "")
+        if "multipart/form-data" not in content_type.lower():
+            raise HTTPException(400, "expected multipart/form-data")
+        body = await _read_body_limited(request, MAX_PDF_UPLOAD)
+
+        def _finish_form() -> str:
+            parts = _parse_multipart(content_type, body)
+            token = parts.get("token", b"").decode("utf-8", "ignore").strip()
+            _verify_bookmarklet_token(token)
+            raw_cid = parts.get("cid", b"").decode("utf-8", "ignore").strip()
+            if raw_cid:
+                if not _CID_RE.fullmatch(raw_cid):
+                    raise HTTPException(400, "invalid cid")
+                cid = raw_cid
+            else:
+                cid = secrets.token_hex(6)
+            url = parts.get("url", b"").decode("utf-8", "ignore").strip()
+            doi = parts.get("doi", b"").decode("utf-8", "ignore").strip()
+            title = parts.get("title", b"").decode("utf-8", "ignore").strip()
+            pdf_bytes = parts.get("pdf", b"")
+            prefs = _load_capture_prefs()
+            _ingest_captured_pdf(pdf_bytes, url, {"doi": doi or None, "title": title or None},
+                                 prefs["queue"], prefs["collections"], cid=cid)
+            return cid
+
+        cid = await run_in_threadpool(_finish_form)
+        return RedirectResponse(f"/capture?cid={quote(cid, safe='')}", status_code=303)
 
     @app.options("/api/capture-status/{cid}")
     def capture_status_preflight(cid: str, request: Request) -> Response:
@@ -2262,21 +2523,18 @@ def create_app(watch: bool = False) -> FastAPI:
         """Rendezvous status for /capture?cid=... (same-origin) or bookmarklet toast (token)."""
         origin = request.headers.get("origin")
         headers = _cors_headers(request) if origin else {}
-        if origin and not _refs_origin(origin):
+        if origin and not _refs_origin(origin, _request_port(request)):
             try:
                 _verify_bookmarklet_token(x_refs_token or token)
             except HTTPException as exc:
                 return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=headers)
         with captures_lock:
+            _prune_captures()
             entry = captures.get(cid)
         if entry is None:
             return JSONResponse({"found": False}, headers=headers)
         res = dict(entry["result"])
-        job_info = None
-        if job_id := res.get("job"):
-            found_job = jobs.get(job_id)
-            if found_job:
-                job_info = {**found_job, "seconds": int(time.time() - found_job["started"])}
+        job_info = _get_job(job_id) if (job_id := res.get("job")) else None
         return JSONResponse({"found": True, **res, "job_info": job_info}, headers=headers)
 
     @app.post("/api/capture")
@@ -2294,21 +2552,26 @@ def create_app(watch: bool = False) -> FastAPI:
         any website can open the refs window, none can know the key."""
         guard(x_refs)
         _verify_bookmarklet_token(token)
+        clean_url = url.strip()
+        if clean_url and not clean_url.lower().startswith(("http://", "https://")):
+            raise HTTPException(400, "url must start with http:// or https://")
         hints = {"doi": meta.get("doi") or None, "pdf_url": meta.get("pdf_url") or None,
-                 "source_url": url if url.lower().startswith(("http://", "https://")) else None}
-        label = str(meta.get("title") or url)[:160]
+                 "source_url": clean_url or None}
+        label = str(meta.get("title") or clean_url)[:160]
         if not pdf:
+            if not clean_url:
+                raise HTTPException(400, "url is required when no PDF is provided")
             # No PDF from the browser (paywalled, or another site serves it):
             # refs tries the page's PDF link, then an open copy, else saves
             # the paper without a file. It never re-fetches the page.
-            if not (hints["doi"] or hints["pdf_url"] or capture.parse(url).ids):
+            if not (hints["doi"] or hints["pdf_url"] or capture.parse(clean_url).ids):
                 hints = {"source_url": hints["source_url"]}       # nothing read: let refs read the page
-            return start_add(url, label, queue, hints, collections)
+            return start_add(clean_url, label, queue, hints, collections)
         try:
             body = base64.b64decode(pdf, validate=True)
         except (binascii.Error, ValueError):
             raise HTTPException(400, "the PDF did not arrive intact")
-        return _ingest_captured_pdf(body, url, meta, queue, collections, cid=cid)
+        return _ingest_captured_pdf(body, clean_url, meta, queue, collections, cid=cid)
 
     @app.get("/api/inbox")
     def inbox_list() -> dict:
@@ -2476,19 +2739,19 @@ def create_app(watch: bool = False) -> FastAPI:
             row = conn.execute("SELECT hash FROM paths WHERE path=?", (path,)).fetchone()
         if row is None:
             raise HTTPException(404, "that PDF is not in the library any more")
-        job_id = secrets.token_hex(4)
-        jobs[job_id] = {"state": "running", "label": Path(path).name, "message": "", "started": time.time()}
+        job_id = _new_job(Path(path).name)
+        cur = cfg
 
         def run() -> None:
             try:
-                with ingest.exclusive(cfg), db() as conn:
-                    item = ingest.identify_as(cfg, conn, path, row["hash"],
+                with ingest.exclusive(cur), db(cur) as conn:
+                    item = ingest.identify_as(cur, conn, path, row["hash"],
                                               {**fields, "title": title, "authors": authors, "year": year, "source": source})
-                jobs[job_id].update(state="done", message=ingest.headline(item),
-                                    work=added_work(f"\n  @{item.work['citekey']}") if item.work else None)
+                _update_job(job_id, state="done", message=ingest.headline(item),
+                            work=added_work(f"\n  @{item.work['citekey']}") if item.work else None)
                 library_changed()
             except Exception as error:                  # noqa: BLE001 (said on the page)
-                jobs[job_id].update(state="failed", message=f"it could not be filed ({type(error).__name__}: {error})")
+                _update_job(job_id, state="failed", message=f"it could not be filed ({type(error).__name__}: {error})")
         threading.Thread(target=run, daemon=True).start()
         return {"job": job_id}
 
@@ -2500,11 +2763,12 @@ def create_app(watch: bool = False) -> FastAPI:
         """Re-read one or many PDFs through the model and fresh registry lookups to
         repopulate their metadata. Preserves citekeys, collections, reading log and notes."""
         guard(x_refs)
+        cur = cfg
         targets: list[tuple[str | None, str, str]] = []
         seen_hashes: set[str] = set()
         skipped_no_pdf = 0
-        lib_prefix = library.folder(cfg) + "/"
-        with db() as conn:
+        lib_prefix = library.folder(cur) + "/"
+        with db(cur) as conn:
             for wid in dict.fromkeys(work_ids):
                 rows = conn.execute(
                     "SELECT p.path, f.hash FROM paths p JOIN files f ON f.hash = p.hash "
@@ -2528,17 +2792,15 @@ def create_app(watch: bool = False) -> FastAPI:
         if not targets:
             raise HTTPException(400, "none of the selected papers has a PDF on disk to re-read")
 
-        job_id = secrets.token_hex(4)
         label = Path(targets[0][1]).name if len(targets) == 1 else f"{len(targets)} PDFs"
-        jobs[job_id] = {"state": "running", "label": f"re-reading {label}",
-                        "message": "", "started": time.time()}
+        job_id = _new_job(f"re-reading {label}")
 
         def run() -> None:
             try:
                 def step(n: int, total: int, name: str) -> None:
-                    jobs[job_id]["message"] = f"{n} of {total}: {name}" if total > 1 else f"reading {name}"
-                with ingest.exclusive(cfg), db() as conn:
-                    res = ingest.reread(cfg, conn, targets, clear_overrides=clear_overrides, progress=step)
+                    _update_job(job_id, message=f"{n} of {total}: {name}" if total > 1 else f"reading {name}")
+                with ingest.exclusive(cur), db(cur) as conn:
+                    res = ingest.reread(cur, conn, targets, clear_overrides=clear_overrides, progress=step)
                 if res["done"]:
                     library_changed()
                 if len(targets) == 1 and res["done"]:
@@ -2546,7 +2808,7 @@ def create_app(watch: bool = False) -> FastAPI:
                     msg = f"re-read {Path(rel).name}: {status}" + (f" ({issues[0]})" if issues else "")
                     if skipped_no_pdf:
                         msg += f" ({skipped_no_pdf} had no PDF)"
-                    jobs[job_id].update(state="done", message=msg)
+                    _update_job(job_id, state="done", message=msg)
                 elif res["done"]:
                     n_fail = len(res["failed"])
                     msg = f"re-read {res['done']} of {len(targets)} PDFs" + (
@@ -2554,15 +2816,50 @@ def create_app(watch: bool = False) -> FastAPI:
                     ) + (
                         f"; {n_fail} failed ({res['failed'][0][1]})" if n_fail else ""
                     )
-                    jobs[job_id].update(state="done", message=msg)
+                    _update_job(job_id, state="done", message=msg)
                 else:
                     why = res["failed"][0][1] if res["failed"] else "failed"
-                    jobs[job_id].update(state="failed", message=why)
+                    _update_job(job_id, state="failed", message=why)
             except Exception as error:  # noqa: BLE001
-                jobs[job_id].update(state="failed", message=f"{type(error).__name__}: {error}")
+                _update_job(job_id, state="failed", message=f"{type(error).__name__}: {error}")
 
         threading.Thread(target=run, daemon=True).start()
         return {"job": job_id, "count": len(targets), "skipped_no_pdf": skipped_no_pdf}
+
+    def _write_exclusive(folder: Path, safe: str, body: bytes) -> Path:
+        """Atomically save `body` under a free filename in `folder` without TOCTOU races."""
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = Path(safe).stem
+        tmp = folder / f".{stem}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+        try:
+            tmp.write_bytes(body)
+            target = folder / safe
+            number = 2
+            while True:
+                try:
+                    os.link(tmp, target)
+                    return target
+                except FileExistsError:
+                    target = folder / f"{stem}-{number}.pdf"
+                    number += 1
+                except OSError:
+                    # Filesystem does not support hard links: fall back to O_CREAT | O_EXCL.
+                    while True:
+                        try:
+                            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                            try:
+                                with os.fdopen(fd, "wb") as handle:
+                                    fd = -1
+                                    handle.write(body)
+                            finally:
+                                if fd >= 0:
+                                    os.close(fd)
+                            return target
+                        except FileExistsError:
+                            target = folder / f"{stem}-{number}.pdf"
+                            number += 1
+        finally:
+            tmp.unlink(missing_ok=True)
 
     @app.post("/api/upload")
     async def upload(request: Request, name: str = "upload.pdf", to: str = "", appendix_of: str = "",
@@ -2573,39 +2870,39 @@ def create_app(watch: bool = False) -> FastAPI:
         queue too. `appendix_of`: a work id, when it is dropped on that
         paper's appendices."""
         guard(x_refs)
-        if appendix_of and works.load_one(cfg, appendix_of) is None:
-            raise HTTPException(404, f"that paper is no longer in {APP}")
-        names = [n for n in to.split(",") if n.strip()]
-        body = await request.body()
-        if not _is_pdf_bytes(body):
-            raise HTTPException(400, "that file is not a PDF")
-        # The same PDF may already be in the library: do not store a second copy.
-        with db() as conn:
-            known = conn.execute(
-                "SELECT p.path, f.status FROM paths p JOIN files f USING(hash) WHERE p.hash=?",
-                (hashlib.sha256(body).hexdigest(),)).fetchone()
-        if known is not None and appendix_of:        # refs has the file: only say what it is
-            return start_add(str(cfg.absolute(known["path"])), Path(known["path"]).name, appendix_of=appendix_of)
-        if known is not None and known["status"] is None:
-            # On disk, but never identified (an earlier attempt was interrupted).
-            return start_add(str(cfg.absolute(known["path"])), Path(known["path"]).name, queue, collections=names)
-        if known is not None:
-            used = collect_known([known["path"]], names)
-            if queue:
-                queue_known(known["path"])
-            return {"ok": True, "message": f"Already in the library: {known['path']}"
-                                          + (f"; now in {', '.join('#' + n for n in used)}" if used else "")}
-        # Keep the dropped file's name, minus anything unsafe in a file name.
-        safe = re.sub(r"[^\w .()+,&'-]", "_", Path(name).name).strip() or "upload.pdf"
-        if not safe.lower().endswith(".pdf"):
-            safe += ".pdf"
-        target = cfg.absolute(cfg.library) / safe
-        number = 2
-        while target.exists():                     # never overwrite an existing file
-            target = target.with_name(f"{Path(safe).stem}-{number}.pdf")
-            number += 1
-        storage.write_file(body, target)
-        return start_add(str(target), target.name, queue, collections=names, appendix_of=appendix_of or None)
+        body = await _read_body_limited(request, MAX_PDF_UPLOAD)
+
+        def _finish_upload() -> dict:
+            cur = cfg
+            if appendix_of and works.load_one(cur, appendix_of) is None:
+                raise HTTPException(404, f"that paper is no longer in {APP}")
+            names = [n for n in to.split(",") if n.strip()]
+            if not _is_pdf_bytes(body):
+                raise HTTPException(400, "that file is not a PDF")
+            # The same PDF may already be in the library: do not store a second copy.
+            with db(cur) as conn:
+                known = conn.execute(
+                    "SELECT p.path, f.status FROM paths p JOIN files f USING(hash) WHERE p.hash=?",
+                    (hashlib.sha256(body).hexdigest(),)).fetchone()
+            if known is not None and appendix_of:        # refs has the file: only say what it is
+                return start_add(str(cur.absolute(known["path"])), Path(known["path"]).name, appendix_of=appendix_of)
+            if known is not None and known["status"] is None:
+                # On disk, but never identified (an earlier attempt was interrupted).
+                return start_add(str(cur.absolute(known["path"])), Path(known["path"]).name, queue, collections=names)
+            if known is not None:
+                used = collect_known([known["path"]], names)
+                if queue:
+                    queue_known(known["path"])
+                return {"ok": True, "message": f"Already in the library: {known['path']}"
+                                              + (f"; now in {', '.join('#' + n for n in used)}" if used else "")}
+            # Keep the dropped file's name, minus anything unsafe, leading dots, or excessive length.
+            raw = re.sub(r"[^\w .()+,&'-]", "_", Path(name).name).strip().lstrip(".")
+            stem = (Path(raw).stem if raw.lower().endswith(".pdf") else raw).strip().lstrip(".")[:180]
+            safe = f"{stem or 'upload'}.pdf"
+            target = _write_exclusive(cur.absolute(cur.library), safe, body)
+            return start_add(str(target), target.name, queue, collections=names, appendix_of=appendix_of or None)
+
+        return await run_in_threadpool(_finish_upload)
 
     # --- published updates (updates.py) & batch import (batch.py) ----------------------
 
@@ -2618,23 +2915,22 @@ def create_app(watch: bool = False) -> FastAPI:
     def updates_check(x_refs: str | None = Header(default=None)) -> dict:
         """Re-check every working paper against Crossref and OpenAlex in the background."""
         guard(x_refs)
-        job_id = secrets.token_hex(4)
-        jobs[job_id] = {"state": "running", "label": "checking for published versions",
-                        "message": "starting …", "started": time.time()}
+        cur = cfg
+        job_id = _new_job("checking for published versions", "starting …")
 
         def run() -> None:
             try:
                 def step(done: int, total: int, label: str) -> None:
-                    jobs[job_id]["message"] = f"{done} of {total}: {label}"
-                result = updates.check_all(cfg, refresh=True, progress=step)
+                    _update_job(job_id, message=f"{done} of {total}: {label}")
+                result = updates.check_all(cur, refresh=True, progress=step)
                 n = len(result["items"])
                 msg = (f"checked {result['checked']} working papers: "
                        f"{n} published {'update' if n == 1 else 'updates'} found")
                 if result["errors"]:
                     msg += f"; {result['errors']} could not be checked: {result['trouble']}"
-                jobs[job_id].update(state="done", message=msg)
+                _update_job(job_id, state="done", message=msg)
             except Exception as error:  # noqa: BLE001
-                jobs[job_id].update(state="failed", message=f"{type(error).__name__}: {error}")
+                _update_job(job_id, state="failed", message=f"{type(error).__name__}: {error}")
 
         threading.Thread(target=run, daemon=True).start()
         return {"job": job_id}
@@ -2644,12 +2940,13 @@ def create_app(watch: bool = False) -> FastAPI:
                       x_refs: str | None = Header(default=None)) -> dict:
         """Upgrade a working paper's metadata to its published record."""
         guard(x_refs)
+        cur = cfg
         try:
-            updated = updates.apply(cfg, work_id, proposed)
+            updated = updates.apply(cur, work_id, proposed)
         except ValueError as error:
             raise HTTPException(404, str(error))
-        with db() as conn:
-            updated = index.refresh_work(cfg, conn, updated)
+        with db(cur) as conn:
+            updated = index.refresh_work(cur, conn, updated)
         library_changed()
         return {"work": updated}
 
@@ -2670,13 +2967,14 @@ def create_app(watch: bool = False) -> FastAPI:
                        x_refs: str | None = Header(default=None)) -> dict:
         """Parse a .bib or RIS file, DOI/URL list, or syllabus and reconcile against the library (read-only)."""
         guard(x_refs)
-        entries = batch.parse_input(text, use_llm=cfg if use_llm else None)
+        cur = cfg
+        entries = batch.parse_input(text, use_llm=cur if use_llm else None)
         if not entries:
             return {"items": [], "counts": {"existing": 0, "new_oa": 0, "new_stub": 0, "unresolved": 0},
                     "trouble": [], "unasked": 0}
-        with db() as conn:
-            seen = batch.preview(cfg, conn, entries, resolve_online=resolve_online)
-            seen["pdfs"] = bibfiles.locate(cfg, conn, seen["items"])
+        with db(cur) as conn:
+            seen = batch.preview(cur, conn, entries, resolve_online=resolve_online)
+            seen["pdfs"] = bibfiles.locate(cur, conn, seen["items"])
             return seen
 
     @app.post("/api/import/locate")
@@ -2684,9 +2982,10 @@ def create_app(watch: bool = False) -> FastAPI:
                       x_refs: str | None = Header(default=None)) -> dict:
         """Where the PDFs that previewed items name are, looking in `folder` too (read-only)."""
         guard(x_refs)
+        cur = cfg
         try:
-            with db() as conn:
-                return bibfiles.locate(cfg, conn, items, folder)
+            with db(cur) as conn:
+                return bibfiles.locate(cur, conn, items, folder)
         except organize.Refused as error:
             raise refused(error)
 
@@ -2700,9 +2999,10 @@ def create_app(watch: bool = False) -> FastAPI:
         background job then copies the PDFs in each item's `found` (bibfiles.py)
         and, if asked, downloads open-access ones."""
         guard(x_refs)
+        cur = cfg
         try:
-            with db() as conn:
-                result = batch.commit(cfg, conn, items, collection_name=collection_name, queue=queue)
+            with db(cur) as conn:
+                result = batch.commit(cur, conn, items, collection_name=collection_name, queue=queue)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
         library_changed()
@@ -2711,16 +3011,14 @@ def create_app(watch: bool = False) -> FastAPI:
         targets = result["download_targets"] if download_oa else []
         mine = result["pdf_targets"]
         if targets or mine:
-            job_id = secrets.token_hex(4)
-            jobs[job_id] = {"state": "running", "label": f"{len(mine) + len(targets)} PDFs",
-                            "message": "", "started": time.time()}
+            job_id = _new_job(f"{len(mine) + len(targets)} PDFs")
 
             def bring_mine() -> str:
                 def progress(done: int, total: int) -> None:
-                    jobs[job_id]["message"] = f"{done + 1} of {total} from this Mac"
+                    _update_job(job_id, message=f"{done + 1} of {total} from this Mac")
                 try:
-                    with ingest.exclusive(cfg), db() as conn:
-                        brought = bibfiles.bring(cfg, conn, mine, progress)
+                    with ingest.exclusive(cur), db(cur) as conn:
+                        brought = bibfiles.bring(cur, conn, mine, progress)
                 except Exception as error:  # noqa: BLE001 (the papers are in; say what failed)
                     return f"your PDFs could not be copied ({type(error).__name__}: {error})"
                 library_changed()
@@ -2734,20 +3032,20 @@ def create_app(watch: bool = False) -> FastAPI:
             def run_downloads() -> None:
                 said = [bring_mine()] if mine else []
                 got = 0
-                folder = cfg.absolute(cfg.library)
+                folder = cur.absolute(cur.library)
                 folder.mkdir(parents=True, exist_ok=True)
                 for n, target in enumerate(targets, 1):
-                    jobs[job_id]["message"] = f"{n} of {len(targets)}: {target['citekey']}"
+                    _update_job(job_id, message=f"{n} of {len(targets)}: {target['citekey']}")
                     try:
                         saved = capture.download_first(target["pdf_urls"], folder)
                         if saved is None:
                             continue
                         opts = []
                         if target.get("doi"):
-                            opts += ["--doi", str(target["doi"]), "--no-page"]
+                            opts += [*_cli_flag("--doi", str(target["doi"])), "--no-page"]
                         for col in target.get("collections") or []:
-                            opts += ["--to", col]
-                        done = subprocess.run([sys.executable, "-m", "refs.cli", "add", str(saved), *opts],
+                            opts += _cli_flag("--to", str(col))
+                        done = subprocess.run([sys.executable, "-m", "refs.cli", "add", *opts, "--", str(saved)],
                                               capture_output=True, text=True, timeout=300)
                         if done.returncode == 0:
                             got += 1
@@ -2755,7 +3053,7 @@ def create_app(watch: bool = False) -> FastAPI:
                         continue
                 if targets:
                     said.append(f"downloaded {got} of {len(targets)} open-access PDFs (the rest stay as stubs)")
-                jobs[job_id].update(state="done", message="; ".join(said))
+                _update_job(job_id, state="done", message="; ".join(said))
 
             threading.Thread(target=run_downloads, daemon=True).start()
 

@@ -55,6 +55,8 @@ def checks(online: bool = True) -> list[Check]:
                      _home(path) if path.is_file() else "no settings file yet",
                      "" if path.is_file() else "run `refs init`, or open the page"))
 
+    server_status = _status(service.PORT) if online else None
+
     # The library and its folders.
     if problem := config.not_set_up(cfg):
         out.append(Check(BAD, "library", problem, "run `refs init`, or open the page"))
@@ -71,7 +73,7 @@ def checks(online: bool = True) -> list[Check]:
             out.append(Check(BAD, "folder access", f"this terminal cannot read {', '.join(b['path'] for b in blocked)} "
                                                    f"({blocked[0]['why']})",
                              "allow your terminal app under System Settings > Privacy & Security > Files and Folders"))
-        theirs = ((_status(service.PORT) or {}).get("blocked") or []) if online else []
+        theirs = ((server_status or {}).get("blocked") or []) if online else []
         if theirs:
             out.append(Check(BAD, "folder access", f"the running refs cannot read {', '.join(b['path'] for b in theirs[:5])} "
                                                    f"({theirs[0]['why']})", access.advice(theirs)))
@@ -190,7 +192,7 @@ def checks(online: bool = True) -> list[Check]:
 
         # The background service and the page.
         loaded = service.is_loaded()
-        answering = _answers(service.PORT) if online else None
+        answering = (server_status is not None) if online else None
         if loaded and service.outdated():
             out.append(Check(WARN, "service", "set up by an older refs (runs slower than it should)",
                              "`refs service restart` updates it"))
@@ -255,7 +257,7 @@ def leftovers(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[t
     items.append(("the log", service.LOG))
     items.append(("the daily copies of your records (the records themselves stay in the library)", safety.copies_dir(cfg).parent))
     items.append(("the extension made for Claude (take it out of Claude in its settings, under Extensions)", chatapps.extension_path(cfg)))
-    if chatapps.chatgpt_status() == "connected":
+    if chatapps.chatgpt_status() in {"connected", "old"}:
         items.append((CHATGPT, None))
     if not keep_settings:
         path = config.config_path()
