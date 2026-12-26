@@ -188,7 +188,7 @@ def test_the_look_has_defaults_and_is_checked(lib):
     cfg = settings.save({"theme": "bondi", "mode": "dark", "helper": False, "cite_style": "aer"})
     assert (cfg.theme, cfg.mode, cfg.helper, cfg.cite_style) == ("bondi", "dark", False, "aer")
     assert "helper = false" in lib.path.read_text()
-    for change in [{"theme": "dark"}, {"mode": "night"}, {"helper": "no"}, {"cite_style": "mla"}]:
+    for change in [{"theme": "dark"}, {"mode": "night"}, {"helper": "no"}, {"cite_style": "bluebook"}]:
         with pytest.raises(settings.SettingError) as error:
             settings.save(change)
         assert error.value.key in change

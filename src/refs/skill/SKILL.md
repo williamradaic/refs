@@ -95,7 +95,9 @@ refs bib <query> --append path/to/references.bib
 ```
 
 For a finished reference in plain text (a Word document, an email), use
-`refs cite <query> --style apa|chicago|aer`, with the same `--limit` and filters.
+`refs cite <query> --style apa`, with the same `--limit` and filters. The other
+styles: `chicago` (author-date), `chicago-bibliography`, `chicago-footnote`, `aer`,
+`mla`, `vancouver`, `ieee`.
 For EndNote, Mendeley or Zotero, `refs ris <query> --out FILE.ris` saves an RIS
 file (it never overwrites one; without `--out` it prints).
 

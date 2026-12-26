@@ -85,7 +85,8 @@ linked by that commit, and taken out in the next.
 | `livebib.py` | project `.bib` files kept up to date (`bib_live`): adds missing papers, updates only entries refs wrote |
 | `bib.py`, `bibkeys.py` | BibTeX; keys learned from project `.bib` files |
 | `ris.py` | RIS files, read (for the batch importer) and written |
-| `cite.py` | finished references in APA, Chicago and AER style, as plain text and HTML |
+| `cite.py` | finished references in eight styles (APA, Chicago, AER, MLA, Vancouver, IEEE), as plain text and HTML |
+| `journals.py` | journal titles as Vancouver and IEEE shorten them, from a table that `extras/journals/build.py` makes out of JabRef's lists |
 | `bibfiles.py` | the PDFs a `.bib` or RIS file names: reading each program's way of writing them, finding them, copying them in |
 | `batch.py`, `latex.py` | the batch importer: `.bib` and `.ris` files, links, reading lists; LaTeX accents and markup to Unicode |
 | `zotero.py` | bringing in a Zotero library, once, during setup: reading its database, copying PDFs, drawing the highlights of its reader into the copies |
