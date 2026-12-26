@@ -1,5 +1,4 @@
-"""Finished references (APA, Chicago author-date, AER), to paste into Word,
-Google Docs or an email.
+"""Finished references, to paste into Word, Google Docs or an email.
 
 - APA: 7th edition. Titles in sentence case, all authors up to 20.
 - Chicago: 18th edition, author-date (no place of publication, no page range
@@ -7,19 +6,32 @@ Google Docs or an email.
 - AER: the AEA's style guide, which is Chicago author-date with up to ten
   authors listed, seven and "et al." from eleven. Its sample references carry
   no DOI, so one is given only where nothing else says where the paper is.
+- Chicago with footnotes: 18th edition, notes and bibliography, as two styles.
+  A footnote names one or two authors, or the first and "et al.". It ends with
+  the page you cite, which only you know, so the article's own range is left out.
+- MLA: 9th edition. One or two authors, or the first and "et al.".
+- Vancouver: the ICMJE's sample references and the NLM's Citing Medicine. Six
+  authors and "et al.", journals abbreviated, pages shortened, no italics.
+- IEEE: the IEEE Reference Guide. Six authors, or the first and "et al.",
+  journals abbreviated.
+
+Vancouver and IEEE lists are numbered by where each work is first cited, which
+refs cannot know: the numbers are left to the document.
 
 Only what the record holds is printed: a missing volume is left out, never
-guessed, and book editors are not in a record at all.
+guessed, and book editors, cities and months are not in a record at all.
 """
 
 from __future__ import annotations
 
 import html
 import re
+from dataclasses import dataclass
 
-from . import bib, venues
+from . import bib, journals, venues
 
-STYLES = {"apa": "APA", "chicago": "Chicago", "aer": "AER"}
+STYLES = {"apa": "APA", "chicago": "Chicago author-date", "chicago-bibliography": "Chicago bibliography",
+          "chicago-footnote": "Chicago footnote", "aer": "AER", "mla": "MLA", "vancouver": "Vancouver", "ieee": "IEEE"}
 
 # Italics are marked with two control characters while a reference is put
 # together, then become <i> in the HTML and nothing in the plain text.
@@ -35,8 +47,8 @@ def _it(text: str) -> str:
 
 
 # --- titles ------------------------------------------------------------------------
-# Registries give titles in either case. APA wants sentence case, the other two
-# headline case. A title already in the case wanted is left exactly as it is,
+# Registries give titles in either case. APA, IEEE and Vancouver want sentence case
+# (Vancouver also after a colon), the others headline case. A title already in the case wanted is left exactly as it is,
 # which is also how to overrule a wrong guess: edit the record's title.
 
 _WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
@@ -113,7 +125,8 @@ def _known_forms(work: dict) -> dict[str, str]:
     return forms
 
 
-def _recase(title: str, sentence: bool, known: dict[str, str]) -> str:
+def _recase(title: str, sentence: bool, known: dict[str, str], subtitle: bool = True) -> str:
+    """`subtitle`: does what follows a colon or a dash start with a capital?"""
     if title.isupper() and " " in title:              # printed all in capitals
         title = _WORD.sub(lambda m: known.get(m[0].lower()) or (
             m[0] if m[0].lower() in _ACRONYMS else m[0].lower() if m[0].lower() in _SMALL else m[0].capitalize()), title)
@@ -146,7 +159,8 @@ def _recase(title: str, sentence: bool, known: dict[str, str]) -> str:
         if is_name(m):
             pass
         elif starts(m):
-            word = word[0].upper() + word[1:]
+            capital = subtitle or m is words[0] or title[:m.start()].rstrip(" \"“‘'(")[-1:] in {"?", "!"}
+            word = (word[0].upper() if capital else word[0].lower()) + word[1:]
         elif fits:
             pass
         elif sentence:
@@ -224,9 +238,46 @@ def _authors_chicago(authors: list[dict], most: int, shown: int) -> str:
     return ", ".join(names[:-1]) + ", and " + names[-1]
 
 
-def _pages(text: str | None, short: bool) -> str:
+def _authors_note(authors: list[dict]) -> str:
+    names = []
+    for author in authors:
+        family, given, suffix = _split_suffix(author)
+        names.append(" ".join(p for p in (_full_given(given), family, suffix) if p))
+    return f"{names[0]} et al." if len(names) > 2 else " and ".join(names)
+
+
+def _authors_mla(authors: list[dict]) -> str:
+    first = _authors_chicago(authors[:1], 1, 1)
+    return f"{first}, et al." if len(authors) > 2 else _authors_chicago(authors, 2, 1)
+
+
+def _authors_vancouver(authors: list[dict]) -> str:
+    names = []
+    for author in authors[:6]:
+        family, given, suffix = _split_suffix(author)
+        words = _initials(given).split()
+        particle = " ".join(w for w in words if w.islower())       # "Ludwig van" Beethoven
+        initials = re.sub(r"[.\-]", "", "".join(w for w in words if not w.islower()))[:2]
+        names.append(" ".join(p for p in (particle, family, initials, suffix.rstrip(".")) if p))
+    return ", ".join(names) + (", et al." if len(authors) > 6 else "")
+
+
+def _authors_ieee(authors: list[dict]) -> str:
+    names = []
+    for author in authors:
+        family, given, suffix = _split_suffix(author)
+        names.append(" ".join(p for p in (_initials(given), family, suffix) if p))
+    if len(names) > 6:
+        return f"{names[0]} {_it('et al.')}"
+    if len(names) < 3:
+        return " and ".join(names)
+    return ", ".join(names[:-1]) + ", and " + names[-1]
+
+
+def _pages(text: str | None, short: bool | str) -> str:
     """A page range with an en dash: in full (1369–1401), or as Chicago
-    shortens it (1369–401, 101–8, 100–104)."""
+    shortens it (1369–401, 101–8, 100–104). short="mla" keeps two digits
+    (101–08), short="digits" only what changes (284–7)."""
     text = (text or "").strip()
     m = _PAGES.match(text)
     if not m:
@@ -237,6 +288,14 @@ def _pages(text: str | None, short: bool) -> str:
     if len(last) < len(first):                        # "1369-95"
         last = first[:len(first) - len(last)] + last
     if not short:
+        return f"{before}{first}–{before_end}{last}"
+    if short in {"mla", "digits"}:
+        if before == before_end or not before_end:
+            keep = 2 if short == "mla" else 1
+            if len(first) == len(last) and len(last) > keep and int(last) > int(first):
+                same = next(i for i in range(len(first)) if first[i] != last[i])
+                last = last[min(same, len(last) - keep):]
+                before_end = ""                       # S93–9
         return f"{before}{first}–{before_end}{last}"
     if len(first) == len(last) and int(first) > 100 and int(first) % 100 and int(last) > int(first):
         same = next(i for i in range(len(first)) if first[i] != last[i])
@@ -257,10 +316,11 @@ def _stop(text: str) -> str:
     return text if not text or text.translate(_MARKS).rstrip("”")[-1:] in {".", "?", "!"} else text + "."
 
 
-def _quoted(title: str) -> str:
+def _quoted(title: str, end: str = ".") -> str:
+    """The title in quotation marks, with the mark that follows it inside them."""
     # Quotation marks inside quotation marks become single.
     title = re.sub(r"“([^”]*)”|\"([^\"]*)\"", lambda m: f"‘{m[1] or m[2] or ''}’", title)
-    return f"“{_stop(title)}”"
+    return f"“{_stop(title) if end == '.' else title + end}”"
 
 
 # --- one reference --------------------------------------------------------------------
@@ -280,7 +340,209 @@ def _series(meta: dict, kind: str) -> tuple[str, str, str]:
     return "", number, venue or publisher
 
 
+@dataclass
+class _Facts:
+    """What a record says, for the styles below that are not APA, AER or author-date."""
+    kind: str                                         # bib._entry_type, or "arxiv", "website", "preprint"
+    authors: list[dict]
+    title: str                                        # as the registry has it
+    venue: str
+    volume: str
+    issue: str
+    pages: str
+    publisher: str
+    year: str
+    doi: str
+    url: str                                          # a website's address
+    arxiv: str
+    series: str                                       # a report's or working paper's
+    number: str
+    institution: str
+    known: dict[str, str]
+
+    @property
+    def article_number(self) -> bool:
+        """Is "pages" the number of an online article (104236, e1234)?"""
+        return bool(re.fullmatch(r"[a-zA-Z]+\d{3,}|\d{5,}", self.pages))
+
+
+def _facts(work: dict) -> _Facts:
+    meta = work.get("meta") or {}
+    kind, nature = bib._entry_type(meta), venues.nature(meta)
+    doi = (meta.get("doi") or "").strip()
+    arxiv = _ARXIV.match(doi.lower()) if kind != "article" else None
+    if kind != "article" and _NBER.match(doi.lower()):
+        kind = "techreport"
+    elif arxiv:
+        kind = "arxiv"
+    elif kind == "misc" and nature in {venues.WEBSITE, venues.PREPRINT}:
+        kind = "website" if nature == venues.WEBSITE else "preprint"
+    series, number, institution = _series(meta, kind)
+    if kind == "unpublished" and not series:
+        series = "Working paper" if institution or meta.get("is_working_paper") else "Unpublished manuscript"
+    if institution and institution in series:
+        institution = ""
+    return _Facts(
+        kind=kind, authors=[a for a in meta.get("authors") or [] if (a.get("family") or "").strip()],
+        title=" ".join((meta.get("title") or "").split()).rstrip(" :;,") or "Untitled",
+        venue=" ".join((meta.get("venue") or "").split()), volume=str(meta.get("volume") or ""),
+        issue=str(meta.get("issue") or ""), pages=(meta.get("pages") or "").strip(),
+        publisher=_publisher(meta.get("publisher")), year=str(meta.get("year") or ""), doi=doi,
+        url=((work.get("user") or {}).get("source_url") or "") if kind == "website" and not doi else "",
+        arxiv=arxiv[1] if arxiv else "", series=series, number=number, institution=institution, known=_known_forms(work))
+
+
+def _list(*parts: str, by: str = ", ") -> str:
+    return by.join(p for p in parts if p)
+
+
+def _chicago_notes(f: _Facts, note: bool) -> str:
+    """Chicago's notes and bibliography: one footnote, or one entry of the bibliography."""
+    title, year = _recase(f.title, False, f.known), f.year or "n.d."
+    link = f"https://doi.org/{f.doi}" if f.doi else f.url
+    book = f.kind == "book"
+    name = _it(title) if book else _quoted(title, "," if note else ".")
+    series = _list(f.series, f.number and f"No. {f.number}", by=" ")
+    if f.kind == "article":
+        journal = re.sub(r"^The\s+", "", f.venue)
+        pages = "" if note else _pages(f.pages, short=True)
+        if f.volume or f.issue:
+            where = _it(journal) + (f" {f.volume}" if f.volume else "") + (f", no. {f.issue}" if f.issue else "")
+            where += f" ({year})" + (f": {pages}" if pages else "")
+        else:
+            where = _list(_it(journal), year) + (f": {pages}" if pages else "")
+    elif f.kind in {"incollection", "inproceedings"}:
+        within = f"{'in' if note else 'In'} {_it(f.venue)}" if f.venue else ""
+        out = _list(f.publisher, year)
+        where = _list(within, f"({out})", by=" ") if note else _list(within, out, by=". ")
+    elif book:
+        out = _list(f.publisher, year)
+        where = f"({out})" if note else out
+    elif f.kind == "phdthesis":
+        out = _list("PhD diss.", f.venue or f.publisher, year)
+        where = f"({out})" if note else out
+    elif f.kind in {"arxiv", "preprint"}:
+        where = _list("preprint" if note else "Preprint", "arXiv" if f.arxiv else f.venue, year)
+    elif f.kind in {"techreport", "unpublished"}:
+        out = _list(f.institution, year)
+        if note:
+            generic = f.kind == "unpublished" and not f.number and series in {"Working paper", "Unpublished manuscript"}
+            where = f"({_list(series.lower() if generic else series, out)})"
+        else:
+            where = _list(series, out, by=". " if f.institution else ", ")
+    else:
+        where = _list(f.venue, year)
+    if note:
+        if where.startswith("(") and not book:        # no comma before a parenthesis
+            name = _quoted(title, "")
+        start = _list(_authors_note(f.authors), name)
+        return _stop(_list(start + ("" if book or name.endswith((",”", "?”", "!”")) or where.startswith("(") else ",")
+                           + f" {where}", link))
+    return _list(_stop(_authors_chicago(f.authors, 6, 3)), _stop(name) if book else name, _stop(where), link and link + ".", by=" ")
+
+
+def _mla_publisher(name: str) -> str:
+    """"Harvard University Press" -> "Harvard UP", "University of Chicago Press" -> "U of Chicago P"."""
+    if re.search(r"\bUniversity\b.*\bPress\b", name):
+        name = re.sub(r"\bUniversity\b", "U", re.sub(r"\bPress\b", "P", name.replace("University Press", "UP")))
+    return re.sub(r"^The\s+", "", name)
+
+
+def _mla(f: _Facts) -> str:
+    title = _recase(f.title, False, f.known)
+    link = f"https://doi.org/{f.doi}" if f.doi else f.url
+    publisher = _mla_publisher(f.publisher)
+    pages = _pages(f.pages, short="mla")
+    if pages:
+        pages = (f"article {pages}" if f.article_number else f"pp. {pages}" if re.search(r"[–,]", pages) else f"p. {pages}")
+    alone = f.kind in {"book", "phdthesis", "techreport"}         # a work that stands by itself is in italics
+    if f.kind == "article":
+        where = _list(_it(f.venue), f.volume and f"vol. {f.volume}", f.issue and f"no. {f.issue}", f.year, pages)
+    elif f.kind in {"incollection", "inproceedings"}:
+        where = _list(_it(f.venue), publisher, f.year, pages)
+    elif f.kind == "book":
+        where = _list(publisher, f.year)
+    elif f.kind == "phdthesis":
+        where = _list(f.year, _list(f.venue or f.publisher, "PhD dissertation"), by=". ")
+    elif f.kind in {"techreport", "unpublished"}:
+        where = _list(_list(f.series, f.number and f"no. {f.number}", by=" "), f.institution, f.year)
+    else:
+        where = _list(_it("arXiv" if f.arxiv else f.venue), f.year)
+    return _list(_stop(_authors_mla(f.authors)), _stop(_it(title)) if alone else _quoted(title),
+                 _stop(_list(where, link)), by=" ")
+
+
+def _vancouver(f: _Facts) -> str:
+    title = _recase(f.title, True, f.known, subtitle=False)
+    year = f.year or "[date unknown]"
+    pages = _pages(f.pages, short="digits").replace("–", "-")
+    if f.kind == "article":
+        when = year
+        if f.volume or f.issue:
+            when += f";{f.volume}" + (f"({f.issue})" if f.issue else "")
+        body = [_stop(title), _stop(journals.abbreviated(f.venue, dots=False)), _stop(when + (f":{pages}" if pages else ""))]
+    elif f.kind in {"incollection", "inproceedings"}:
+        within = f"In: {_recase(f.venue, True, f.known, subtitle=False)}" if f.venue else ""
+        body = [_stop(title), _stop(within), _stop(_list(f.publisher, year, by="; ")), pages and f"p. {pages}."]
+    elif f.kind == "book":
+        body = [_stop(title), _stop(_list(f.publisher, year, by="; "))]
+    elif f.kind == "phdthesis":
+        body = [_stop(f"{title} [dissertation]"), _stop(_list(f.venue or f.publisher, year, by="; "))]
+    elif f.kind == "arxiv":
+        body = [_stop(title), f"arXiv:{f.arxiv} [Preprint].", _stop(year)]
+    elif f.kind == "preprint":
+        body = [_stop(title), _stop(f"{f.venue} [Preprint]".strip()), _stop(year)]
+    elif f.kind in {"techreport", "unpublished"}:
+        series = f"({f.series}; no. {f.number})." if f.series and f.number else f.number and f"Report No.: {f.number}."
+        label = f" [{f.series.lower()}]" if f.kind == "unpublished" and f.series and not f.number else ""
+        body = [_stop(title + label), _stop(_list(f.institution, year, by="; ")), series]
+        if f.kind == "techreport" and f.series and not f.number:
+            body.append(f"({f.series}).")
+    else:
+        body = [_stop(title + (" [Internet]" if f.kind == "website" else "")), _stop(_list(f.venue, year, by="; "))]
+    link = f"doi: {f.doi}" if f.doi else f.url and f"Available from: {f.url}"
+    return _list(_stop(_authors_vancouver(f.authors)), *body, link, by=" ")
+
+
+def _ieee(f: _Facts) -> str:
+    title = _recase(f.title, True, f.known)
+    pages = _pages(f.pages, short=False)
+    if pages:
+        pages = (f"Art. no. {pages}" if f.article_number else f"pp. {pages}" if re.search(r"[–,]", pages) else f"p. {pages}")
+    year, doi = f.year or "n.d.", f.doi and f"doi: {f.doi}"
+    if f.kind == "book":
+        return _stop(_list(_authors_ieee(f.authors),
+                           _list(_it(_recase(f.title, False, f.known)), _list(f.publisher, year, doi), by=". ")))
+    if f.kind == "article":
+        rest = [_it(journals.abbreviated(re.sub(r"^The\s+", "", f.venue), dots=True)), f.volume and f"vol. {f.volume}",
+                f.issue and f"no. {f.issue}", pages, year, doi]
+    elif f.kind in {"incollection", "inproceedings"}:
+        within = _it(_recase(f.venue, False, f.known))
+        within = f"in {within}" if f.venue else ""
+        rest = [_list(within, _list(f.publisher, year, pages, doi), by=". ")] if f.kind == "incollection" else \
+               [within, year, pages, doi]
+    elif f.kind == "phdthesis":
+        rest = ["Ph.D. dissertation", f.venue or f.publisher, year, doi]
+    elif f.kind == "arxiv":
+        rest = [year, _it(f"arXiv:{f.arxiv}")]
+    elif f.kind in {"techreport", "unpublished"}:
+        series = f.series if f.kind == "techreport" or f.number else f.series.lower()
+        rest = [f.institution, _list(series, f.number, by=" "), year, doi]
+    else:
+        rest = [f.venue, year, doi]
+    made = _list(_authors_ieee(f.authors), _list(_quoted(title, "" if title[-1] in "?!" else ","), _list(*rest), by=" "))
+    # Nothing follows an address, so that no one copies a period with it.
+    return _stop(made) + (f" [Online]. Available: {f.url}" if f.url else "")
+
+
+_BY_FACTS = {"chicago-bibliography": lambda f: _chicago_notes(f, note=False),
+             "chicago-footnote": lambda f: _chicago_notes(f, note=True),
+             "mla": _mla, "vancouver": _vancouver, "ieee": _ieee}
+
+
 def _reference(work: dict, style: str) -> str:
+    if style in _BY_FACTS:
+        return _BY_FACTS[style](_facts(work))
     meta = work.get("meta") or {}
     kind = bib._entry_type(meta)
     doi = (meta.get("doi") or "").strip()

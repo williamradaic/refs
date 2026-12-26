@@ -1744,9 +1744,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", metavar="FILE.ris", help="save to this new file instead of printing")
     p.set_defaults(run=cmd_ris)
 
-    p = sub.add_parser("cite", help="finished references (APA, Chicago, AER), e.g. `refs cite blp --style aer`")
+    p = sub.add_parser("cite", help="finished references (APA, MLA, Vancouver and others), e.g. `refs cite blp --style aer`")
     p.add_argument("query", nargs="+", help="words and key:value filters, as in `find`")
-    p.add_argument("--style", choices=["apa", "chicago", "aer"], default="apa")
+    p.add_argument("--style", choices=["apa", "chicago", "chicago-bibliography", "chicago-footnote", "aer", "mla", "vancouver",
+                                       "ieee"], default="apa")
     p.add_argument("--limit", type=int, default=1, help="how many matches when searching by words")
     p.set_defaults(run=cmd_cite)
 

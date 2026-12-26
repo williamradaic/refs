@@ -142,7 +142,7 @@ DEFAULTS: dict = {
     "mode": "auto",
     # The helper character on empty screens, in setup, during long reads and in About.
     "helper": True,
-    # The citation style that `c` copies on the page: "apa", "chicago" or "aer" (cite.py).
+    # The citation style that `c` copies on the page: a key of cite.STYLES ("apa", "mla", "ieee"…).
     "cite_style": "apa",
 }
 

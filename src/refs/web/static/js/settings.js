@@ -18,7 +18,7 @@ import { state } from "./state.js";
 const LIVE = new Set(["theme", "mode", "helper", "cite_style"]);
 const LISTS = new Set(["folders", "globs", "authors", "tags"]);
 // Short choices are shown side by side; the others are a pop-up menu.
-const SIDE_BY_SIDE = new Set(["mode", "cite_style", "auto_process", "read_effort", "ask", "ask_effort"]);
+const SIDE_BY_SIDE = new Set(["mode", "auto_process", "read_effort", "ask", "ask_effort"]);
 // A thin line goes above these.
 const RULED = new Set(["downloads_folder", "chat_notes", "cite_style", "auto_process", "embedding_model", "library_proxy"]);
 // The folder dialog each kind opens (/api/settings/folder).
@@ -530,6 +530,7 @@ function onChange(event) {
     put("annotation_authors", el.checked ? [...rest, d.setAuthor] : rest);
     draw();
   } else if (d.setKey && el.tagName === "SELECT") {
+    if (LIVE.has(d.setKey)) { setPref(d.setKey, el.value); return; }
     if (d.setKey === "ai_provider") { delete st.draft.ai_model; st.newKey = false; if (st.error?.key === "ai_key") st.error = null; }
     put(d.setKey, el.value);
     draw();
