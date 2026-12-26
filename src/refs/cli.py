@@ -1360,6 +1360,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     """Start the web interface on this computer only."""
     import uvicorn
 
+    from .web import peer
     from .web.app import create_app
 
     # Not set up yet: still serve (the page works, just empty), but say why.
@@ -1372,7 +1373,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     # Always 127.0.0.1: the server is reachable from this Mac only, never from
     # the network. (That is also why the address keeps its port number: without
     # admin rights, macOS only allows port 80 on all network interfaces.)
-    uvicorn.run(create_app(watch=not args.no_watch), host="127.0.0.1", port=args.port,
+    uvicorn.run(create_app(watch=not args.no_watch), host="127.0.0.1", port=args.port, http=peer.Protocol,
                 log_level="warning")
     return 0
 

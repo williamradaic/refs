@@ -2,8 +2,8 @@
 
 The server listens on 127.0.0.1, which every account on the Mac can reach. Your
 library is yours, so a request is answered only if the program at the other end
-of the connection runs under your account (or is the system's own, root). The
-system knows whose each connection is; the browser and you notice nothing.
+of the connection runs under your account (or is the system's own, root, where
+the system tells us). The browser and you notice nothing.
 """
 
 from __future__ import annotations
@@ -13,6 +13,18 @@ import os
 import struct
 import subprocess
 import sys
+
+from uvicorn.protocols.http.auto import AutoHTTPProtocol
+
+
+class Protocol(AutoHTTPProtocol):
+    """uvicorn's own, with a place to remember things about one connection:
+    `request.scope["state"]["connection"]`. (A port alone is not enough: once a
+    connection closes, another account's program may get the same one.)"""
+
+    def connection_made(self, transport) -> None:
+        super().connection_made(transport)
+        self.app_state = {**self.app_state, "connection": {}}
 
 
 def mine(port: int, server_port: int) -> bool:
@@ -41,7 +53,8 @@ def _linux(port: int, server_port: int) -> int | None:
 
 # macOS lists its TCP connections as a run of records, each with its length and
 # kind: the socket (whose user id we want), then its buffers, then the addresses.
-# This is what `netstat` reads. (XNU: bsd/sys/socketvar.h, bsd/netinet/in_pcb.h.)
+# This is what `netstat` reads. Some Pythons (uv's, seen on macOS 27) are shown
+# only their own connections; then lsof answers. (XNU: bsd/sys/socketvar.h, bsd/netinet/in_pcb.h.)
 _SOCKET, _ADDRESSES = 0x001, 0x010
 _UID_AT = 64                         # so_uid in struct xsocket_n
 _PORTS_AT = 16                       # inp_fport, inp_lport in struct xinpcb_n

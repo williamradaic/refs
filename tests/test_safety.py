@@ -10,7 +10,9 @@ import threading
 import time
 from pathlib import Path
 
+import httpx
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 
 from refs import cli, collection, config, extract, notes, records, rename, safety, storage, works
@@ -365,6 +367,26 @@ def test_only_your_account_and_no_frames(cfg, monkeypatch):  # noqa: F811
     monkeypatch.setattr(peer, "mine", lambda *_: True)
     answer = client.get("/")
     assert answer.status_code == 200 and answer.headers["X-Frame-Options"] == "SAMEORIGIN"
+
+
+def test_each_connection_is_asked_about_once(cfg, monkeypatch):  # noqa: F811
+    asked = []
+    monkeypatch.setattr(peer, "mine", lambda port, _: asked.append(port) or True)
+    server = uvicorn.Server(uvicorn.Config(create_app(watch=False), host="127.0.0.1", port=0,
+                                           http=peer.Protocol, log_level="error"))
+    thread = threading.Thread(target=server.run)
+    thread.start()
+    try:
+        while not server.started:
+            time.sleep(0.01)
+        url = f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}/api/bookmarklet"
+        for _ in range(2):                                 # two connections, three requests each
+            with httpx.Client(trust_env=False) as client:
+                assert [client.get(url).status_code for _ in range(3)] == [200] * 3
+    finally:
+        server.should_exit = True
+        thread.join()
+    assert len(asked) == 2
 
 
 def test_a_settings_file_with_a_mistake(tmp_path):

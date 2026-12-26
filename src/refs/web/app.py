@@ -101,9 +101,13 @@ def create_app(watch: bool = False) -> FastAPI:
         if client not in {"127.0.0.1", "::1", "testclient"}:
             return PlainTextResponse(f"{APP} only answers this computer.", status_code=403)
         # ... and only you: other accounts on this Mac reach 127.0.0.1 too (peer.py).
+        # Asked once for each connection, which can take 50 ms on a Mac.
         server = request.scope.get("server")
-        if client != "testclient" and server and not await run_in_threadpool(peer.mine, request.client.port, server[1]):
-            return PlainTextResponse(f"This {APP} belongs to another account on this computer.", status_code=403)
+        connection = request.scope.get("state", {}).get("connection", {})
+        if client != "testclient" and server and not connection.get("mine"):
+            if not await run_in_threadpool(peer.mine, request.client.port, server[1]):
+                return PlainTextResponse(f"This {APP} belongs to another account on this computer.", status_code=403)
+            connection["mine"] = True
         response = await call_next(request)
         # Another website may not show refs inside its own page, where it could
         # trick you into pressing refs' buttons.
