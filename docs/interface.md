@@ -23,6 +23,7 @@ The page is plain ES modules and CSS in `src/refs/web/static/`: no build step, n
 | `--mbg`, `--mhi`, `--mlo`, `--msep`, `--mhot`, `--mhotfg`, `--mbad`, `--mbadfg` | menus: surface, its top and bottom line, separators, the item under the pointer |
 | `--panelsh`, `--popsh` | shadows of a panel, and of what floats |
 | `--sans`, `--mono` | `--sans` for the interface, `--mono` for data: names, numbers, keys, paths |
+| `--w-label`, `--w-strong`, `--w-mono`, `--w-mono-label` | How heavy type is: labels and titles, headings and what is selected, data, small data labels. Use these, not a number, so the whole interface can be made lighter or heavier in one place |
 
 Small text needs a contrast of 4.5:1 with what is behind it (aim for 7:1), icons 3:1. Color never says something alone.
 

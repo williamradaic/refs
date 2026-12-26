@@ -10,7 +10,7 @@
 .k-copies::before, .k-maybe::before { background: var(--warn); }
 .k-rename::before, .k-paper::before { background: var(--ink); }
 .row > .su { padding-left: 0; font: 13px/24px var(--sans); color: var(--fg); }
-.row.tri.sel > .su { font-weight: 600; }
+.row.tri.sel > .su { font-weight: var(--w-strong); }
 .listtop + .topic, .topic:has(+ .row.tri, + .row.pick) { padding-bottom: 4px; }
 .topic.folder { letter-spacing: 0; text-transform: none; font-size: 12px; }
 .topic > .link { margin-left: 8px; font: 12px/16px var(--sans); letter-spacing: 0; text-transform: none; }
@@ -26,7 +26,7 @@
 .kept > summary { cursor: default; list-style-position: inside; }
 
 /* --- the panel --- */
-#detail .place { margin-bottom: 4px; color: var(--dim); font: 12px/20px var(--mono); }
+#detail .place { margin-bottom: 4px; color: var(--dim); font: var(--w-mono) 12px/20px var(--mono); }
 .tripanel > section, .choices, .takein > section { margin-top: 16px; }
 #detail .takein > p:last-child { margin-top: 16px; }
 .takein .field, .takein .picker:not(:empty) { margin-top: 8px; }
@@ -41,4 +41,4 @@
 
 /* --- published since --- */
 .update { padding: 12px; border-bottom: 1px solid var(--line); }
-.update h2 { margin: 0 0 4px; font: 600 13px/20px var(--sans); text-wrap: pretty; }
+.update h2 { margin: 0 0 4px; font: var(--w-strong) 13px/20px var(--sans); text-wrap: pretty; }

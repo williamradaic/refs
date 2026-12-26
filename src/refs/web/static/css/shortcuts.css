@@ -9,7 +9,7 @@
 .keylist dd, .filterlist dd { margin: 0; }
 .filterlist dd { color: var(--dim); }
 .filter {
-  display: block; padding: 0; border: 0; background: none; color: var(--fg); font: 12px/20px var(--mono); cursor: pointer;
+  display: block; padding: 0; border: 0; background: none; color: var(--fg); font: var(--w-mono) 12px/20px var(--mono); cursor: pointer;
 }
 .filter:hover { text-decoration: underline; }
 .keyhead { display: flex; align-items: center; justify-content: space-between; }
