@@ -32,8 +32,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .. import (about, access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads, extract, folderimport,
-                highlights, inbox, index, ingest, keys, library, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
+from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, cite, collection, config, downloads, extract, folderimport,
+                highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
                 ris, safety, settings, shared, storage, subjects, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
@@ -867,7 +867,9 @@ def create_app(watch: bool = False) -> FastAPI:
     def collections_list() -> dict:
         """Every collection, for the picker and the sidebar."""
         with db() as conn:
-            return {"collections": collection.listing(cfg, conn)}
+            rows = collection.listing(cfg, conn)
+        wrong = livebib.problems(cfg)
+        return {"collections": [row | {"bib_problem": wrong.get(row["name"])} for row in rows]}
 
     @app.post("/api/collections/change")
     def collections_change(work_ids: list[str] = Body(embed=True), name: str = Body(embed=True),
@@ -952,6 +954,7 @@ def create_app(watch: bool = False) -> FastAPI:
                         folder: str | None = Body(default=None, embed=True),
                         shared: bool = Body(default=False, embed=True),
                         bib_file: str | None = Body(default=None, embed=True),
+                        bib_live: bool | None = Body(default=None, embed=True),
                         make_folder: bool = Body(default=False, embed=True),
                         icon: str | None = Body(default=None, embed=True),
                         color: str | None = Body(default=None, embed=True),
@@ -966,6 +969,10 @@ def create_app(watch: bool = False) -> FastAPI:
             raise HTTPException(400, "say which folder to make")
         try:
             name = collection.clean_name(name)
+            old = collection.load(cfg).get(name) or {}
+            bib_file = (bib_file or "").strip()
+            if bib_live and not (old.get("bib_live") and old.get("bib_file") == bib_file):
+                livebib.check(cfg, collection.bib_path(cfg, {"bib_file": bib_file}))
             if make_folder:
                 # Only inside the
                 # watched folders, a place refs may write. Made before the
@@ -974,16 +981,42 @@ def create_app(watch: bool = False) -> FastAPI:
             with db() as conn:                 # the others keep their colors
                 collection.settle_looks(cfg, conn)
             entry = collection.register(cfg, name, folder=folder, shared=shared,
-                                        bib_file=(bib_file or "").strip(),
+                                        bib_file=bib_file, bib_live=bib_live,
                                         icon=icon, color=color)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
+        except livebib.CannotWrite as error:
+            raise HTTPException(400, str(error))
         except organize.Refused as error:
             raise refused(error)
+        kept = keep_bib(name) if entry.get("bib_live") else None
         library_changed()
         collections_moved()                    # a shared folder is watched from now on
         watched = bool(entry["folder"]) and cfg.is_watched(entry["folder"])
-        return {"name": name, "entry": entry, "watched": watched}
+        return {"name": name, "entry": entry, "watched": watched, "bib": kept}
+
+    def keep_bib(name: str) -> dict:
+        """Bring a project's .bib file up to date now: what was done, or `problem`."""
+        try:
+            with db() as conn:
+                return livebib.update(cfg, conn, name)
+        except (livebib.CannotWrite, OSError) as error:
+            return {"added": [], "updated": [], "clashes": [], "problem": str(error)}
+
+    @app.post("/api/collections/live-bib")
+    def collections_live_bib(name: str = Body(embed=True), on: bool = Body(embed=True),
+                             x_refs: str | None = Header(default=None)) -> dict:
+        """Keep a project's .bib file up to date (livebib.py), or stop. Its
+        entries stay either way."""
+        guard(x_refs)
+        try:
+            name = existing(name)
+            if on:
+                livebib.check(cfg, collection.bib_path(cfg, collection.load(cfg).get(name) or {}))
+            collection.register(cfg, name, bib_live=on)
+        except (collection.Invalid, livebib.CannotWrite) as error:
+            raise HTTPException(400, str(error))
+        return {"name": name, "on": on, "bib": keep_bib(name) if on else None}
 
     @app.get("/api/collections/default-look")
     def collections_default_look(name: str = "") -> dict:
@@ -2466,7 +2499,20 @@ def create_app(watch: bool = False) -> FastAPI:
             return {"items": [], "counts": {"existing": 0, "new_oa": 0, "new_stub": 0, "unresolved": 0},
                     "trouble": [], "unasked": 0}
         with db() as conn:
-            return batch.preview(cfg, conn, entries, resolve_online=resolve_online)
+            seen = batch.preview(cfg, conn, entries, resolve_online=resolve_online)
+            seen["pdfs"] = bibfiles.locate(cfg, conn, seen["items"])
+            return seen
+
+    @app.post("/api/import/locate")
+    def import_locate(items: list[dict] = Body(embed=True), folder: str | None = Body(default=None, embed=True),
+                      x_refs: str | None = Header(default=None)) -> dict:
+        """Where the PDFs that previewed items name are, looking in `folder` too (read-only)."""
+        guard(x_refs)
+        try:
+            with db() as conn:
+                return bibfiles.locate(cfg, conn, items, folder)
+        except organize.Refused as error:
+            raise refused(error)
 
     @app.post("/api/import/commit")
     def import_commit(items: list[dict] = Body(embed=True),
@@ -2474,8 +2520,9 @@ def create_app(watch: bool = False) -> FastAPI:
                       queue: bool = Body(default=False, embed=True),
                       download_oa: bool = Body(default=True, embed=True),
                       x_refs: str | None = Header(default=None)) -> dict:
-        """Commit previewed import items: tag existing papers, create stubs, and
-        optionally download open-access PDFs sequentially in a background job."""
+        """Commit previewed import items: tag existing papers and create stubs. A
+        background job then copies the PDFs in each item's `found` (bibfiles.py)
+        and, if asked, downloads open-access ones."""
         guard(x_refs)
         try:
             with db() as conn:
@@ -2486,12 +2533,30 @@ def create_app(watch: bool = False) -> FastAPI:
 
         job_id = None
         targets = result["download_targets"] if download_oa else []
-        if targets:
+        mine = result["pdf_targets"]
+        if targets or mine:
             job_id = secrets.token_hex(4)
-            jobs[job_id] = {"state": "running", "label": f"{len(targets)} open-access PDFs",
+            jobs[job_id] = {"state": "running", "label": f"{len(mine) + len(targets)} PDFs",
                             "message": "", "started": time.time()}
 
+            def bring_mine() -> str:
+                def progress(done: int, total: int) -> None:
+                    jobs[job_id]["message"] = f"{done + 1} of {total} from this Mac"
+                try:
+                    with ingest.exclusive(cfg), db() as conn:
+                        brought = bibfiles.bring(cfg, conn, mine, progress)
+                except Exception as error:  # noqa: BLE001 (the papers are in; say what failed)
+                    return f"your PDFs could not be copied ({type(error).__name__}: {error})"
+                library_changed()
+                said = [f"copied {brought['copied']} of your PDFs into the library"] if brought["copied"] else []
+                if brought["linked"]:
+                    said.append(f"{brought['linked']} {'was' if brought['linked'] == 1 else 'were'} in your folders already")
+                if left := brought["refused"]:
+                    said.append(f"{len(left)} left out ({Path(left[0][0]).name}: {left[0][1]})")
+                return "; ".join(said) or "no PDFs to copy"
+
             def run_downloads() -> None:
+                said = [bring_mine()] if mine else []
                 got = 0
                 dump_dir = cfg.absolute(cfg.dump)
                 dump_dir.mkdir(parents=True, exist_ok=True)
@@ -2512,14 +2577,13 @@ def create_app(watch: bool = False) -> FastAPI:
                             got += 1
                     except Exception:  # noqa: BLE001 (leave the stub cleanly behind)
                         continue
-                jobs[job_id].update(
-                    state="done",
-                    message=f"downloaded {got} of {len(targets)} open-access PDFs (the rest stay as stubs)",
-                )
+                if targets:
+                    said.append(f"downloaded {got} of {len(targets)} open-access PDFs (the rest stay as stubs)")
+                jobs[job_id].update(state="done", message="; ".join(said))
 
             threading.Thread(target=run_downloads, daemon=True).start()
 
         return {"tagged": result["tagged"], "created": result["created"],
-                "stubs": result["stubs"], "oa_queued": len(targets), "job": job_id}
+                "stubs": result["stubs"], "oa_queued": len(targets), "copying": len(mine), "job": job_id}
 
     return app

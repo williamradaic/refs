@@ -81,9 +81,11 @@ linked by that commit, and taken out in the next.
 | `notices.py` | retractions and corrections: the weekly check with Crossref (50 DOIs a request, in the watching process), `notices.json`, what you marked as seen |
 | `budget.py` | the reading ledger, the monthly limit, approval of large batches |
 | `reading.py`, `notes.py` | read status from your markup; your Markdown notes |
+| `livebib.py` | project `.bib` files kept up to date (`bib_live`): adds missing papers, updates only entries refs wrote |
 | `bib.py`, `bibkeys.py` | BibTeX; keys learned from project `.bib` files |
 | `ris.py` | RIS files, read (for the batch importer) and written |
 | `cite.py` | finished references in APA, Chicago and AER style, as plain text and HTML |
+| `bibfiles.py` | the PDFs a `.bib` or RIS file names: reading each program's way of writing them, finding them, copying them in |
 | `batch.py`, `latex.py` | the batch importer: `.bib` and `.ris` files, links, reading lists; LaTeX accents and markup to Unicode |
 | `zotero.py` | bringing in a Zotero library, once, during setup: reading its database, copying PDFs, drawing the highlights of its reader into the copies |
 | `rename.py`, `organize.py` | tidy names, copies into a shared folder, new folders, identical files (journaled, undoable) |
@@ -220,6 +222,11 @@ compares a fingerprint of the work files once a minute for changes from the
 command line or another Mac. The `file` field is JabRef's `:path:PDF` with a
 path relative to the .bib; the PDF is the copy in the quick-add (library)
 folder when there is one.
+
+The same thread keeps the projects' own `.bib` files that ask for it
+(`livebib.py`), also when one of them changed (a `git pull`). What refs wrote in
+each is in `live-bib.json`, next to the index: digests of each entry's last
+texts. An entry whose text is not one of them was edited, and is left alone.
 
 ### Watched folders, the library folder
 

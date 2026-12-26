@@ -20,7 +20,7 @@ import sqlite3
 import threading
 from typing import TYPE_CHECKING
 
-from . import bib, collection, index, latex, naming, reading, records, ris, shared, venues, works
+from . import bib, bibfiles, collection, index, latex, naming, reading, records, ris, shared, venues, works
 
 if TYPE_CHECKING:
     from .config import Config
@@ -272,6 +272,7 @@ def parse_bibtex(text: str) -> list[dict]:
             "typed": entry_type in _BIB_TYPES,                # (@misc says nothing about what it is)
             "ids": ids,
             "url": url or None,
+            "files": bibfiles.paths(fields),                  # the PDFs it names (bibfiles.py)
             "topic": None,
         })
     return items
@@ -695,6 +696,9 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
             })
             counts["unresolved"] += 1
 
+    for item in out:
+        if files := entries[item["idx"]].get("files"):
+            item["files"] = files
     return {"items": out, "counts": counts, "trouble": list(trouble), "unasked": unasked}
 
 
@@ -716,13 +720,15 @@ def commit(cfg: Config, conn: sqlite3.Connection, items: list[dict], *,
     Loads all works once, creates/updates every work in memory, writes each
     touched work file once, and updates collections & index in a single pass.
 
-    Returns `download_targets` (OA PDF URLs + target collections) for the caller
+    An item's `found` are its PDFs on this Mac (bibfiles.locate). Returns them as
+    `pdf_targets`, for bibfiles.bring, and `download_targets` (OA PDF URLs + target collections) for the caller
     to fetch sequentially in the background; failures leave clean stubs behind.
     """
     base_col = collection.clean_name(collection_name) if collection_name else None
     tagged: list[str] = []
     created: list[dict] = []
     download_targets: list[dict] = []
+    pdf_targets: list[dict] = []
 
     all_works = works.load_all(cfg)
     by_key = {k: wid for wid, w in all_works.items() for k in w.get("keys") or ()}
@@ -761,6 +767,8 @@ def commit(cfg: Config, conn: sqlite3.Connection, items: list[dict], *,
                 if queue:
                     reading.set_queued(work, True, for_collection=base_col)
                     dirty.add(wid)
+                if item.get("found"):
+                    pdf_targets.append({"work_id": wid, "paths": item["found"]})
             tagged.append(wid)
         elif status in {"new_oa", "new_stub"} and item.get("record"):
             rec = item["record"]
@@ -785,7 +793,9 @@ def commit(cfg: Config, conn: sqlite3.Connection, items: list[dict], *,
                 reading.set_queued(work, True, for_collection=base_col)
                 dirty.add(wid)
             created.append({"work_id": wid, "citekey": work["citekey"], "title": item.get("title")})
-            if item.get("pdf_urls"):
+            if item.get("found"):
+                pdf_targets.append({"work_id": wid, "paths": item["found"]})
+            elif item.get("pdf_urls"):
                 download_targets.append({
                     "work_id": wid,
                     "citekey": work["citekey"],
@@ -839,4 +849,5 @@ def commit(cfg: Config, conn: sqlite3.Connection, items: list[dict], *,
         "created": len(created),
         "stubs": created,
         "download_targets": download_targets,
+        "pdf_targets": pdf_targets,
     }

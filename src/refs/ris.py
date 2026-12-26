@@ -14,7 +14,7 @@ import html
 import re
 import unicodedata
 
-from . import bib, venues
+from . import bib, bibfiles, venues
 
 # --- Reading ----------------------------------------------------------------------------
 
@@ -164,6 +164,7 @@ def parse(text: str) -> list[dict]:
             "typed": ris_type in _TYPES,
             "ids": ids,
             "url": links[0] if links else None,
+            "files": bibfiles.links(fields.get("L1", [])),
             "topic": None,
         })
     return items

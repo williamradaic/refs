@@ -26,6 +26,7 @@ export function appendBibTarget(item) {
   const candidates = [state.collection, ...(item.collections ?? [])].filter(Boolean);
   for (const name of candidates) {
     const info = state.collectionInfo?.[name];
+    if (info?.bib_live) return null;                // it is there, or will be in a moment
     if (info?.bib_file) return { name, bib_file: info.bib_file };
     const top = name.split("/")[0];
     if (top !== name && state.collectionInfo?.[top]?.bib_file) {
@@ -40,6 +41,15 @@ export function addedToBib({ added = [], present = [], bib_file }) {
   const there = present.length && `${count(present.length, "paper")} ${present.length === 1 ? "was" : "were"} there already`;
   if (added.length) return `Added ${count(added.length, "paper")} to ${bib_file}.${there ? ` ${there}.` : ""}`;
   return present.length === 1 ? `It is already in ${bib_file}.` : `All ${present.length} papers are already in ${bib_file}.`;
+}
+
+// What turning on "Keep it up to date" did (/api/collections/live-bib).
+export function keptBib({ added, updated, clashes, problem }, bib_file) {
+  if (problem) return `${bib_file} could not be updated: ${problem}.`;
+  const did = [added.length && `${count(added.length, "paper")} added`, updated.length && `${updated.length} updated`]
+    .filter(Boolean).join(", ");
+  const left = clashes.length ? ` Left out ${clashes.join(", ")}: the file uses that key for another paper.` : "";
+  return `${bib_file} is kept up to date${did ? `: ${did}` : ""}.${left}`;
 }
 
 // Citation styles, and the one `c` copies (a setting, prefs.js).

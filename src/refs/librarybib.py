@@ -165,7 +165,8 @@ def fingerprint(cfg: Config) -> bytes:
 
 
 class Exporter:
-    """Keeps library.bib current from a background thread.
+    """Keeps library.bib, and the projects' own .bib files that ask for it
+    (livebib.py), current from a background thread.
 
     `poke()` after a change writes it DEBOUNCE_SECONDS later (a burst of edits,
     a batch filing, makes one write). Between pokes it checks the work files
@@ -183,6 +184,7 @@ class Exporter:
         self._halt = threading.Event()
         self._thread: threading.Thread | None = None
         self._seen: bytes | None = None
+        self._projects_seen: list | None = None              # the projects' files, livebib.py
         self.last_written: float | None = None
         self.error: str | None = None
 
@@ -210,8 +212,19 @@ class Exporter:
         # Nor while the library folder is gone: this would make an empty one.
         if safety.library_missing(self.cfg):
             return False
+        from . import livebib
+
         seen = fingerprint(self.cfg)
-        if not force and seen == self._seen:
+        same = not force and seen == self._seen
+        if not same or livebib.fingerprint(self.cfg) != self._projects_seen:
+            # The projects' own .bib files, each with its own errors.
+            conn = index.connect(self.cfg)
+            try:
+                livebib.update_all(self.cfg, conn, self._log)
+            finally:
+                conn.close()
+            self._projects_seen = livebib.fingerprint(self.cfg)
+        if same:
             return False
         written = write(self.cfg)
         self._seen = seen
