@@ -87,6 +87,7 @@ select the view). Never capture your real library for them.
 | `bib.py`, `bibkeys.py` | BibTeX; keys learned from project `.bib` files |
 | `ris.py` | RIS files, read (for the batch importer) and written |
 | `cite.py` | finished references in APA, Chicago and AER style, as plain text and HTML |
+| `bibfiles.py` | the PDFs a `.bib` or RIS file names: reading each program's way of writing them, finding them, copying them in |
 | `batch.py`, `latex.py` | the batch importer: `.bib` and `.ris` files, links, reading lists; LaTeX accents and markup to Unicode |
 | `zotero.py` | bringing in a Zotero library, once, during setup: reading its database, copying PDFs, drawing the highlights of its reader into the copies |
 | `rename.py`, `organize.py` | tidy names, file to / copy to (one or many, new folders), copies (journaled, undoable) |

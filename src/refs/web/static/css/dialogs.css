@@ -42,6 +42,7 @@
 
 /* Importing: what was found for each entry. */
 .entries { max-height: min(420px, calc(100vh - 340px)); overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; scrollbar-width: thin; }
+.mypdfs { display: grid; gap: 4px; margin: 0 0 10px; }
 .entry { display: grid; grid-template-columns: 14px minmax(0, 1fr) 150px 36px 84px; align-items: center; gap: 10px; height: 28px; padding: 0 10px; white-space: nowrap; }
 .entry + .entry { border-top: 1px solid var(--line); }
 .entry > span { overflow: hidden; text-overflow: ellipsis; }

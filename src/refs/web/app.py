@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .. import (about, access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads, extract, folderimport,
+from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, cite, collection, config, downloads, extract, folderimport,
                 highlights, inbox, index, ingest, keys, library, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
                 ris, settings, shared, subjects, updates, venues, works, zotero)
 from .. import ask as asking
@@ -2441,7 +2441,20 @@ def create_app(watch: bool = False) -> FastAPI:
             return {"items": [], "counts": {"existing": 0, "new_oa": 0, "new_stub": 0, "unresolved": 0},
                     "trouble": [], "unasked": 0}
         with db() as conn:
-            return batch.preview(cfg, conn, entries, resolve_online=resolve_online)
+            seen = batch.preview(cfg, conn, entries, resolve_online=resolve_online)
+            seen["pdfs"] = bibfiles.locate(cfg, conn, seen["items"])
+            return seen
+
+    @app.post("/api/import/locate")
+    def import_locate(items: list[dict] = Body(embed=True), folder: str | None = Body(default=None, embed=True),
+                      x_refs: str | None = Header(default=None)) -> dict:
+        """Where the PDFs that previewed items name are, looking in `folder` too (read-only)."""
+        guard(x_refs)
+        try:
+            with db() as conn:
+                return bibfiles.locate(cfg, conn, items, folder)
+        except organize.Refused as error:
+            raise refused(error)
 
     @app.post("/api/import/commit")
     def import_commit(items: list[dict] = Body(embed=True),
@@ -2449,8 +2462,9 @@ def create_app(watch: bool = False) -> FastAPI:
                       queue: bool = Body(default=False, embed=True),
                       download_oa: bool = Body(default=True, embed=True),
                       x_refs: str | None = Header(default=None)) -> dict:
-        """Commit previewed import items: tag existing papers, create stubs, and
-        optionally download open-access PDFs sequentially in a background job."""
+        """Commit previewed import items: tag existing papers and create stubs. A
+        background job then copies the PDFs in each item's `found` (bibfiles.py)
+        and, if asked, downloads open-access ones."""
         guard(x_refs)
         try:
             with db() as conn:
@@ -2461,12 +2475,30 @@ def create_app(watch: bool = False) -> FastAPI:
 
         job_id = None
         targets = result["download_targets"] if download_oa else []
-        if targets:
+        mine = result["pdf_targets"]
+        if targets or mine:
             job_id = secrets.token_hex(4)
-            jobs[job_id] = {"state": "running", "label": f"{len(targets)} open-access PDFs",
+            jobs[job_id] = {"state": "running", "label": f"{len(mine) + len(targets)} PDFs",
                             "message": "", "started": time.time()}
 
+            def bring_mine() -> str:
+                def progress(done: int, total: int) -> None:
+                    jobs[job_id]["message"] = f"{done + 1} of {total} from this Mac"
+                try:
+                    with ingest.exclusive(cfg), db() as conn:
+                        brought = bibfiles.bring(cfg, conn, mine, progress)
+                except Exception as error:  # noqa: BLE001 (the papers are in; say what failed)
+                    return f"your PDFs could not be copied ({type(error).__name__}: {error})"
+                library_changed()
+                said = [f"copied {brought['copied']} of your PDFs into the library"] if brought["copied"] else []
+                if brought["linked"]:
+                    said.append(f"{brought['linked']} {'was' if brought['linked'] == 1 else 'were'} in your folders already")
+                if left := brought["refused"]:
+                    said.append(f"{len(left)} left out ({Path(left[0][0]).name}: {left[0][1]})")
+                return "; ".join(said) or "no PDFs to copy"
+
             def run_downloads() -> None:
+                said = [bring_mine()] if mine else []
                 got = 0
                 dump_dir = cfg.absolute(cfg.dump)
                 dump_dir.mkdir(parents=True, exist_ok=True)
@@ -2487,14 +2519,13 @@ def create_app(watch: bool = False) -> FastAPI:
                             got += 1
                     except Exception:  # noqa: BLE001 (leave the stub cleanly behind)
                         continue
-                jobs[job_id].update(
-                    state="done",
-                    message=f"downloaded {got} of {len(targets)} open-access PDFs (the rest stay as stubs)",
-                )
+                if targets:
+                    said.append(f"downloaded {got} of {len(targets)} open-access PDFs (the rest stay as stubs)")
+                jobs[job_id].update(state="done", message="; ".join(said))
 
             threading.Thread(target=run_downloads, daemon=True).start()
 
         return {"tagged": result["tagged"], "created": result["created"],
-                "stubs": result["stubs"], "oa_queued": len(targets), "job": job_id}
+                "stubs": result["stubs"], "oa_queued": len(targets), "copying": len(mine), "job": job_id}
 
     return app

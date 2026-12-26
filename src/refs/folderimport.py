@@ -30,7 +30,7 @@ class Refused(organize.Refused):
     """An import refs will not make; the message says why."""
 
 
-def _top(cfg: Config, folder: str) -> Path:
+def _top(cfg: Config, folder: str, *, library: bool = False) -> Path:
     if not folder.strip():
         raise Refused("choose a folder")
     top = Path(folder).expanduser()
@@ -41,8 +41,8 @@ def _top(cfg: Config, folder: str) -> Path:
         raise Refused(f"macOS does not let refs read {top}: {found['why']}")
     if not top.is_dir():
         raise Refused(f"there is no folder at {top}")
-    library = cfg.absolute(cfg.dump).resolve()
-    if top == library or library in top.parents:
+    own = cfg.absolute(cfg.dump).resolve()
+    if not library and (top == own or own in top.parents):
         raise Refused("that is the library folder: its papers are here already")
     if _inside(str(top), _private(cfg)):
         raise Refused("that folder is private (Settings, Privacy): its PDFs would lose that in the library")
@@ -57,10 +57,10 @@ def _inside(path: str, folders: list[str]) -> bool:
     return any(path == f or path.startswith(f + os.sep) for f in folders)
 
 
-def _pdfs(cfg: Config, top: Path) -> list[tuple[Path, os.stat_result]]:
-    """Every PDF under `top`, by folder and name, but for private folders and the
-    library folder. Links are not followed."""
-    skipped = [*_private(cfg), str(cfg.absolute(cfg.dump).resolve())]
+def _pdfs(cfg: Config, top: Path, *, library: bool = False) -> list[tuple[Path, os.stat_result]]:
+    """Every PDF under `top`, by folder and name, but for private folders and
+    (unless `library`) the library folder. Links are not followed."""
+    skipped = _private(cfg) if library else [*_private(cfg), str(cfg.absolute(cfg.dump).resolve())]
     out, stack = [], [str(top)]
     while stack:
         folder = stack.pop()
