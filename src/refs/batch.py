@@ -187,7 +187,7 @@ def _parse_bib_authors(raw: str) -> list[dict]:
     return out
 
 
-_ARCHIVE_RE = re.compile(r"\barchiv|\brecord office|\bmanuscript|\bpapers of\b|\bbox \d|\bfolder \d|\bfonds?\b|\bcollections?\b", re.I)
+_ARCHIVE_RE = re.compile(r"archiv|\brecord office|\bmanuscript|\bpapers of\b|\bbox \d|\bfolder \d|\bfonds?\b|\bcollections?\b", re.I)
 
 
 def _unpublished_type(fields: dict[str, str]) -> str:

@@ -129,6 +129,7 @@ function pickMatch(words, options) {
     it.find(".found").innerHTML = matchesNote(found) + (found.matches?.length ? matchesHtml(found.matches) : "");
   }
   it.find("[data-search]").addEventListener("click", () => look(it.form.elements.words.value.trim() || words));
+  it.form.elements.words.focus();                  // (the window this one follows gives the focus back late)
   look(words);
 }
 
