@@ -95,6 +95,7 @@ linked by that commit, and taken out in the next.
 | `doctor.py`, `agents.py`, `service.py`, `keys.py` | `refs doctor` and `uninstall`, the agent skill, the login service, the Keychain |
 | `web/app.py`, `web/static/` | the local server and JSON API; the page (plain HTML, CSS and JavaScript, no build step; see [interface.md](interface.md)); `bookmarklet.html` builds the bookmarklet, `capture.html` is the window it opens |
 | `cli.py` | the `refs` command |
+| `desktop/` | the trial desktop app (Electron), a window around the page; see its [README](../desktop/README.md) |
 
 ## How it identifies files
 
