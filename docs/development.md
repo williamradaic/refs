@@ -92,6 +92,7 @@ linked by that commit, and taken out in the next.
 | `rename.py`, `organize.py` | tidy names, copies into a shared folder, new folders, identical files (journaled, undoable) |
 | `downloads.py` | PDFs in ~/Downloads: which look like papers (read on this Mac, free), taking them into the library, trashing copies refs has |
 | `capture.py` | quick add: reading links and identifiers, finding a PDF, the bookmarklet's key |
+| `suggest.py` | what a search that found nothing probably meant ("mortage" for "mortgage") |
 | `ask.py` | the model ranks a shortlist when local search is unsure |
 | `doctor.py`, `agents.py`, `service.py`, `keys.py` | `refs doctor` and `uninstall`, the agent skill, the login service, the Keychain |
 | `web/app.py`, `web/static/` | the local server and JSON API; the page (plain HTML, CSS and JavaScript, no build step; see [interface.md](interface.md)); `bookmarklet.html` builds the bookmarklet, `capture.html` is the window it opens |

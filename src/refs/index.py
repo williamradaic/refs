@@ -21,7 +21,7 @@ import os
 import re
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
@@ -969,6 +969,72 @@ def _match_expression(terms: list[str], any_word: bool = False, *, economics: bo
     return (" OR " if any_word else " AND ").join(parts)
 
 
+def _without_expression(word: str, *, economics: bool = True) -> str:
+    """The FTS5 query for a word or phrase to leave out: whole words, not the
+    beginnings that a search matches (-car keeps cartels), and the plural."""
+    word = word.replace('"', "")
+    parts = [f'"{word}"', f'"{word}s"']
+    if economics and (full := query.abbreviation(word)):
+        parts.append(f'"{full}"')
+    return " OR ".join(parts)
+
+
+def _filter(key: str, wanted: str) -> tuple[str, str]:
+    """A filter by the name it has here, its value in lowercase."""
+    key, wanted = FILTER_ALIASES.get(key, key), wanted.lower()
+    if key in {"area", "context"} and wanted == "dump":        # the library folder's older name
+        wanted = "library"
+    return key, wanted
+
+
+def _yes(text: str) -> bool:
+    return text in {"yes", "true", "1"}
+
+
+def _test(key: str, wanted: str, appendices_of: dict) -> Callable[[sqlite3.Row, list[sqlite3.Row]], bool]:
+    """What one `key:value` filter asks of a file and its locations."""
+    if key == "year":
+        years = query.years(wanted)
+        def test(row, locs):
+            year = str(row["g_year"] or "")
+            return years is not None and year.isdigit() and years[0] <= int(year) <= years[1]
+    elif key == "author":
+        def test(row, locs): return wanted in (row["g_authors"] or "").lower()
+    elif key == "tag":                                  # shown with dashes, whatever it is written with
+        plain = wanted.replace("-", " ")
+        def test(row, locs): return plain in (row["tags"] or "").lower().replace("-", " ")
+    elif key == "status":
+        def test(row, locs): return (row["status"] or "unprocessed") == wanted
+    elif key == "read":
+        def test(row, locs): return (row["read_status"] or "") == wanted
+    elif key == "queued":
+        def test(row, locs): return bool(row["queued"]) == _yes(wanted)
+    elif key == "has":
+        if wanted not in {"appendix", "appendices", *HAS_NOTICE}:
+            raise ValueError(f"has:{wanted} (known: has:appendix, has:retraction, has:correction)")
+        if wanted in HAS_NOTICE:
+            def test(row, locs):
+                return any(n["kind"] in HAS_NOTICE[wanted] for n in json.loads(row["notices"] or "[]"))
+        else:
+            def test(row, locs): return row["work_id"] in appendices_of
+    elif key in {"collection", "course", "project"}:
+        # Several #names (joined with commas) must all hold; a parent takes in its sub-collections.
+        names = wanted.split(",")
+        def test(row, locs):
+            have = collection.cleaned(json.loads(row["collections"] or "[]"))
+            return all(any(collection.matches(n, name) for n in have)
+                       or key != "collection" and any((loc["slug"] or "").lower() == name for loc in locs)
+                       for name in names)
+    elif key in PATH_FILTERS:                           # any of its places will do
+        loose = key == "context"
+        def test(row, locs):
+            return any(wanted in (loc[key] or "").lower() if loose else (loc[key] or "").lower() == wanted
+                       for loc in locs)
+    else:
+        def test(row, locs): return (row[key] or "") == wanted
+    return test
+
+
 # has:retraction and has:correction -> the kinds of notice they find (notices.py).
 HAS_NOTICE = {"retraction": {"retracted", "concern"}, "correction": {"corrected"}}
 
@@ -982,6 +1048,8 @@ def search(
 
     Free-text words must all match (prefix match, so "demand est" works).
     Words between quotes must stand together, and nothing is found by meaning.
+    filters["-"] holds what to leave out (query.split): a paper with such a word
+    in its details, not only inside its PDF, or that passes such a filter.
     A file passes a path filter if *any* of its locations satisfies it.
 
     semantic=True also ranks items by meaning (embed.py) and merges the two
@@ -997,11 +1065,12 @@ def search(
     report, if given, receives how sure the ranking is: keyword_hits,
     top_similarity and margin (best similarity minus the fifth best).
     """
-    filters = {FILTER_ALIASES.get(k, k): v.lower() for k, v in (filters or {}).items()}
-    for key in {"area", "context"} & filters.keys():
-        if filters[key] == "dump":                   # the library folder's older name
-            filters[key] = "library"
-    unknown = set(filters) - PATH_FILTERS - FILE_FILTERS
+    filters = dict(filters or {})
+    without = filters.pop("-", ())                   # what a minus leaves out (query.split)
+    filters = dict(_filter(k, v) for k, v in filters.items())
+    leave_words = [value for key, value in without if not key]
+    leave_out = [_filter(key, value) for key, value in without if key]
+    unknown = {*filters, *(key for key, _ in leave_out)} - PATH_FILTERS - FILE_FILTERS
     if unknown:
         raise ValueError(f"unknown filter(s): {', '.join(sorted(unknown))}")
     terms, quoted = query.phrases([t for t in terms if t.strip()])
@@ -1009,22 +1078,11 @@ def search(
     if report is not None:
         report.update(keyword_hits=0, top_similarity=None, margin=None, semantic_used=False)
 
-    # Pre-parse filter arguments once instead of inside the per-row loop.
-    filter_items = list(filters.items())
-    collection_filters = [(key, wanted.split(",")) for key, wanted in filter_items
-                          if key in {"collection", "course", "project"}]
-    path_filters = [(key, wanted, key == "context") for key, wanted in filter_items
-                    if key in PATH_FILTERS]
-    tag_wanted = filters["tag"].replace("-", " ") if "tag" in filters else None
-    queued_wanted = filters["queued"] in {"yes", "true", "1"} if "queued" in filters else None
+    queued_wanted = _yes(filters["queued"]) if "queued" in filters else None
     kind_wanted = filters.get("kind")
-    year_wanted = filters.get("year")
-    author_wanted = filters.get("author")
+    years_wanted = query.years(filters["year"]) if "year" in filters else None
     status_wanted = filters.get("status")
     read_wanted = filters.get("read")
-    has_wanted = filters.get("has")
-    if has_wanted is not None and has_wanted not in {"appendix", "appendices", *HAS_NOTICE}:
-        raise ValueError(f"has:{has_wanted} (known: has:appendix, has:retraction, has:correction)")
 
     # Appendices on disk, by work: listed with their paper, never as a result.
     appendices_of: dict[str, list[dict]] = {}
@@ -1138,13 +1196,9 @@ def search(
         if kind_wanted is not None:
             where.append("kind = ?")
             params.append(kind_wanted)
-        if year_wanted is not None:
-            if year_wanted.isdigit():
-                where.append("g_year = ?")
-                params.append(int(year_wanted))
-            else:
-                where.append("CAST(COALESCE(g_year, '') AS TEXT) = ?")
-                params.append(year_wanted)
+        if years_wanted is not None:
+            where.append("CAST(g_year AS INTEGER) BETWEEN ? AND ?")
+            params += years_wanted
         if status_wanted is not None:
             if status_wanted == "unprocessed":
                 where.append("status IS NULL")
@@ -1172,45 +1226,18 @@ def search(
         for loc in conn.execute("SELECT * FROM paths ORDER BY path"):
             locations.setdefault(loc["hash"], []).append(loc)
 
+    # Each filter's test, made once instead of read again for every row.
+    must = [_test(key, wanted, appendices_of) for key, wanted in filters.items()]
+    must_not = [_test(key, wanted, appendices_of) for key, wanted in leave_out]
+    left_out: set[str] = set()                       # papers with a word that was left out
+    for word in leave_words:
+        left_out |= {embed.unit_of(r) for r in conn.execute(
+            "SELECT f.* FROM search JOIN files f ON f.hash = search.hash WHERE search MATCH ?",
+            (_without_expression(word, economics=conn.economics),))}
+
     def passes(row: sqlite3.Row, locs: list[sqlite3.Row]) -> bool:
-        if kind_wanted is not None and (row["kind"] or "") != kind_wanted:
-            return False
-        if year_wanted is not None and str(row["g_year"] or "") != year_wanted:
-            return False
-        if author_wanted is not None and author_wanted not in (row["g_authors"] or "").lower():
-            return False
-        if status_wanted is not None and (row["status"] or "unprocessed") != status_wanted:
-            return False
-        if tag_wanted is not None and tag_wanted not in (row["tags"] or "").lower():
-            return False
-        if read_wanted is not None and (row["read_status"] or "") != read_wanted:
-            return False
-        if queued_wanted is not None and bool(row["queued"]) != queued_wanted:
-            return False
-        if has_wanted in HAS_NOTICE:
-            if not any(n["kind"] in HAS_NOTICE[has_wanted] for n in json.loads(row["notices"] or "[]")):
-                return False
-        elif has_wanted is not None and row["work_id"] not in appendices_of:
-            return False
-        if collection_filters:
-            have = collection.cleaned(json.loads(row["collections"] or "[]"))
-            for key, names in collection_filters:
-                # Several #names (joined with commas) must all hold; a parent
-                # takes in its sub-collections.
-                for name in names:
-                    in_it = any(collection.matches(n, name) for n in have)
-                    by_folder = key != "collection" and any((loc["slug"] or "").lower() == name
-                                                            for loc in locs)
-                    if not (in_it or by_folder):
-                        return False
-        for key, wanted, loose in path_filters:
-            if loose:
-                if not any(wanted in (loc[key] or "").lower() for loc in locs):
-                    return False
-            else:
-                if not any((loc[key] or "").lower() == wanted for loc in locs):
-                    return False
-        return True
+        return (all(test(row, locs) for test in must) and not any(test(row, locs) for test in must_not)
+                and not (left_out and embed.unit_of(row) in left_out))
 
     # One result per work: several files of the same paper are merged, and
     # their locations listed together.

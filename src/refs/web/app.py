@@ -33,8 +33,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, cite, collection, config, downloads, extract, folderimport,
-                fulltext, highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
-                ris, safety, settings, shared, storage, subjects, updates, venues, works, zotero)
+                fulltext, highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, query, reading, records, rename, resolve,
+                ris, safety, settings, shared, storage, subjects, suggest, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
 from .. import contexts as contexts_mod     # sidebar() has a local named `contexts`
@@ -513,15 +513,17 @@ def create_app(watch: bool = False) -> FastAPI:
     # --- reading the library --------------------------------------------------------
 
     @app.get("/api/search")
-    def search(q: str = "", view: str = "all", ask: str = "off", inside: bool = False) -> dict:
-        """`q` uses the same syntax as `refs find`. `view` is a sidebar preset;
+    def search(q: str = "", within: str = "", view: str = "all", ask: str = "off", inside: bool = False) -> dict:
+        """`q` uses the same syntax as `refs find`; `within` has the filters of
+        what is open in the sidebar (a project, a folder, a tag). `view` is a sidebar preset;
         only papers are listed, unless the query has a `kind:` or `status:` filter:
         `kind:other` finds the PDFs refs has set aside as not papers.
         `ask`: "off" while typing (local only); "auto" when Enter is pressed,
         which asks the model if the query reads like a description and the local
         results look unsure, or if it starts with "?" (ask.py).
         `inside`: also the papers that have the words only inside their PDF, last,
-        each with its `passage` (fulltext.py); the answer's `inside` counts them all."""
+        each with its `passage` (fulltext.py); the answer's `inside` counts them all.
+        `better`: what a search that finds nothing probably meant (suggest.py)."""
         all_works = works.load_all_readonly(cfg)
         note_keys = notes.existing_citekeys(cfg)
         if view == "wanted":
@@ -530,6 +532,8 @@ def create_app(watch: bool = False) -> FastAPI:
         user = lambda i: (all_works.get(i["work_id"] or "") or {}).get("user", {})  # noqa: E731
         words, forced = asking.strip_force(q.split())
         terms, filters = _split_query(words)
+        place = _split_query(within.split())[1]
+        filters = query.narrowed(filters, place)
         papers_only = not {"kind", "status"} & set(filters) and view not in {"unprocessed", "aside"}
         if view == "review":
             filters["status"] = "needs-review"
@@ -565,6 +569,9 @@ def create_app(watch: bool = False) -> FastAPI:
                        extra={"why": item.get("why"), "match": item.get("match"), "passage": item.get("passage")})
                  for item in found]
         answer = {"items": items, "asked": outcome.asked, "message": outcome.message, "inside": in_text}
+        if q.strip():                              # nothing with these words: a slip of the keyboard?
+            with db() as conn:
+                answer["better"] = suggest.better(conn, words, outcome.results, keep, place)
         if view == "all" and not filters:
             with db() as conn:
                 answer["unidentified"] = unidentified(conn, terms, all_works, note_keys, inside)

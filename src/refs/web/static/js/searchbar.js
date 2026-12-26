@@ -42,6 +42,11 @@ export function clearSearch() {
   search();
 }
 
+export function searchFor(query) {
+  $("q").value = state.query = query;
+  search();
+}
+
 // Back to all papers, with the search box emptied (the row selection for a batch
 // stays). A ⌘-click still opens a new tab.
 $("brand").addEventListener("click", (event) => {

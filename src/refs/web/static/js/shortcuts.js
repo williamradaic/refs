@@ -20,12 +20,15 @@ export const SHORTCUTS = [
 
 // The everyday filters, shown with the keys; then the rest, in their own window.
 export const FILTERS = [
-  ["#bets", "a project"], ["author:smith", "an author"], ["year:2019", "a year"],
+  ["#bets", "a project"], ["author:smith", "an author"], ["year:2010-2015", "a year or years"],
   ["tag:theory", "a field or method"], ["read:unread", "a reading status"], ["queued:yes", "on the queue"],
   ["status:needs-review", "to check"], ["has:retraction", "retracted"],
+  ["-survey", "without a word"],
 ];
 export const MORE_FILTERS = [
   ["#thesis/lit", "one part of a project"], ["project:lit", "every project or part with that name"],
+  ["year:>2015", "after a year"], ["-author:smith", "leaves out what a filter finds"],
+  ["-\"field experiment\"", "without these words in a row"],
   ["kind:book", "books only"], ["kind:other", "PDFs that are not papers"], ["has:appendix", "with an online appendix"], ["has:correction", "corrected since"],
 ];
 
