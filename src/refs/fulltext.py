@@ -169,7 +169,7 @@ def forget(conn: sqlite3.Connection, file_hash: str) -> None:
 
 def store(conn: sqlite3.Connection, file_hash: str, raw: list[str], why: str | None = None) -> None:
     """Put a PDF's pages into the index, in place of what was there."""
-    if why is None and sum(len(page.strip()) for page in raw) < SCAN_LETTERS * len(raw):
+    if why is None and (not raw or sum(len(page.strip()) for page in raw) < SCAN_LETTERS * len(raw)):
         why = "scan"
     references = _in_references(raw)
     forget(conn, file_hash)
@@ -348,21 +348,31 @@ def _pages(conn: sqlite3.Connection, words: list[_Word], hashes: Iterable[str] |
     """(score, id, hash, page) of every page with all the words."""
     if not words:
         return []
+    hashes_list = list(hashes) if hashes is not None else None
+    if hashes_list is not None and not hashes_list:
+        return []
+    ph = ",".join("?" * len(hashes_list)) if hashes_list is not None else ""
     closer: dict[int, float] = {}
     if len(words) > 1:
         near = f"NEAR({' '.join(w.quoted for w in words)}, {NEAR_WORDS})"
         last = words[-1]
         together = _Word(tuple(p for w in words[:-1] for p in w.parts) + last.parts).quoted
+        if hashes_list is not None:
+            near_sql = (f"SELECT texts_index.rowid FROM texts_index "
+                        f"JOIN texts t ON t.id = texts_index.rowid "
+                        f"WHERE texts_index MATCH ? AND t.hash IN ({ph})")
+        else:
+            near_sql = "SELECT rowid FROM texts_index WHERE texts_index MATCH ?"
         for expression, factor in ((near, NEAR), (together, TOGETHER)):
-            for (row,) in conn.execute("SELECT rowid FROM texts_index WHERE texts_index MATCH ?", (expression,)):
+            near_params = (expression, *hashes_list) if hashes_list is not None else (expression,)
+            for (row,) in conn.execute(near_sql, near_params):
                 closer[row] = factor
     sql = ("SELECT t.id, t.hash, t.page, t.reference, -bm25(texts_index) AS score "
            "FROM texts_index JOIN texts t ON t.id = texts_index.rowid WHERE texts_index MATCH ?")
     params: list = [_matching(words)]
-    if hashes is not None:
-        hashes = list(hashes)
-        sql += f" AND t.hash IN ({','.join('?' * len(hashes))})"
-        params += hashes
+    if hashes_list is not None:
+        sql += f" AND t.hash IN ({ph})"
+        params += hashes_list
     return [(score * closer.get(row, 1.0) * (IN_REFERENCES if reference else 1.0), row, file_hash, page)
             for row, file_hash, page, reference, score in conn.execute(sql, params)]
 
@@ -385,10 +395,13 @@ def show(conn: sqlite3.Connection, terms: list[str], items: list[dict], *, econo
     returns how many those were before."""
     inside = [i for i in items if i.get("match") == "text"]
     dropped = {id(i) for i in inside[SHOWN:]}
+    shown = inside[:SHOWN]
     words = _words(query.phrases(terms)[0], economics)
-    for item in inside[:SHOWN]:
-        hit = item["inside"]
-        item["passage"] = _passage(conn, words, (hit.score, hit.row, hit.hash, hit.page), lead=40) | {"pages": hit.pages}
+    if shown:
+        tuples = [(item["inside"].score, item["inside"].row, item["inside"].hash, item["inside"].page) for item in shown]
+        built = _passages(conn, words, tuples, lead=40)
+        for item, p in zip(shown, built):
+            item["passage"] = p | {"pages": item["inside"].pages}
     kept = [i for i in items if id(i) not in dropped]
     for item in kept:
         item.pop("inside", None)
@@ -403,23 +416,53 @@ def of_paper(conn: sqlite3.Connection, terms: list[str], unit: str, *, economics
     hashes = conn.execute("SELECT hash, appendix IS NOT NULL FROM files WHERE (work_id=? OR hash=?) "
                           "AND hash IN (SELECT hash FROM paths)", (unit, unit)).fetchall()
     appendix = {h: bool(extra) for h, extra in hashes}
-    found = _pages(conn, _words(query.phrases(terms)[0], economics), appendix) if appendix else []
-    library = {h for (h,) in conn.execute("SELECT hash FROM paths WHERE area='library'")} if found else set()
-    paper = max((p for p in found if not appendix[p[2]]), key=lambda p: (p[0], p[2] in library), default=None)
-    found = [p for p in found if appendix[p[2]] or p[2] == paper[2]]
-    best = sorted(found, key=lambda p: (-p[0], p[3]))[:limit]
     words = _words(query.phrases(terms)[0], economics)
-    return {"pages": len(found), "passages": [
-        _passage(conn, words, p, lead=140) for p in sorted(best, key=lambda p: (appendix[p[2]], p[2], p[3]))]}
+    found = _pages(conn, words, appendix) if appendix else []
+    if found:
+        found_hashes = list({p[2] for p in found})
+        ph = ",".join("?" * len(found_hashes))
+        library = {h for (h,) in conn.execute(f"SELECT hash FROM paths WHERE area='library' AND hash IN ({ph})", found_hashes)}
+    else:
+        library = set()
+    paper = max((p for p in found if not appendix[p[2]]), key=lambda p: (p[0], p[2] in library), default=None)
+    found = [p for p in found if appendix[p[2]] or (paper is not None and p[2] == paper[2])]
+    best = sorted(found, key=lambda p: (-p[0], p[3]))[:limit]
+    ordered = sorted(best, key=lambda p: (appendix[p[2]], p[2], p[3]))
+    return {"pages": len(found), "passages": _passages(conn, words, ordered, lead=140)}
+
+
+def _passages(conn: sqlite3.Connection, words: list[_Word], items: list[tuple], *, lead: int) -> list[dict]:
+    if not items:
+        return []
+    row_ids = list({row for _, row, _, _ in items})
+    file_hashes = list({file_hash for _, _, file_hash, _ in items})
+    bodies = {
+        r["id"]: r["body"]
+        for r in conn.execute(f"SELECT id, body FROM texts WHERE id IN ({','.join('?' * len(row_ids))})", row_ids)
+    }
+    where_by_hash: dict[str, tuple[str, str | None]] = {}
+    for r in conn.execute(
+        f"SELECT p.hash, p.path, f.appendix FROM paths p JOIN files f ON f.hash = p.hash "
+        f"WHERE p.hash IN ({','.join('?' * len(file_hashes))}) ORDER BY p.area <> 'library', p.path",
+        file_hashes,
+    ):
+        where_by_hash.setdefault(r["hash"], (r["path"], r["appendix"]))
+    patterns = _compiled(words)
+    out = []
+    for _, row, file_hash, page in items:
+        body = bodies.get(row)
+        where = where_by_hash.get(file_hash)
+        out.append({
+            "page": page,
+            "path": where[0] if where else None,
+            "appendix": where[1] if where else None,
+            "parts": passage(_unpack(body), words, lead=lead, _patterns=patterns) if body else [],
+        })
+    return out
 
 
 def _passage(conn: sqlite3.Connection, words: list[_Word], found: tuple, *, lead: int) -> dict:
-    _, row, file_hash, page = found
-    body = conn.execute("SELECT body FROM texts WHERE id=?", (row,)).fetchone()
-    where = conn.execute("SELECT p.path, f.appendix FROM paths p JOIN files f ON f.hash = p.hash WHERE p.hash=? "
-                         "ORDER BY p.area <> 'library', p.path", (file_hash,)).fetchone()
-    return {"page": page, "path": where["path"] if where else None, "appendix": where["appendix"] if where else None,
-            "parts": passage(_unpack(body["body"]), words, lead=lead) if body else []}
+    return _passages(conn, words, [found], lead=lead)[0]
 
 
 # --- The sentence -----------------------------------------------------------------------------
@@ -461,14 +504,22 @@ def _pattern(parts: tuple[str, ...], is_open: bool) -> str:
     return r"[\W_]+".join(map(re.escape, parts)) + (r"[^\W_]*" if is_open else "")
 
 
-def passage(text: str, words: list[_Word], *, lead: int) -> list[str]:
+def _compiled(words: list[_Word]) -> list[re.Pattern[str]]:
+    patterns = []
+    for word in words:
+        either = [_pattern(word.parts, word.open), *([_pattern(word.full, False)] if word.full else [])]
+        patterns.append(re.compile(rf"(?<![^\W_])(?:{'|'.join(either)})(?![^\W_])"))
+    return patterns
+
+
+def passage(text: str, words: list[_Word], *, lead: int,
+            _patterns: list[re.Pattern[str]] | None = None) -> list[str]:
     """The sentence that says it, as parts: plain, matched, plain, matched, ...
     When the match comes late, the start is cut, to `lead` characters before it."""
     plain = _fold(text)
     spots: list[tuple[int, int, int]] = []              # start, end, which word
-    for n, word in enumerate(words):
-        either = [_pattern(word.parts, word.open), *([_pattern(word.full, False)] if word.full else [])]
-        for m in re.finditer(rf"(?<![^\W_])(?:{'|'.join(either)})(?![^\W_])", plain):
+    for n, pat in enumerate(_patterns if _patterns is not None else _compiled(words)):
+        for m in pat.finditer(plain):
             spots.append((m.start(), m.end(), n))
     if not spots:
         return [text[:LONGEST]]

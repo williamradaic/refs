@@ -16,15 +16,20 @@ when you later drop it into the library folder.
 from __future__ import annotations
 
 import atexit
+from contextlib import contextmanager
+import html as _html
+import ipaddress
 import os
 import re
 import secrets
+import socket
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterator
+from urllib.parse import quote, urljoin, urlsplit
 
-from . import extract
+from . import extract, storage
 
 if TYPE_CHECKING:
     import httpx
@@ -32,6 +37,7 @@ if TYPE_CHECKING:
 USER_AGENT = "refs/0.1 (personal reference manager)"
 HEADERS = {"User-Agent": USER_AGENT}
 _ARXIV_URL_RE = re.compile(r"arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})", re.I)
+_ARXIV_DOI_RE = re.compile(r"\b10\.48550/arxiv\.(\d{4}\.\d{4,5})(?:v\d+)?\b", re.I)
 _ARXIV_BARE_RE = re.compile(r"(?:arxiv:\s*)?(\d{4}\.\d{4,5})(?:v\d+)?", re.I)
 _NBER_BARE_RE = re.compile(r"w(\d{4,5})", re.I)
 _PUBMED_RE = re.compile(r"(?:pubmed\.ncbi\.nlm\.nih\.gov/|ncbi\.nlm\.nih\.gov/pubmed/)(\d{4,9})\b", re.I)
@@ -39,6 +45,9 @@ _PMID_BARE_RE = re.compile(r"(?:pmid:?\s*)(\d{4,9})", re.I)
 _PDF_URL_RE = re.compile(r"\.pdf($|[?#])", re.I)
 _META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.I)
 _META_ATTR_RE = re.compile(r'([\w:.-]+)\s*=\s*(["\'])(.*?)\2', re.S)
+
+_MAX_REDIRECTS = 5
+_MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 
 _http_lock = threading.Lock()
 _http_client: "httpx.Client | None" = None
@@ -51,7 +60,7 @@ def _client() -> "httpx.Client":
     with _http_lock:
         if _http_client is None:
             import httpx
-            _http_client = httpx.Client(headers=HEADERS, follow_redirects=True)
+            _http_client = httpx.Client(headers=HEADERS, follow_redirects=False)
         return _http_client
 
 
@@ -67,6 +76,73 @@ def _close_client() -> None:
 
 
 atexit.register(_close_client)
+
+
+def _is_public_ip(raw: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(raw.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    ) and ip.is_global
+
+
+def _is_safe_url(url: str) -> bool:
+    """Allow only public http/https URLs; reject loopback, private, link-local,
+    multicast, reserved, or unresolvable destinations."""
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+    host = parsed.hostname
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        pass
+    else:
+        return _is_public_ip(host)
+
+    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    return all(_is_public_ip(info[4][0]) for info in infos)
+
+
+class _UnsafeUrl(Exception):
+    pass
+
+
+@contextmanager
+def _stream_safe(url: str, *, timeout: float) -> Iterator["httpx.Response"]:
+    """Stream GET `url` while validating the initial URL and every redirect hop."""
+    current = url
+    client = _client()
+    for _ in range(_MAX_REDIRECTS + 1):
+        if not _is_safe_url(current):
+            raise _UnsafeUrl(current)
+        with client.stream("GET", current, timeout=timeout, follow_redirects=False) as response:
+            if response.is_redirect and (location := response.headers.get("location")):
+                current = urljoin(current, location)
+                continue
+            yield response
+            return
+    raise _UnsafeUrl("too many redirects")
 
 
 @dataclass
@@ -97,7 +173,7 @@ def parse(thing: str) -> Target:
     target = Target()
     is_url = thing.lower().startswith(("http://", "https://"))
 
-    if m := _ARXIV_URL_RE.search(thing) or _ARXIV_BARE_RE.fullmatch(thing):
+    if m := _ARXIV_URL_RE.search(thing) or _ARXIV_DOI_RE.search(thing) or _ARXIV_BARE_RE.fullmatch(thing):
         target.ids["arxiv"] = m.group(1)
     elif m := NBER_RE.search(thing) or _NBER_BARE_RE.fullmatch(thing):
         target.ids["nber"] = next(g for g in m.groups() if g)
@@ -123,6 +199,8 @@ def hinted(target: Target, *, doi: str | None = None, pdf_url: str | None = None
         found = extract.clean_doi(m.group(1))
         if nber := NBER_RE.search(found):
             target.ids.setdefault("nber", next(g for g in nber.groups() if g))
+        if arxiv := _ARXIV_DOI_RE.search(found):
+            target.ids.setdefault("arxiv", arxiv.group(1))
         target.ids["doi"] = found
     if pdf_url and pdf_url.lower().startswith(("http://", "https://")):
         if pdf_url in target.pdf_urls:
@@ -142,7 +220,7 @@ def page_meta(html: str) -> dict[str, list[str]]:
         attrs = {am.group(1).lower(): am.group(3) for am in _META_ATTR_RE.finditer(tag)}
         name, content = attrs.get("name") or attrs.get("property"), attrs.get("content")
         if name and content:
-            found.setdefault(name.lower(), []).append(content.strip())
+            found.setdefault(name.lower(), []).append(_html.unescape(content.strip()))
     return found
 
 
@@ -163,8 +241,10 @@ def discover(target: Target, *, fetch_page: bool = True) -> Target:
     if target.page_url and fetch_page and not target.pdf_urls:
         import httpx
         html = ""
+        base_url = target.page_url
         try:
-            with _client().stream("GET", target.page_url, timeout=15) as response:
+            with _stream_safe(target.page_url, timeout=15) as response:
+                base_url = str(response.url) or target.page_url
                 chunks: list[str] = []
                 total = 0
                 for piece in response.iter_text():
@@ -173,11 +253,15 @@ def discover(target: Target, *, fetch_page: bool = True) -> Target:
                     if "</head>" in piece.lower() or total >= 131_072:
                         break
                 html = "".join(chunks)
-        except httpx.HTTPError:
+        except (httpx.HTTPError, _UnsafeUrl):
             html = ""
         meta = page_meta(html)
         first = lambda name: (meta.get(name) or [None])[0]   # noqa: E731
-        target.offer(first("citation_pdf_url"))
+        raw_pdf = first("citation_pdf_url")
+        if raw_pdf:
+            resolved_pdf = urljoin(base_url, _html.unescape(raw_pdf))
+            if resolved_pdf.lower().startswith(("http://", "https://")):
+                target.offer(resolved_pdf)
         if doi := first("citation_doi"):
             hinted(target, doi=doi)
         if arxiv := first("citation_arxiv_id"):
@@ -191,12 +275,17 @@ def open_copies(doi: str) -> list[str]:
     repository): the fallback when the publisher's own link is paywalled."""
     from . import resolve
     try:
-        response = resolve._get(f"https://api.openalex.org/works/doi:{doi}")
+        response = resolve._get(f"https://api.openalex.org/works/doi:{quote(doi, safe='')}")
     except resolve.Unavailable:
         return []
     if response is None:
         return []
-    work = response.json()
+    try:
+        work = response.json()
+    except ValueError:
+        return []
+    if not isinstance(work, dict):
+        return []
     urls = [(work.get("best_oa_location") or {}).get("pdf_url"),
             (work.get("open_access") or {}).get("oa_url")]
     return [u for u in dict.fromkeys(urls) if u]
@@ -206,28 +295,43 @@ def download(url: str, folder: Path) -> Path | None:
     """Download a PDF into `folder`. None unless the response really is a PDF."""
     import httpx
     try:
-        with _client().stream("GET", url, timeout=60) as response:
+        with _stream_safe(url, timeout=60) as response:
             if response.status_code != 200:
                 return None
+            content_length = response.headers.get("content-length")
+            if content_length:
+                try:
+                    if int(content_length) > _MAX_DOWNLOAD_BYTES:
+                        return None
+                except ValueError:
+                    pass
             it = response.iter_bytes(chunk_size=65536)
             first = next(it, b"")
             # Paywalls and login pages answer with HTML: every real PDF starts with "%PDF".
-            if not first.startswith(b"%PDF"):
+            if not first.startswith(b"%PDF") or len(first) > _MAX_DOWNLOAD_BYTES:
                 return None
             folder.mkdir(parents=True, exist_ok=True)
             path = folder / f"added-{secrets.token_hex(4)}.pdf"
             tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            written = len(first)
             try:
                 with tmp.open("wb") as handle:
                     handle.write(first)
                     for chunk in it:
+                        written += len(chunk)
+                        if written > _MAX_DOWNLOAD_BYTES:
+                            tmp.unlink(missing_ok=True)
+                            return None
                         handle.write(chunk)
+                if not storage.whole_pdf(tmp):
+                    tmp.unlink(missing_ok=True)
+                    return None
                 tmp.replace(path)
             except BaseException:
                 tmp.unlink(missing_ok=True)
                 raise
             return path
-    except httpx.HTTPError:
+    except (httpx.HTTPError, _UnsafeUrl):
         return None
 
 
@@ -262,14 +366,31 @@ def token(cfg) -> str:
     knows it can make refs add a paper without you pressing Enter (another
     website could open the refs window, but cannot read your bookmarks).
     Kept next to the index, outside the synced library: one per Mac."""
+    from . import records
+
     path = cfg.index_db.parent / "bookmarklet-token"
     try:
         value = path.read_text().strip()
     except OSError:
         value = ""
-    if len(value) < 20:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        value = secrets.token_urlsafe(24)
-        path.write_text(value + "\n")
-        path.chmod(0o600)
-    return value
+    if len(value) >= 20:
+        return value
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with records.turn(path.parent):
+        try:
+            existing = path.read_text().strip()
+        except OSError:
+            existing = ""
+        if len(existing) >= 20:
+            return existing
+        candidate = secrets.token_urlsafe(24)
+        tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(4)}.tmp")
+        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(candidate + "\n")
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        return candidate

@@ -265,6 +265,44 @@ def _write_cache(cached: Path, data: bytes) -> None:
         raise
 
 
+def _validate_body(host: str, body: bytes, expect: str | None) -> bool:
+    """Validate response payload before caching. Returns False when the response
+    is valid to inspect by the caller but should not be permanently cached
+    (e.g., an arXiv error Atom feed). Raises Unavailable on corrupt/unsafe bodies."""
+    if expect == "json":
+        try:
+            parsed = json.loads(body)
+        except ValueError as err:
+            raise Unavailable(host, "error", "unreadable JSON response") from err
+        if not isinstance(parsed, dict):
+            raise Unavailable(host, "error", "unexpected JSON response")
+        return True
+    if expect == "xml":
+        lower = body.lower()
+        if b"<!doctype" in lower or b"<!entity" in lower:
+            raise Unavailable(host, "error", "unsafe XML response")
+        try:
+            root = ET.fromstring(body)
+        except ET.ParseError as err:
+            raise Unavailable(host, "error", "unreadable XML response") from err
+        entry = root.find("a:entry", _ATOM)
+        if entry is not None:
+            title_text = _WS_RE.sub(" ", entry.findtext("a:title", "", _ATOM)).strip()
+            entry_id = (entry.findtext("a:id", "", _ATOM) or "").strip()
+            if title_text.lower() == "error" or "/api/errors" in entry_id:
+                return False
+        return True
+    return True
+
+
+def _expected_format(host: str) -> str | None:
+    if host == "export.arxiv.org":
+        return "xml"
+    if host in {"api.crossref.org", OPENALEX}:
+        return "json"
+    return None
+
+
 def _get(url: str, params: dict | None = None, *, refresh: bool = False,
          store: bool = True) -> httpx.Response | None:
     """GET a URL, returning None on 404. Successful bodies are cached forever
@@ -272,6 +310,8 @@ def _get(url: str, params: dict | None = None, *, refresh: bool = False,
     `store=False` leaves the answer out of the cache."""
     key = hashlib.sha1((url + json.dumps(params or {}, sort_keys=True)).encode()).hexdigest()
     cached = CACHE_DIR / key
+    host = httpx.URL(url).host
+    expect = _expected_format(host)
     if not refresh:
         try:
             body = cached.read_bytes()
@@ -280,9 +320,13 @@ def _get(url: str, params: dict | None = None, *, refresh: bool = False,
         if body is not None:
             if body == b"404":
                 return None
-            return httpx.Response(200, content=body)
+            try:
+                _validate_body(host, body, expect)
+            except Unavailable:
+                body = None                  # ignore poisoned/corrupt cached entry and re-fetch
+            else:
+                return httpx.Response(200, content=body)
 
-    host = httpx.URL(url).host
     if blocked_for(host):
         raise Unavailable(host)
     if host in _resting and _resting[host][0] > time.monotonic():
@@ -309,6 +353,10 @@ def _get(url: str, params: dict | None = None, *, refresh: bool = False,
         try:
             response = http.get(url, params=params, headers=headers)
         except httpx.TransportError as error:
+            # Retry transient transport errors (e.g. stale keep-alive reset) once or twice.
+            if not isinstance(error, httpx.ConnectError) and attempt < min(2, MAX_ATTEMPTS - 1):
+                time.sleep(min(0.5 * (attempt + 1), 2.0))
+                continue
             offline = Unavailable(host, "offline")
             # (No connection at all says so at once: nothing to save by resting.)
             raise (_rest(offline) if isinstance(error, httpx.TimeoutException) else offline) from error
@@ -339,7 +387,8 @@ def _get(url: str, params: dict | None = None, *, refresh: bool = False,
     if "html" in response.headers.get("content-type", ""):
         # The sign-in page of a hotel or campus network, not the registry.
         raise Unavailable(host, "error", "a web page answered in its place")
-    if store:
+    cacheable = _validate_body(host, response.content, expect)
+    if store and cacheable:
         _write_cache(cached, response.content)
     return response
 
@@ -404,6 +453,27 @@ def _from_crossref(msg: dict) -> Record:
     )
 
 
+_ARXIV_DOI_RE = re.compile(r"^10\.48550/arxiv\.(\S+)$", re.I)
+
+
+def _parse_json(response: httpx.Response, host: str) -> dict:
+    try:
+        data = response.json()
+    except ValueError as err:
+        raise Unavailable(host, "error", "unreadable JSON response") from err
+    if not isinstance(data, dict):
+        raise Unavailable(host, "error", "unexpected JSON response")
+    return data
+
+
+def _crossref_message(response: httpx.Response) -> dict:
+    data = _parse_json(response, "api.crossref.org")
+    msg = data.get("message")
+    if not isinstance(msg, dict):
+        raise Unavailable("api.crossref.org", "error", "unexpected JSON response")
+    return msg
+
+
 def _openalex_authors(doi: str, *, refresh: bool = False) -> list[dict]:
     """Author list for a DOI from OpenAlex, as a fallback.
 
@@ -411,13 +481,16 @@ def _openalex_authors(doi: str, *, refresh: bool = False) -> list[dict]:
     is taken as the surname, which is right for most but not all names.
     """
     try:
-        response = _get(f"https://api.openalex.org/works/doi:{doi}", refresh=refresh)
+        response = _get(f"https://api.openalex.org/works/doi:{quote(doi, safe='')}", refresh=refresh)
+        if response is None:
+            return []
+        data = _parse_json(response, OPENALEX)
     except Unavailable:
         return []
-    if response is None:
-        return []
     authors = []
-    for item in response.json().get("authorships") or []:
+    for item in data.get("authorships") or []:
+        if not isinstance(item, dict):
+            continue
         name = ((item.get("author") or {}).get("display_name") or "").strip()
         if name:
             given, _, family = name.rpartition(" ")
@@ -427,10 +500,12 @@ def _openalex_authors(doi: str, *, refresh: bool = False) -> list[dict]:
 
 def by_doi(doi: str, *, refresh: bool = False) -> Record | None:
     """Look a DOI up in Crossref. None if Crossref does not know it."""
-    response = _get(f"https://api.crossref.org/works/{doi}", refresh=refresh)
+    if m := _ARXIV_DOI_RE.match(doi.strip()):
+        return by_arxiv(m.group(1), refresh=refresh)
+    response = _get(f"https://api.crossref.org/works/{quote(doi, safe='')}", refresh=refresh)
     if response is None:
         return None
-    record = _from_crossref(response.json()["message"])
+    record = _from_crossref(_crossref_message(response))
     # Crossref has no author list for some publishers (Econometrica is one).
     if not record.authors:
         record.authors = _openalex_authors(doi, refresh=refresh)
@@ -441,10 +516,10 @@ def by_doi(doi: str, *, refresh: bool = False) -> Record | None:
 
 def by_pmid(pmid: str, *, refresh: bool = False) -> Record | None:
     """Look a PubMed number up: OpenAlex knows its DOI, and Crossref the rest."""
-    response = _get(f"https://api.openalex.org/works/pmid:{pmid}", refresh=refresh)
+    response = _get(f"https://api.openalex.org/works/pmid:{quote(pmid, safe='')}", refresh=refresh)
     if response is None:
         return None
-    record = _from_openalex(response.json())
+    record = _from_openalex(_parse_json(response, OPENALEX))
     return (by_doi(record.doi, refresh=refresh) if record.doi else None) or record
 
 
@@ -453,7 +528,7 @@ def by_isbn(isbn: str) -> list[Record]:
     response = _get("https://api.crossref.org/works", {"filter": f"isbn:{isbn}", "rows": 20})
     if response is None:
         return []
-    items = [i for i in response.json()["message"].get("items") or [] if i.get("title")]
+    items = [i for i in _crossref_message(response).get("items") or [] if isinstance(i, dict) and i.get("title")]
     found = [_from_crossref(i) for i in items]
     return sorted(found, key=lambda r: r.type not in BOOK_TYPES)
 
@@ -471,7 +546,7 @@ def updates_to(dois: list[str]) -> dict[str, list[dict]]:
     for doi in awkward:
         response = _get(f"https://api.crossref.org/works/{quote(doi, safe='')}", refresh=True, store=False)
         if response is not None:
-            found[doi] = response.json()["message"].get("updated-by") or []
+            found[doi] = _crossref_message(response).get("updated-by") or []
     if plain:
         try:
             response = _get("https://api.crossref.org/works",
@@ -485,7 +560,7 @@ def updates_to(dois: list[str]) -> dict[str, list[dict]]:
                 return found
             half = len(plain) // 2
             return {**found, **updates_to(plain[:half]), **updates_to(plain[half:])}
-        for item in response.json()["message"].get("items") or [] if response is not None else []:
+        for item in _crossref_message(response).get("items") or [] if response is not None else []:
             found[(item.get("DOI") or "").lower()] = item.get("updated-by") or []
     return found
 
@@ -499,8 +574,19 @@ def by_arxiv(arxiv_id: str, *, refresh: bool = False) -> Record | None:
     response = _get("https://export.arxiv.org/api/query", {"id_list": arxiv_id}, refresh=refresh)
     if response is None:
         return None
-    entry = ET.fromstring(response.text).find("a:entry", _ATOM)
+    raw_text = response.text
+    lower = raw_text.lower()
+    if "<!doctype" in lower or "<!entity" in lower:
+        raise Unavailable("export.arxiv.org", "error", "unsafe XML response")
+    try:
+        entry = ET.fromstring(raw_text).find("a:entry", _ATOM)
+    except ET.ParseError as err:
+        raise Unavailable("export.arxiv.org", "error", "unreadable XML response") from err
     if entry is None or entry.find("a:title", _ATOM) is None:
+        return None
+    title_text = _WS_RE.sub(" ", entry.findtext("a:title", "", _ATOM)).strip()
+    entry_id = (entry.findtext("a:id", "", _ATOM) or "").strip()
+    if not title_text or title_text.lower() == "error" or "/api/errors" in entry_id:
         return None
     authors = []
     for author in entry.findall("a:author", _ATOM):
@@ -509,7 +595,7 @@ def by_arxiv(arxiv_id: str, *, refresh: bool = False) -> Record | None:
         authors.append({"given": given, "family": family})
     published = entry.findtext("a:published", "", _ATOM)
     return Record(
-        title=_WS_RE.sub(" ", entry.findtext("a:title", "", _ATOM)).strip(),
+        title=title_text,
         authors=authors,
         year=int(published[:4]) if published[:4].isdigit() else None,
         venue="arXiv",
@@ -629,9 +715,9 @@ def search_crossref(title: str, surnames: list[str], year: int | None,
                     refresh=refresh)
     if response is None:
         return []
-    items = response.json()["message"].get("items") or []
+    items = _crossref_message(response).get("items") or []
     return [_from_crossref(i) for i in items
-            if i.get("type") not in _CROSSREF_SKIP_TYPES and i.get("title")]
+            if isinstance(i, dict) and i.get("type") not in _CROSSREF_SKIP_TYPES and i.get("title")]
 
 
 def search_openalex(title: str, *, refresh: bool = False) -> list[Record]:
@@ -641,7 +727,8 @@ def search_openalex(title: str, *, refresh: bool = False) -> list[Record]:
                     refresh=refresh)
     if response is None:
         return []
-    return [_from_openalex(w) for w in response.json().get("results") or [] if w.get("title")]
+    return [_from_openalex(w) for w in _parse_json(response, OPENALEX).get("results") or []
+            if isinstance(w, dict) and w.get("title")]
 
 
 # --- Checking a candidate against what is printed -------------------------------------
@@ -748,6 +835,8 @@ def best_match(title: str, surnames: list[str], year: int | None, *,
         if m.year_gap is None:
             return True
         if is_working_paper:
+            if m.record.year is None or year is None:
+                return True
             return m.record.year >= year - 1
         return m.year_gap <= 1
 
@@ -818,6 +907,8 @@ def trouble_with(skipped: list[str]) -> Unavailable:
     """Why the registries `best_match` skipped could not be asked."""
     hosts = [h for h, name in _NAMES.items() if name.lower() in skipped]
     errors = [_last_trouble.get(h) or Unavailable(h, "error") for h in hosts]
+    if not errors:
+        return Unavailable(skipped[0] if skipped else "registry", "error")
     return next((e for e in errors if e.why != "limit"), errors[0])
 
 
@@ -832,11 +923,12 @@ def find_published(title: str, surnames: list[str], year: int | None, *,
     """
     if doi:
         try:
-            response = _get(f"https://api.openalex.org/works/doi:{doi}", refresh=refresh)
+            response = _get(f"https://api.openalex.org/works/doi:{quote(doi, safe='')}", refresh=refresh)
+            data = _parse_json(response, OPENALEX) if response is not None else None
         except Unavailable:
-            response = None
-        if response is not None:
-            rec = _from_openalex(response.json())
+            data = None
+        if data is not None:
+            rec = _from_openalex(data)
             if is_published(rec):
                 m = check(rec, title, surnames, year)
                 if m.accepted and (not year or not rec.year or rec.year >= year - 1):

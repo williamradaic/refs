@@ -164,6 +164,10 @@ def _split_outside_braces(text: str, separator: re.Pattern) -> list[str]:
     return [*parts, text[start:]]
 
 
+_COMMA_RE = re.compile(",")
+_SPACE_TILDE_RE = re.compile(r"[\s~]+")
+
+
 def _parse_bib_authors(raw: str) -> list[dict]:
     """The people of an author field. Braces keep a name whole, so
     {Organisation for Economic Co-operation and Development} is one author."""
@@ -174,10 +178,10 @@ def _parse_bib_authors(raw: str) -> list[dict]:
             continue
         if part.startswith("{") and not part.startswith("{\\") and latex.group_end(part, 0) == len(part):
             given, family = "", latex.decode(part)
-        elif len(halves := _split_outside_braces(part, re.compile(","))) > 1:
+        elif len(halves := _split_outside_braces(part, _COMMA_RE)) > 1:
             family, given = latex.decode(halves[0]), latex.decode(",".join(halves[1:]))
         else:
-            words = [latex.decode(w) for w in _split_outside_braces(part, re.compile(r"[\s~]+"))]
+            words = [latex.decode(w) for w in _split_outside_braces(part, _SPACE_TILDE_RE)]
             words = [w for w in words if w]
             # "Ludwig van Beethoven": the surname starts at the first small letter.
             at = next((n for n, w in enumerate(words[:-1]) if n and w[0].islower()), len(words) - 1)
@@ -296,22 +300,31 @@ def _parse_plain_authors(raw: str) -> list[dict]:
 
 def _llm_parse_syllabus(cfg: Config, text: str) -> list[dict]:
     """Use the chosen model to parse an unstructured syllabus reading list."""
-    from . import llm, providers
+    from . import budget, llm, providers
 
     try:
         api = llm.client(cfg)
     except SystemExit:                          # no API key
         return []
-    parsed, _, _ = llm.complete(
-        api, providers.of(cfg), output=_syllabus_parsed_model(), effort="low", max_tokens=8000,
-        system=[
-            "Extract academic papers, books, or chapters from this syllabus or reading list. "
-            "For each item, return its title, author surnames (in order), year (if present), "
-            "and the section/topic heading it falls under (short lowercase label, or null). "
-            "Skip course logistics, office hours, and grading notes."
-        ],
-        text=text[:20000],
-    )
+    try:
+        parsed, usage, _ = llm.complete(
+            api, providers.of(cfg), output=_syllabus_parsed_model(), effort="low", max_tokens=8000,
+            system=[
+                "Extract academic papers, books, or chapters from this syllabus or reading list. "
+                "For each item, return its title, author surnames (in order), year (if present), "
+                "and the section/topic heading it falls under (short lowercase label, or null). "
+                "Skip course logistics, office hours, and grading notes."
+            ],
+            text=text[:20000],
+        )
+    except llm.ServiceError:
+        return []
+    if cost := llm.cost(usage):
+        try:
+            with index.connect(cfg) as conn:
+                budget.record(conn, cost)
+        except Exception:                       # noqa: BLE001 (don't fail parsing on ledger error)
+            pass
     if parsed is None:
         return []
     out = []
@@ -396,9 +409,15 @@ def parse_input(text: str, *, use_llm: Config | None = None) -> list[dict]:
         unparsed_lines.append(line)
 
     if use_llm and (unparsed_lines and not items or len(unparsed_lines) >= 3):
-        llm_items = _llm_parse_syllabus(use_llm, text)
+        llm_items = _llm_parse_syllabus(use_llm, "\n".join(unparsed_lines))
         if llm_items:
-            return llm_items
+            seen_titles = {bib._norm_title(i["title"]) for i in items if i.get("title")}
+            for item in llm_items:
+                norm = bib._norm_title(item.get("title") or "")
+                if not norm or norm not in seen_titles:
+                    items.append(item)
+                    if norm:
+                        seen_titles.add(norm)
     return items
 
 
@@ -631,7 +650,8 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
                         trouble.update(dict.fromkeys(reasons))
                     if rec_obj is not None and raw_rec["title"] and (differs := _differences(entry, rec_obj)):
                         # Your file knows what you cite: a reprint or a review is another thing.
-                        note = f"kept as in your file: {_REGISTRY[rec_obj.source]} has it as " + ", ".join(differs)
+                        reg_name = _REGISTRY.get(rec_obj.source, rec_obj.source or "the registry")
+                        note = f"kept as in your file: {reg_name} has it as " + ", ".join(differs)
                         rec_obj = None
                     if rec_obj is not None:
                         resolved_rec = rec_obj.to_dict()
@@ -724,112 +744,116 @@ def commit(cfg: Config, conn: sqlite3.Connection, items: list[dict], *,
     `pdf_targets`, for bibfiles.bring, and `download_targets` (OA PDF URLs + target collections) for the caller
     to fetch sequentially in the background; failures leave clean stubs behind.
     """
+    from . import ingest, scan as scanner
+
     base_col = collection.clean_name(collection_name) if collection_name else None
     tagged: list[str] = []
     created: list[dict] = []
     download_targets: list[dict] = []
     pdf_targets: list[dict] = []
 
-    all_works = works.load_all(cfg)
-    by_key = {k: wid for wid, w in all_works.items() for k in w.get("keys") or ()}
-    taken_citekeys = works.taken_keys(all_works)
-    dirty: set[str] = set()
-    used_cols: dict[str, list[str]] = {}   # cleaned collection name -> list of work_ids added
+    with ingest.exclusive(cfg):
+        all_works = works.load_all(cfg)
+        by_key = {k: wid for wid, w in all_works.items() for k in w.get("keys") or ()}
+        taken_citekeys = works.taken_keys(all_works)
+        dirty: set[str] = set()
+        used_cols: dict[str, list[str]] = {}   # cleaned collection name -> list of work_ids added
 
-    def _add_alias(work: dict, key: str | None) -> None:
-        """The key a paper has in your file finds it too, unless it is another paper's."""
-        if key and key.lower() not in taken_citekeys and key not in work.get("aliases", []):
-            work["aliases"] = [*work.get("aliases", []), key]
-            dirty.add(work["id"])
+        def _add_alias(work: dict, key: str | None) -> None:
+            """The key a paper has in your file finds it too, unless it is another paper's."""
+            if key and key.lower() not in taken_citekeys and key not in work.get("aliases", []):
+                work["aliases"] = [*work.get("aliases", []), key]
+                taken_citekeys.add(key)
+                taken_citekeys.add(key.lower())
+                dirty.add(work["id"])
 
-    def _add_col_in_memory(work: dict, col_name: str) -> None:
-        clean = collection.clean_name(col_name)
-        current = collection.explicit(work)
-        if clean not in current:
-            current.append(clean)
-            work["user"]["collections"] = current
-            dirty.add(work["id"])
-        used_cols.setdefault(clean, []).append(work["id"])
+        def _add_col_in_memory(work: dict, col_name: str) -> None:
+            clean = collection.clean_name(col_name)
+            current = collection.explicit(work)
+            if clean not in current:
+                current.append(clean)
+                work["user"]["collections"] = current
+                dirty.add(work["id"])
+            used_cols.setdefault(clean, []).append(work["id"])
 
-    for item in items:
-        status = item.get("status")
-        topic = item.get("topic")
-        target_col = f"{base_col}/{topic}" if (base_col and topic) else base_col
-        cols = [target_col] if target_col else []
+        for item in items:
+            status = item.get("status")
+            topic = item.get("topic")
+            target_col = f"{base_col}/{topic}" if (base_col and topic) else base_col
+            cols = [target_col] if target_col else []
 
-        if status == "existing" and item.get("work_id"):
-            wid = item["work_id"]
-            work = all_works.get(wid)
-            if work is not None:
-                _add_alias(work, item.get("key"))
+            if status == "existing" and item.get("work_id"):
+                wid = item["work_id"]
+                work = all_works.get(wid)
+                if work is not None:
+                    _add_alias(work, item.get("key"))
+                    for c in cols:
+                        _add_col_in_memory(work, c)
+                    if queue:
+                        reading.set_queued(work, True, for_collection=base_col)
+                        dirty.add(wid)
+                    if item.get("found"):
+                        pdf_targets.append({"work_id": wid, "paths": item["found"]})
+                tagged.append(wid)
+            elif status in {"new_oa", "new_stub"} and item.get("record"):
+                rec = item["record"]
+                keys = works.record_keys(rec)
+                existing_wid = next((by_key[k] for k in keys if k in by_key), None)
+                if existing_wid is not None:
+                    work = all_works[existing_wid]
+                    wid = existing_wid
+                    _add_alias(work, item.get("key"))
+                else:
+                    citekey = _citekey_for(rec, item.get("key"), taken_citekeys)
+                    taken_citekeys |= {citekey, citekey.lower()}
+                    work = works.new_stub(rec, item.get("source_url"), citekey)
+                    wid = work["id"]
+                    all_works[wid] = work
+                    for k in keys:
+                        by_key.setdefault(k, wid)
+                    dirty.add(wid)
                 for c in cols:
                     _add_col_in_memory(work, c)
                 if queue:
                     reading.set_queued(work, True, for_collection=base_col)
                     dirty.add(wid)
+                created.append({"work_id": wid, "citekey": work["citekey"], "title": item.get("title")})
                 if item.get("found"):
                     pdf_targets.append({"work_id": wid, "paths": item["found"]})
-            tagged.append(wid)
-        elif status in {"new_oa", "new_stub"} and item.get("record"):
-            rec = item["record"]
-            keys = works.record_keys(rec)
-            existing_wid = next((by_key[k] for k in keys if k in by_key), None)
-            if existing_wid is not None:
-                work = all_works[existing_wid]
-                wid = existing_wid
-                _add_alias(work, item.get("key"))
-            else:
-                citekey = _citekey_for(rec, item.get("key"), taken_citekeys)
-                taken_citekeys |= {citekey, citekey.lower()}
-                work = works.new_stub(rec, item.get("source_url"), citekey)
-                wid = work["id"]
-                all_works[wid] = work
-                for k in keys:
-                    by_key.setdefault(k, wid)
-                dirty.add(wid)
-            for c in cols:
-                _add_col_in_memory(work, c)
-            if queue:
-                reading.set_queued(work, True, for_collection=base_col)
-                dirty.add(wid)
-            created.append({"work_id": wid, "citekey": work["citekey"], "title": item.get("title")})
-            if item.get("found"):
-                pdf_targets.append({"work_id": wid, "paths": item["found"]})
-            elif item.get("pdf_urls"):
-                download_targets.append({
-                    "work_id": wid,
-                    "citekey": work["citekey"],
-                    "title": item.get("title") or work["citekey"],
-                    "pdf_urls": item["pdf_urls"],
-                    "collections": cols,
-                    "doi": rec.get("doi"),
-                })
+                elif item.get("pdf_urls"):
+                    download_targets.append({
+                        "work_id": wid,
+                        "citekey": work["citekey"],
+                        "title": item.get("title") or work["citekey"],
+                        "pdf_urls": item["pdf_urls"],
+                        "collections": cols,
+                        "doi": rec.get("doi"),
+                    })
 
-    # Write every touched/created work JSON once.
-    wdir = works.works_dir(cfg)
-    for wid in dirty:
-        records.write_json(wdir / f"{wid}.json", all_works[wid])
+        # Write every touched/created work JSON once.
+        wdir = works.works_dir(cfg)
+        for wid in dirty:
+            records.write_json(wdir / f"{wid}.json", all_works[wid])
 
-    # Update collections.json timestamps once for all target collections.
-    if used_cols:
-        registry = collection.load(cfg)
-        if base_col:                     # the list's headings, in its order
-            parts: dict[str, dict] = {}
-            for item in items:
-                if (topic := item.get("topic")) and f"{base_col}/{topic}" in used_cols:
-                    parts.setdefault(topic, {"name": topic, "label": item.get("topic_label") or topic,
-                                             "number": item.get("topic_number")})
-            collection.place_parts(registry, base_col, list(parts.values()))
-        for col_name in used_cols:
-            collection._touch(registry, col_name)
-        collection.save(cfg, registry)
+        # Update collections.json timestamps once for all target collections.
+        if used_cols:
+            with collection._turn, records.turn(collection.registry_path(cfg).parent):
+                registry = collection.load(cfg)
+                if base_col:                     # the list's headings, in its order
+                    parts: dict[str, dict] = {}
+                    for item in items:
+                        if (topic := item.get("topic")) and f"{base_col}/{topic}" in used_cols:
+                            parts.setdefault(topic, {"name": topic, "label": item.get("topic_label") or topic,
+                                                     "number": item.get("topic_number")})
+                    collection.place_parts(registry, base_col, list(parts.values()))
+                for col_name in used_cols:
+                    collection._touch(registry, col_name)
+                collection.save(cfg, registry)
 
-        # If any target collection is shared, copy existing PDFs once and scan once.
-        shared_map = shared.folders(cfg)
-        copied_any = False
-        if any(c in shared_map for c in used_cols):
-            from . import ingest, scan as scanner
-            with ingest.exclusive(cfg):
+            # If any target collection is shared, copy existing PDFs once and scan once.
+            shared_map = shared.folders(cfg)
+            copied_any = False
+            if any(c in shared_map for c in used_cols):
                 for col_name, wids in used_cols.items():
                     if col_name in shared_map:
                         res = shared.copy_in(cfg, conn, list(dict.fromkeys(wids)), col_name)
@@ -837,12 +861,12 @@ def commit(cfg: Config, conn: sqlite3.Connection, items: list[dict], *,
                             copied_any = True
                 if copied_any:
                     scanner.scan(cfg, conn)
-        if not copied_any:
+            if not copied_any:
+                index.refresh_derived(cfg, conn)
+                conn.commit()
+        else:
             index.refresh_derived(cfg, conn)
             conn.commit()
-    else:
-        index.refresh_derived(cfg, conn)
-        conn.commit()
 
     return {
         "tagged": len(tagged),

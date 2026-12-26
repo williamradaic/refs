@@ -29,6 +29,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import threading
 import unicodedata
 from collections import Counter
 from contextlib import contextmanager
@@ -36,8 +37,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator
+from urllib.parse import quote
 
-from . import config, library, naming, pdf, pdfmarks, reading, records, rename
+from . import bib, config, folderimport, library, naming, pdf, pdfmarks, records, rename
 from .config import Config
 
 # Zotero item type -> the registry vocabulary used elsewhere, and our "kind".
@@ -60,11 +62,31 @@ def snapshot(zotero_dir: Path) -> Iterator[sqlite3.Connection]:
     """Open a private copy of zotero.sqlite, so Zotero itself is never touched."""
     with tempfile.TemporaryDirectory(prefix="refs-zotero-") as tmp:
         folder = Path(tmp)
-        for name in ("zotero.sqlite", "zotero.sqlite-wal", "zotero.sqlite-shm"):
-            src = zotero_dir / name
-            if src.exists():
-                shutil.copy2(src, folder / name)
-        conn = sqlite3.connect(folder / "zotero.sqlite")
+        dst = folder / "zotero.sqlite"
+        src_db = zotero_dir / "zotero.sqlite"
+        copied = False
+        try:
+            uri = f"file:{quote(str(src_db.resolve()), safe='/')}?mode=ro"
+            src_conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+            try:
+                dst_conn = sqlite3.connect(dst)
+                try:
+                    src_conn.backup(dst_conn)
+                    copied = True
+                finally:
+                    dst_conn.close()
+            finally:
+                src_conn.close()
+        except sqlite3.Error:
+            dst.unlink(missing_ok=True)
+        if not copied:
+            # Fallback: copy the main DB and -wal without -shm so SQLite cleanly
+            # recovers WAL frames instead of reading a torn -shm index.
+            for name in ("zotero.sqlite", "zotero.sqlite-wal"):
+                src = zotero_dir / name
+                if src.exists():
+                    shutil.copy2(src, folder / name)
+        conn = sqlite3.connect(dst)
         conn.row_factory = sqlite3.Row
         try:
             yield conn
@@ -241,7 +263,7 @@ def to_record(item: dict) -> dict:
     year = _YEAR_RE.search(fields.get("date", ""))
     venue = (fields.get("publicationTitle") or fields.get("bookTitle")
              or fields.get("seriesTitle") or fields.get("institution") or fields.get("repository"))
-    doi = (fields.get("DOI") or "").lower().removeprefix("https://doi.org/") or None
+    doi = bib.clean_doi(fields.get("DOI") or "") or None
     return {
         "title": fields.get("title") or "", "authors": item["authors"] or item["editors"],
         "year": int(year.group(1)) if year else None, "venue": venue, "type": record_type,
@@ -257,9 +279,31 @@ def _on_disk(zotero_dir: Path, attachment: dict, base: str | None) -> Path | Non
     """Where an attachment's file should be, if its path means anything here."""
     path = attachment["path"]
     if not attachment["linked"]:
-        return zotero_dir / "storage" / attachment["key"] / path.removeprefix("storage:")
+        key = attachment.get("key") or ""
+        rel = path.removeprefix("storage:")
+        if not key or "/" in key or "\\" in key or Path(rel).is_absolute():
+            return None
+        try:
+            storage_root = (zotero_dir / "storage").resolve()
+            key_root = (storage_root / key).resolve()
+            if not key_root.is_relative_to(storage_root) or key_root == storage_root:
+                return None
+            candidate = (key_root / rel).resolve()
+        except (OSError, ValueError):
+            return None
+        return candidate if candidate.is_relative_to(key_root) else None
     if path.startswith("attachments:"):             # relative to Zotero's base folder
-        return Path(base) / path.removeprefix("attachments:") if base else None
+        if not base:
+            return None
+        rel = path.removeprefix("attachments:")
+        if Path(rel).is_absolute():
+            return None
+        try:
+            base_root = Path(base).resolve()
+            candidate = (base_root / rel).resolve()
+        except (OSError, ValueError):
+            return None
+        return candidate if candidate.is_relative_to(base_root) else None
     return Path(path) if path.startswith("/") else None
 
 
@@ -406,6 +450,7 @@ def import_library(cfg: Config, conn: sqlite3.Connection, zotero_dir: Path, *, c
     loose: dict[str, str] = state.get("loose") or {}
     target_dir = cfg.absolute(library.folder(cfg))
     target_dir.mkdir(parents=True, exist_ok=True)
+    private = folderimport._private(cfg)
     author = (cfg.annotation_authors or [""])[0]
     count: Counter = Counter()
     made: dict[str, str] = {}               # content in Zotero -> hash of the copy refs made of it
@@ -415,11 +460,22 @@ def import_library(cfg: Config, conn: sqlite3.Connection, zotero_dir: Path, *, c
         marks = attachment["marks"]
         if attachment["key"] in earlier:
             return earlier[attachment["key"]], [], True
-        digest, source, indexed = locate_attachment(cfg, zotero_dir, attachment, known_paths, known_hashes, base)
+        try:
+            digest, source, indexed = locate_attachment(cfg, zotero_dir, attachment, known_paths, known_hashes, base)
+        except OSError:
+            count["missing"] += 1
+            return None, marks, False
         if indexed:
             count["linked"] += 1
             return digest, marks, False
         if source is None:
+            count["missing"] += 1
+            return None, marks, False
+        try:
+            if folderimport._inside(str(source.resolve()), private):
+                count["missing"] += 1
+                return None, marks, False
+        except OSError:
             count["missing"] += 1
             return None, marks, False
         if not copy_pdfs:
@@ -428,7 +484,7 @@ def import_library(cfg: Config, conn: sqlite3.Connection, zotero_dir: Path, *, c
         if digest in made:                              # the same PDF under two references
             return made[digest], marks, True
         final = rename.disambiguate_dir(name or unicodedata.normalize("NFC", source.name), target_dir, is_wp)
-        temporary = target_dir / f".{final}.refs-tmp"
+        temporary = target_dir / f".{final}.{os.getpid()}.{threading.get_ident()}.refs-tmp"
         try:
             shutil.copy2(source, temporary)
             modified = source.stat().st_mtime
@@ -437,6 +493,9 @@ def import_library(cfg: Config, conn: sqlite3.Connection, zotero_dir: Path, *, c
                 os.utime(temporary, (modified, modified))
             made[digest] = _hash(temporary)
             temporary.replace(target_dir / final)
+        except OSError:
+            count["missing"] += 1
+            return None, marks, False
         finally:
             temporary.unlink(missing_ok=True)
         count["copied"] += 1

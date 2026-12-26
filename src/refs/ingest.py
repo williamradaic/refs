@@ -331,11 +331,13 @@ def look_up_again(cfg: Config, conn: sqlite3.Connection) -> int:
         return 0
     from . import pipeline, resolve
 
+    host_of = {"openalex": resolve.OPENALEX, "crossref": "api.crossref.org", "arxiv": "export.arxiv.org"}
     where = dict(conn.execute("SELECT hash, MIN(path) FROM paths GROUP BY hash").fetchall())
     settled = unsettled = 0
     for file_hash, read in waiting.items():
-        if resolve.blocked_for(resolve.OPENALEX):
-            break
+        pending_hosts = [host_of.get(str(p).lower(), str(p)) for p in (read.get("pending") or ())]
+        if pending_hosts and all(resolve.blocked_for(h) for h in pending_hosts):
+            continue
         rel = where.get(file_hash)
         if rel is None or pipeline.by_identifier(read) or cfg.is_confidential(rel):
             continue
@@ -413,6 +415,23 @@ def reread(cfg: Config, conn: sqlite3.Connection,
     live_hashes = {row[0] for row in conn.execute("SELECT DISTINCT hash FROM paths")}
     done, failed = [], []
 
+    def _update_work(work_id: str | None, file_hash: str) -> None:
+        if not work_id:
+            return
+        work = works.load_one(cfg, work_id)
+        if work is None:
+            return
+        # Attach the freshly read hash and drop superseded hashes no longer on disk
+        # so works.sync() rebuilds metadata from this fresh read record.
+        kept = [h for h in work.get("files") or [] if h == file_hash or h in live_hashes]
+        if file_hash not in kept:
+            kept.append(file_hash)
+        work["files"] = kept
+        if clear_overrides:
+            for k in ("overrides", "override_source", "confirmed"):
+                work["user"].pop(k, None)
+        records.write_json(works.works_dir(cfg) / f"{work_id}.json", work)
+
     for idx, (work_id, rel, file_hash) in enumerate(targets, 1):
         if progress is not None:
             progress(idx, len(targets), PurePosixPath(rel).name)
@@ -439,6 +458,7 @@ def reread(cfg: Config, conn: sqlite3.Connection,
             if item.read is None:
                 failed.append((rel, item.skipped))
             else:
+                _update_work(work_id, file_hash)
                 done.append((rel, item.read["status"], item.issues))
             continue
         if not confidential and (why := llm.not_ready(api, providers.of(cfg))):
@@ -453,19 +473,7 @@ def reread(cfg: Config, conn: sqlite3.Connection,
         if cost:
             budget.record(conn, cost)
 
-        if work_id:
-            work = works.load_one(cfg, work_id)
-            if work is not None:
-                # Attach the freshly read hash and drop superseded hashes no longer on disk
-                # so works.sync() rebuilds metadata from this fresh read record.
-                kept = [h for h in work.get("files") or [] if h == file_hash or h in live_hashes]
-                if file_hash not in kept:
-                    kept.append(file_hash)
-                work["files"] = kept
-                if clear_overrides:
-                    for k in ("overrides", "override_source", "confirmed"):
-                        work["user"].pop(k, None)
-                records.write_json(works.works_dir(cfg) / f"{work_id}.json", work)
+        _update_work(work_id, file_hash)
         done.append((rel, read["status"], read.get("issues") or []))
 
     if done:

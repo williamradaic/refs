@@ -147,10 +147,22 @@ def unit_texts(
     hl_text: dict[str, str] | None = None,
 ) -> dict[str, list[str]]:
     """The texts to embed for every item in the index, part 0 first."""
+    from . import library, works
+
     if note_text is None:
         note_text = notes.bodies(cfg)
     if hl_text is None:
         hl_text = highlights.all_text_by_hash(conn)
+
+    kept_by_work: dict[str, str] = {}
+    for wid, work in works.load_all_readonly(cfg).items():
+        if text := highlights.kept_text(work):
+            kept_by_work[wid] = text
+
+    lib_prefix = library.folder(cfg) + "/"
+    lib_hashes = {
+        r[0] for r in conn.execute("SELECT DISTINCT hash FROM paths WHERE path LIKE ?", (lib_prefix + "%",))
+    }
 
     # Your highlights in a paper's appendices count for the paper.
     extras: dict[str, list[str]] = {}
@@ -159,14 +171,20 @@ def unit_texts(
         if hl := hl_text.get(row["hash"]):
             extras.setdefault(row["work_id"], []).append(hl)
 
-    texts: dict[str, list[str]] = {}
+    unit_rows: dict[str, sqlite3.Row] = {}
+    unit_hl_hashes: dict[str, list[str]] = {}
     for row in conn.execute(
         "SELECT hash, work_id, citekey, g_title, g_authors, venue, g_year, tags, description "
         "FROM files WHERE appendix IS NULL AND (hash IN (SELECT hash FROM paths) OR hash LIKE 'work:%') ORDER BY hash"
     ):
         unit = unit_of(row)
-        if unit in texts:                 # another file of the same work: already done
-            continue
+        if unit not in unit_rows:
+            unit_rows[unit] = row
+        if hl_text.get(row["hash"]):
+            unit_hl_hashes.setdefault(unit, []).append(row["hash"])
+
+    texts: dict[str, list[str]] = {}
+    for unit, row in unit_rows.items():
         authors = json.loads(row["g_authors"] or "[]")
         tags = json.loads(row["tags"] or "[]")
         record = ". ".join(filter(None, [
@@ -177,14 +195,19 @@ def unit_texts(
             row["description"],
         ]))
         parts = [record]
+        title = row["g_title"] or row["citekey"] or ""
         if row["citekey"] and (body := note_text.get(row["citekey"])):
-            title = row["g_title"] or row["citekey"]
             parts += [f"{title}. My notes: {piece}" for piece in _pieces(body)]
-        if hl := hl_text.get(row["hash"]):
-            title = row["g_title"] or row["citekey"] or ""
-            parts += [f"{title}. My highlights: {piece}" for piece in _pieces(hl)[:6]]
+
+        # Aggregate highlights across all non-appendix hashes (library copy first) plus kept Zotero highlights.
+        hl_hashes = sorted(unit_hl_hashes.get(unit, ()), key=lambda h: (h not in lib_hashes, h))
+        hl_chunks = [hl_text[h] for h in hl_hashes if hl_text.get(h)]
+        if kept := kept_by_work.get(unit):
+            hl_chunks.append(kept)
+        combined_hl = "\n".join(dict.fromkeys(hl_chunks))
+        if combined_hl:
+            parts += [f"{title}. My highlights: {piece}" for piece in _pieces(combined_hl)[:6]]
         for hl in extras.get(unit, ()):
-            title = row["g_title"] or row["citekey"] or ""
             parts += [f"{title}. My highlights in its appendix: {piece}" for piece in _pieces(hl)[:3]]
         texts[unit] = parts
     return texts
@@ -209,9 +232,11 @@ def refresh(
     ensure_schema(conn)
     model_name = cfg.embedding_model
     row = conn.execute("SELECT value FROM meta WHERE key='embed_model'").fetchone()
-    if row is None or row["value"] != model_name:
+    model_changed = row is None or row["value"] != model_name
+    if model_changed:
         conn.execute("DELETE FROM vectors")       # another model: its vectors do not compare
         conn.execute("INSERT OR REPLACE INTO meta VALUES ('embed_model', ?)", (model_name,))
+        conn.commit()
 
     wanted = {(unit, part): text
               for unit, parts in unit_texts(cfg, conn, note_text=note_text, hl_text=hl_text).items()
@@ -224,7 +249,10 @@ def refresh(
             if have.get(key) != (digest := _digest(model_name, text))]
     if stale:
         conn.executemany("DELETE FROM vectors WHERE unit=? AND part=?", stale)
+        conn.commit()
 
+    # Load/download the model and compute embeddings outside any SQLite write transaction
+    # so concurrent readers/writers never hit "database is locked".
     if wanted and _override is None and not bert.downloaded(CACHE_DIR, model_name):
         encoder(model_name)                       # downloads it, also when only searches need it
     if todo:
@@ -238,13 +266,15 @@ def refresh(
                 [(unit, part, digest, rows[i].tobytes())
                  for i, ((unit, part), _, digest) in enumerate(batch)],
             )
+            conn.commit()
             if sys.stderr.isatty() and len(todo) > 256:
                 print(f"\r  embedding {min(start + 256, len(todo)):,}/{len(todo):,}",
                       end="" if start + 256 < len(todo) else "\n", file=sys.stderr)
-    if todo or stale:
+    if todo or stale or model_changed:
         # Tells running processes that their copy of the vectors is out of date.
         conn.execute("INSERT OR REPLACE INTO meta VALUES ('vectors_version', ?)",
                      (os.urandom(6).hex(),))
+        conn.commit()
     return len(todo)
 
 

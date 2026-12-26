@@ -60,13 +60,18 @@ def bib_paths(cfg: Config) -> list[Path]:
     from . import collection
 
     found: set[Path] = set()
-    # Also the .bib file of each registered collection (`refs project new --bib`).
-    own = [e["bib_file"] for e in collection.load(cfg).values() if e.get("bib_file")]
-    for pattern in [*cfg.bib_files, *own]:
+    for pattern in cfg.bib_files:
         base = os.path.expanduser(pattern) if pattern.startswith(("~", "/")) \
             else str(cfg.base / pattern)
         for match in glob.glob(base, recursive=True):
             path = Path(match)
+            if path.suffix == ".bib" and path.is_file():
+                found.add(path.resolve())
+    # Also the .bib file of each registered collection (`refs project new --bib`),
+    # treated as literal paths so characters like [, ], *, ? do not break lookup.
+    for entry in collection.load(cfg).values():
+        if bib_file := entry.get("bib_file"):
+            path = Path(os.path.expanduser(bib_file)) if bib_file.startswith(("~", "/")) else cfg.base / bib_file
             if path.suffix == ".bib" and path.is_file():
                 found.add(path.resolve())
     return sorted(found)

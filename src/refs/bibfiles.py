@@ -18,6 +18,7 @@ import plistlib
 import re
 import shutil
 import sqlite3
+import threading
 import unicodedata
 from collections.abc import Callable
 from pathlib import Path
@@ -128,17 +129,25 @@ class Finder:
         self.folder: Path | None = None
         self.by_name: dict[str, list[tuple[list[str], Path]]] = {}
         if folder:
-            self.folder = folderimport._top(cfg, folder, library=True)
+            self.folder = folderimport._top(cfg, folder, library=True).resolve()
             for path, _ in folderimport._pdfs(cfg, self.folder, library=True):
                 tail = _tail(str(path))
                 self.by_name.setdefault(tail[0], []).append((tail, path))
 
     def find(self, named: str) -> Path | None:
         path = Path(named).expanduser() if named.startswith("~") else Path(named)
-        # Mendeley leaves out the first "/".
-        places = [path] if path.is_absolute() else [Path("/") / path]
-        if self.folder and not path.is_absolute():
-            places.insert(0, self.folder / path)
+        if self.folder is not None:
+            places: list[Path] = []
+            candidate = path if path.is_absolute() else self.folder / path
+            try:
+                resolved = candidate.resolve()
+                if resolved.is_relative_to(self.folder):
+                    places.append(resolved)
+            except (OSError, ValueError):
+                pass
+        else:
+            # Mendeley leaves out the first "/".
+            places = [path] if path.is_absolute() else [Path("/") / path]
         for place in places:
             if _usable(place, self.private):
                 return place
@@ -221,7 +230,7 @@ def bring(cfg: Config, conn: sqlite3.Connection, wanted: list[dict],
                 elif file_hash not in owner:
                     name = rename.disambiguate_dir(proper or unicodedata.normalize("NFC", path.name), target_dir,
                                                    meta.get("type") in {"report", "posted-content"})
-                    temporary = target_dir / f".{name}.refs-tmp"
+                    temporary = target_dir / f".{name}.{os.getpid()}.{threading.get_ident()}.refs-tmp"
                     try:
                         shutil.copy2(path, temporary)
                         temporary.replace(target_dir / name)

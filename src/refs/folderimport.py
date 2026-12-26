@@ -56,17 +56,21 @@ def _inside(path: str, folders: list[str]) -> bool:
     return any(path == f or path.startswith(f + os.sep) for f in folders)
 
 
-def _pdfs(cfg: Config, top: Path, *, library: bool = False) -> list[tuple[Path, os.stat_result]]:
+def _pdfs(cfg: Config, top: Path, *, library: bool = False,
+          limit: int | None = None) -> list[tuple[Path, os.stat_result]]:
     """Every PDF under `top`, by folder and name, but for private folders and
     (unless `library`) the library folder. Links are not followed."""
     skipped = _private(cfg) if library else [*_private(cfg), str(cfg.absolute(cfg.library).resolve())]
     out, stack = [], [str(top)]
     while stack:
+        if limit is not None and len(out) >= limit:
+            break
         folder = stack.pop()
         try:
-            entries = list(os.scandir(folder))
+            entries = sorted(os.scandir(folder), key=lambda e: e.name)
         except OSError:
             continue                                    # not readable: the rest still counts
+        subdirs: list[str] = []
         for entry in entries:
             try:
                 st = entry.stat(follow_symlinks=False)
@@ -75,10 +79,14 @@ def _pdfs(cfg: Config, top: Path, *, library: bool = False) -> list[tuple[Path, 
             if stat.S_ISDIR(st.st_mode):
                 if entry.name.lower() not in cfg.ignore_dirs and not entry.name.startswith(".") \
                         and not _inside(entry.path, skipped):
-                    stack.append(entry.path)
+                    subdirs.append(entry.path)
             elif stat.S_ISREG(st.st_mode) and entry.name.lower().endswith(".pdf") \
                     and not entry.name.startswith("._") and not _inside(entry.path, skipped):
                 out.append((Path(entry.path), st))
+                if limit is not None and len(out) >= limit:
+                    break
+        if subdirs and (limit is None or len(out) < limit):
+            stack.extend(reversed(subdirs))
     return sorted(out, key=lambda found: (str(found[0].parent), found[0].name))
 
 
@@ -87,7 +95,7 @@ def listing(cfg: Config, conn: sqlite3.Connection, folder: str, *, seconds: floa
     same file, where it is. A large folder takes several calls: each reads new
     PDFs for a few seconds, and `unseen` says how many are left."""
     top = _top(cfg, folder)
-    found = _pdfs(cfg, top)
+    found = _pdfs(cfg, top, limit=LIMIT + 1)
     until, seen, unseen = time.monotonic() + seconds, [], 0
     for path, st in found[:LIMIT]:
         looked = downloads._seen_get((str(path), st.st_size, st.st_mtime_ns))

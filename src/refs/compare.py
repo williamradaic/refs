@@ -113,10 +113,14 @@ def run(cfg: Config, papers: list[tuple[str, dict]], settings: list[tuple[object
 
 def table(scores: list[Score], papers: int) -> list[str]:
     """The result, one line per setting."""
-    wide = max(len(s.choice.model) for s in scores)
+    if not scores:
+        return []
+    wide = max(len("model"), *(len(s.choice.model) for s in scores))
     lines = [f"  {'model':<{wide}}  effort  read  title  authors  year  summary  $ per 1,000  seconds each"]
     for s in scores:
-        cost = f"{1000 * s.dollars / papers:.2f}" + ("" if s.choice.listed or s.choice.provider.id == "openrouter" else "?")
+        cost_val = (1000 * s.dollars / papers) if papers > 0 else 0.0
+        sec_val = (s.seconds / papers) if papers > 0 else 0.0
+        cost = f"{cost_val:.2f}" + ("" if s.choice.listed or s.choice.provider.id == "openrouter" else "?")
         lines.append(f"  {s.choice.model:<{wide}}  {s.effort:<6}  {s.read:>4}  {s.title:>5}  {s.authors:>7}  {s.year:>4}"
-                     f"  {s.described:>7}  {cost:>11}  {s.seconds / papers:>12.1f}")
+                     f"  {s.described:>7}  {cost:>11}  {sec_val:>12.1f}")
     return lines

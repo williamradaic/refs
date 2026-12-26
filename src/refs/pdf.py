@@ -39,6 +39,7 @@ _KINDS = {1: "Text", 3: "FreeText", 4: "Line", 5: "Square", 6: "Circle", 7: "Pol
 _BREAK = {0xFFFE, 0x02}
 
 Rect = tuple[float, float, float, float]                # left, bottom, right, top
+_MAX_PNG_SIDE = 4096
 
 
 class PdfError(Exception):
@@ -123,8 +124,11 @@ class Document:
                 return ""
             # Twice the characters: those outside the basic plane take two units.
             buffer = (ctypes.c_ushort * (2 * count + 1))()
-            raw.FPDFText_GetText(text_page, 0, count, buffer)
-        text = bytes(buffer).decode("utf-16-le", "replace").split("\0", 1)[0]
+            written = raw.FPDFText_GetText(text_page, 0, count, buffer)
+        n_units = min(len(buffer), max(0, written - 1))
+        if n_units <= 0:
+            return ""
+        text = ctypes.string_at(buffer, n_units * ctypes.sizeof(ctypes.c_ushort)).decode("utf-16-le", "replace")
         return text.replace("\r\n", "\n").replace("\ufffe", "-\n").replace("\x02", "-\n")
 
     def largest(self, number: int, letters: int = 12, within: int = 3000) -> str:
@@ -155,8 +159,11 @@ class Document:
         """A page as a PNG image."""
         raw = _pdfium()
         with self._page(number) as page:
-            width = max(1, round(raw.FPDF_GetPageWidthF(page) * dpi / 72))
-            height = max(1, round(raw.FPDF_GetPageHeightF(page) * dpi / 72))
+            raw_w = max(1.0, raw.FPDF_GetPageWidthF(page) * dpi / 72)
+            raw_h = max(1.0, raw.FPDF_GetPageHeightF(page) * dpi / 72)
+            scale = min(1.0, _MAX_PNG_SIDE / max(raw_w, raw_h))
+            width = max(1, min(_MAX_PNG_SIDE, round(raw_w * scale)))
+            height = max(1, min(_MAX_PNG_SIDE, round(raw_h * scale)))
             bitmap = raw.FPDFBitmap_CreateEx(width, height, raw.FPDFBitmap_BGR, None, 0)
             if not bitmap:
                 raise PdfError(f"page {number + 1} is too large to draw")
@@ -249,11 +256,15 @@ def open(path: Path) -> Iterator[Document]:             # noqa: A001 (read as pd
         if not handle:
             raise PdfError("it needs a password" if raw.FPDF_GetLastError() == raw.FPDF_ERR_PASSWORD
                            else "it is damaged, or not a PDF")
-        doc = Document(handle, Path(path))
+        doc: Document | None = None
         try:
+            doc = Document(handle, Path(path))
             yield doc
         finally:
-            doc._close()
+            if doc is not None:
+                doc._close()
+            else:
+                raw.FPDF_CloseDocument(handle)
 
 
 # --- Details ---------------------------------------------------------------------------------

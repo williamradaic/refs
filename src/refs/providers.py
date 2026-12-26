@@ -276,12 +276,13 @@ class Compatible:
         cached = (counts.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
         # The total also holds thinking that completion_tokens may leave out.
         written = max(counts.get("completion_tokens") or 0, (counts.get("total_tokens") or 0) - prompt)
-        usage = {"input_tokens": prompt - cached, "output_tokens": written,
+        usage = {"input_tokens": max(0, prompt - cached), "output_tokens": written,
                  "cache_read_input_tokens": cached}
         if isinstance(counts.get("cost"), (int, float)):       # OpenRouter says what it charged
             usage["cost"] = float(counts["cost"])
-        choice = (answer.get("choices") or [{}])[0]
-        message = choice.get("message") or {}
+        choices = answer.get("choices")
+        choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+        message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
         stop = choice.get("finish_reason") or "no answer"
         if message.get("refusal") or stop == "content_filter":
             return None, usage, "refusal"
@@ -335,8 +336,9 @@ def _error_in(answer) -> dict | None:
         answer = answer[0] if answer else {}
     if not isinstance(answer, dict):
         return {"message": "an answer of an unknown shape"}
-    choices = answer.get("choices") or [{}]
-    error = answer.get("error") or choices[0].get("error")
+    choices = answer.get("choices")
+    first_choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    error = answer.get("error") or first_choice.get("error")
     if not error:
         return None
     return error if isinstance(error, dict) else {"message": str(error)}
@@ -426,6 +428,8 @@ def close_clients() -> None:
 def problem_with(choice: Choice, key: str) -> str | None:
     """Why this key and model cannot be used, or None if the service accepts
     them. Asks for the model's description, which costs nothing."""
+    from contextlib import nullcontext
+
     provider, key = choice.provider, key.strip()
     if provider.local:
         from . import local
@@ -436,6 +440,9 @@ def problem_with(choice: Choice, key: str) -> str | None:
                 + (f" (it starts with {provider.key_prefix})" if provider.key_prefix else ""))
     unreachable = f"could not reach {provider.company} to check the key; try again"
     no_model = f"{provider.company} has no model called {choice.model}"
+    if (not choice.model or ".." in choice.model or any(c in choice.model for c in "?#")
+            or any(c.isspace() for c in choice.model)):
+        return no_model
     if not provider.url:
         import anthropic
         try:
@@ -454,18 +461,23 @@ def problem_with(choice: Choice, key: str) -> str | None:
     import httpx
     # OpenRouter describes models to anyone, so its key is checked on its own.
     paths = [f"/models/{choice.model}"] if provider.id != "openrouter" else ["/key", f"/model/{choice.model}"]
+    headers = {"Authorization": f"Bearer {key}"}
+    use_client = httpx.get is getattr(httpx._api, "get", None)
+    ctx = httpx.Client(timeout=20, headers=headers) if use_client else nullcontext()
     try:
-        for path in paths:
-            response = httpx.get(provider.url + path, timeout=20, headers={"Authorization": f"Bearer {key}"})
-            said = str((_error_in(_json(response)) or {}).get("message") or "")
-            if _bad_key(response.status_code, said):
-                return f"{provider.company} rejected that key"
-            if response.status_code == 404:
-                return no_model
-            if response.status_code == 403:       # an OpenAI key limited to other things
-                return f"{provider.company} does not let that key use {choice.model}"
-            if not response.is_success and response.status_code != 429:
-                return f"{provider.company} could not check the key (it answered {response.status_code})"
+        with ctx as http_client:
+            for path in paths:
+                response = (http_client.get(provider.url + path) if http_client is not None
+                            else httpx.get(provider.url + path, timeout=20, headers=headers))
+                said = str((_error_in(_json(response)) or {}).get("message") or "")
+                if _bad_key(response.status_code, said):
+                    return f"{provider.company} rejected that key"
+                if response.status_code == 404:
+                    return no_model
+                if response.status_code == 403:       # an OpenAI key limited to other things
+                    return f"{provider.company} does not let that key use {choice.model}"
+                if not response.is_success and response.status_code != 429:
+                    return f"{provider.company} could not check the key (it answered {response.status_code})"
     except httpx.HTTPError:
         return unreachable
     return None

@@ -12,7 +12,9 @@ names, shapes and offsets, then the numbers).
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -24,6 +26,8 @@ if TYPE_CHECKING:
 FILES = ("config.json", "tokenizer.json", "model.safetensors")       # the largest last
 URL = "https://huggingface.co/{model}/resolve/main/{file}"
 BATCH = 8               # larger ones were slower: they outgrow the processor's cache
+_MAX_FILE_BYTES = 500 * 1024 * 1024
+_TOKEN_BUDGET = 1024
 
 
 def folder(cache: Path, model: str) -> Path:
@@ -41,19 +45,39 @@ def download(cache: Path, model: str) -> Path:
 
     where = folder(cache, model)
     where.mkdir(parents=True, exist_ok=True)
-    for name in FILES:
-        if (where / name).is_file():
-            continue
-        handle, part = tempfile.mkstemp(dir=where, prefix=f".{name}-")
-        try:
-            with os.fdopen(handle, "wb") as out, httpx.stream(
-                    "GET", URL.format(model=model, file=name), follow_redirects=True, timeout=60) as answer:
-                answer.raise_for_status()
-                for chunk in answer.iter_bytes(1 << 20):
-                    out.write(chunk)
-            os.replace(part, where / name)
-        finally:
-            Path(part).unlink(missing_ok=True)
+    missing = [name for name in FILES if not (where / name).is_file()]
+    if not missing:
+        return where
+
+    # Reuse one httpx.Client in normal operation; honor monkeypatched httpx.stream in tests.
+    use_client = httpx.stream is getattr(httpx._api, "stream", None)
+    ctx = httpx.Client(follow_redirects=True, timeout=60) if use_client else nullcontext()
+    with ctx as client:
+        for name in missing:
+            handle, part = tempfile.mkstemp(dir=where, prefix=f".{name}-")
+            try:
+                url = URL.format(model=model, file=name)
+                req = (client.stream("GET", url) if client is not None
+                       else httpx.stream("GET", url, follow_redirects=True, timeout=60))
+                with os.fdopen(handle, "wb") as out, req as answer:
+                    answer.raise_for_status()
+                    content_length = answer.headers.get("content-length")
+                    if content_length:
+                        try:
+                            if int(content_length) > _MAX_FILE_BYTES:
+                                raise ValueError(f"{name}: exceeds maximum allowed size")
+                        except ValueError as err:
+                            if "maximum allowed size" in str(err):
+                                raise
+                    written = 0
+                    for chunk in answer.iter_bytes(1 << 20):
+                        written += len(chunk)
+                        if written > _MAX_FILE_BYTES:
+                            raise ValueError(f"{name}: exceeds maximum allowed size")
+                        out.write(chunk)
+                os.replace(part, where / name)
+            finally:
+                Path(part).unlink(missing_ok=True)
     return where
 
 
@@ -63,17 +87,51 @@ def read_weights(path: Path) -> dict[str, "np.ndarray"]:
 
     kinds = {"F64": "<f8", "F32": "<f4", "F16": "<f2"}
     data = np.memmap(path, dtype=np.uint8, mode="r")
-    size = int.from_bytes(data[:8].tobytes(), "little")
-    table = json.loads(data[8:8 + size].tobytes())
-    arrays = {}
-    for name, about in table.items():
-        if name == "__metadata__" or about["dtype"] not in kinds:      # e.g. position ids, whole numbers
-            continue
-        start, end = about["data_offsets"]
-        raw = data[8 + size + start:8 + size + end].tobytes()
-        arrays[name.removeprefix("bert.")] = (
-            np.frombuffer(raw, dtype=kinds[about["dtype"]]).reshape(about["shape"]).astype(np.float32))
-    return arrays
+    try:
+        file_size = int(data.size)
+        if file_size < 8:
+            raise ValueError(f"{path.name}: invalid safetensors file (too short)")
+        size = int.from_bytes(data[:8].tobytes(), "little")
+        data_start = 8 + size
+        if size <= 0 or data_start > file_size:
+            raise ValueError(f"{path.name}: invalid safetensors header size")
+        table = json.loads(data[8:data_start].tobytes())
+        if not isinstance(table, dict):
+            raise ValueError(f"{path.name}: invalid safetensors header")
+        data_len = file_size - data_start
+        mv = memoryview(data)
+        try:
+            arrays = {}
+            for name, about in table.items():
+                if name == "__metadata__":
+                    continue
+                if not isinstance(about, dict):
+                    raise ValueError(f"{path.name}: malformed tensor metadata for {name}")
+                dtype_name = about.get("dtype")
+                if dtype_name not in kinds:      # e.g. position ids, whole numbers
+                    continue
+                offsets = about.get("data_offsets")
+                shape = about.get("shape")
+                if (not isinstance(offsets, list) or len(offsets) != 2
+                        or not all(isinstance(v, int) for v in offsets)
+                        or not isinstance(shape, list) or not all(isinstance(d, int) and d >= 0 for d in shape)):
+                    raise ValueError(f"{path.name}: malformed offsets/shape for {name}")
+                start, end = offsets
+                if start < 0 or end < start or end > data_len:
+                    raise ValueError(f"{path.name}: tensor offsets out of bounds for {name}")
+                dt = np.dtype(kinds[dtype_name])
+                if math.prod(shape) * dt.itemsize != end - start:
+                    raise ValueError(f"{path.name}: tensor byte size mismatch for {name}")
+                view = np.frombuffer(mv[data_start + start:data_start + end], dtype=dt).reshape(shape)
+                arrays[name.removeprefix("bert.")] = view.astype(np.float32, copy=True)
+            return arrays
+        finally:
+            mv.release()
+    finally:
+        mm = getattr(data, "_mmap", None)
+        del data
+        if mm is not None:
+            mm.close()
 
 
 def _gelu(x: "np.ndarray") -> "np.ndarray":
@@ -139,22 +197,31 @@ class Bert:
 
         x = x - x.mean(axis=-1, keepdims=True)
         x /= np.sqrt((x * x).mean(axis=-1, keepdims=True) + np.float32(self.eps))
-        return x * pair[0] + pair[1]
+        x *= pair[0]
+        x += pair[1]
+        return x
 
     def run(self, ids: "np.ndarray", mask: "np.ndarray") -> "np.ndarray":
         """The last layer, for token ids and a mask (1 = a token, 0 = padding), both texts × length."""
         import numpy as np
 
         texts, length = ids.shape
-        x = self._norm(self.words[ids] + self.places[:length], self.first_norm)
+        x = self.words[ids]
+        x += self.places[:length]
+        x = self._norm(x, self.first_norm)
         size = x.shape[-1] // self.heads
         hide = np.where(mask[:, None, None, :] == 1, np.float32(0), np.float32(-1e9))
 
         def split(y: "np.ndarray") -> "np.ndarray":
             return y.reshape(texts, length, self.heads, size).transpose(0, 2, 1, 3)
 
+        def linear(a: "np.ndarray", w: "np.ndarray", b: "np.ndarray") -> "np.ndarray":
+            y = a @ w
+            y += b
+            return y
+
         for query, key, value, mix, norm1, widen, narrow, norm2 in self.layers:
-            q, k, v = (split(x @ w + b) for w, b in (query, key, value))
+            q, k, v = (split(linear(x, w, b)) for w, b in (query, key, value))
             scores = q @ k.transpose(0, 1, 3, 2)
             scores *= np.float32(size ** -0.5)
             scores += hide
@@ -162,20 +229,33 @@ class Bert:
             np.exp(scores, out=scores)
             scores /= scores.sum(axis=-1, keepdims=True)
             seen = (scores @ v).transpose(0, 2, 1, 3).reshape(texts, length, -1)
-            x = self._norm(x + seen @ mix[0] + mix[1], norm1)
-            x = self._norm(x + _gelu(x @ widen[0] + widen[1]) @ narrow[0] + narrow[1], norm2)
+            mixed = linear(seen, mix[0], mix[1])
+            mixed += x
+            x = self._norm(mixed, norm1)
+            ff = _gelu(linear(x, widen[0], widen[1])) @ narrow[0]
+            ff += narrow[1]
+            ff += x
+            x = self._norm(ff, norm2)
         return x
 
     def embed(self, texts: list[str]) -> "np.ndarray":
         """The first token's vector, which bge models are trained to make the text's."""
         import numpy as np
 
+        if not texts:
+            return np.zeros((0, self.words.shape[1]), dtype=np.float32)
         tokens = [e.ids for e in self.tokenizer.encode_batch(texts)]
         rows = np.zeros((len(texts), self.words.shape[1]), dtype=np.float32)
         order = sorted(range(len(texts)), key=lambda i: len(tokens[i]))      # like lengths together: less padding
-        for start in range(0, len(order), BATCH):
-            batch = order[start:start + BATCH]
-            longest = len(tokens[batch[-1]])
+        start = 0
+        n = len(order)
+        while start < n:
+            end = min(start + BATCH, n)
+            while end - start > 1 and (end - start) * max(1, len(tokens[order[end - 1]])) > _TOKEN_BUDGET:
+                end -= 1
+            batch = order[start:end]
+            start = end
+            longest = max(1, len(tokens[batch[-1]]))
             ids = np.zeros((len(batch), longest), dtype=np.int64)
             mask = np.zeros_like(ids)
             for row, i in enumerate(batch):

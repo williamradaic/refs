@@ -35,7 +35,7 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import access, library, naming, organize, pdf, reading, rename, storage
+from . import access, library, naming, organize, pdf, rename, storage
 from .config import Config
 
 # How many PDFs the view lists, newest first. Each is read once (about 20 ms)
@@ -146,15 +146,25 @@ def judge(path: Path, *, _is_complete: bool | None = None) -> Verdict:
     try:
         with pdf.open(path) as doc:
             pages = doc.page_count
-            first = extract.clean_text(" ".join(doc.text(i) for i in range(min(3, pages))))
-            # extract.clean_text keeps 10,000 characters; the end needs more.
-            # The reference list can sit before long appendices: read the last eight pages.
-            tail = " ".join(doc.text(i) for i in range(max(3, pages - 8), pages))
-            last = _WS_RE.sub(" ", unicodedata.normalize("NFKC", tail))[-40000:]
+            head_chunks = [doc.text(i) for i in range(min(3, pages))]
+            tail_chunks: list[str] = []
+            for i in range(max(3, pages - 8), pages):
+                try:
+                    tail_chunks.append(doc.text(i))
+                except pdf.PdfError:
+                    continue
             width, height = doc.size(0) if pages else (0, 0)
             landscape = width > height * 1.1
     except Exception as error:                     # damaged or password-protected
         return Verdict("unreadable", f"could not be opened ({type(error).__name__})")
+
+    first = extract.clean_text(" ".join(head_chunks))
+    # extract.clean_text keeps 10,000 characters; the end needs more.
+    # The reference list can sit before long appendices: read the last eight pages.
+    tail = " ".join(tail_chunks)
+    if len(tail) > 160000:
+        tail = tail[-160000:]
+    last = _WS_RE.sub(" ", unicodedata.normalize("NFKC", tail))[-40000:]
 
     # Signs of a paper's content; at least one is needed to be listed at all,
     # so length and a university's name alone (a form, a letter) are not enough.
