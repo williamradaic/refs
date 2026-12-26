@@ -95,6 +95,8 @@ linked by that commit, and taken out in the next.
 | `suggest.py` | what a search that found nothing probably meant ("mortage" for "mortgage") |
 | `ask.py` | the model ranks a shortlist when local search is unsure |
 | `doctor.py`, `agents.py`, `service.py`, `keys.py` | `refs doctor` and `uninstall`, the agent skill, the login service, the Keychain |
+| `mcp_server.py` | `refs mcp`, the server chat apps start: its tools, and what they must never tell (`Shelf`) |
+| `chatapps.py` | connecting chat apps to it: the extension for Claude, the settings of ChatGPT and Codex |
 | `web/app.py`, `web/static/` | the local server and JSON API; the page (plain HTML, CSS and JavaScript, no build step; see [interface.md](interface.md)); `bookmarklet.html` builds the bookmarklet, `capture.html` is the window it opens |
 | `web/undo.py` | what the page changed about papers, kept in memory so that it can be undone |
 | `cli.py` | the `refs` command |
@@ -155,6 +157,15 @@ appendix has no search row; its file name and your highlights in it are part of
 the paper's. `works.sync` files the ones `appendices.detect` recognises; one that
 is already a work by itself is left there, and the page offers to attach it.
 `user.not_appendices` holds the files you said are not appendices.
+
+### Chat apps
+
+`mcp_server.py` uses the official Python SDK, which speaks both the protocol of
+July 2026 and the older one that most apps still start with. To try the tools
+without a chat app: `npx @modelcontextprotocol/inspector uv run refs mcp`. Two
+rules for a new tool: get papers from `Shelf` only, since that is where private
+folders are left out, and do not let it change or fetch anything, since the text
+of a paper can carry instructions to the AI reading it.
 
 ## Where things live
 

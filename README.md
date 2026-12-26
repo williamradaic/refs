@@ -150,6 +150,15 @@ Put words in quotes to find them exactly as they stand (`"selective labels"`). C
 ### Coding agents (Claude Code & Codex)
 Run `refs skill install` to install the bundled agent skill (`src/refs/skill/SKILL.md`). Coding agents learn to search your library first (`refs find --json`), inspect projects and reading status, resolve `\cite{key}` references from `.tex` files, fetch verified BibTeX, queue or save papers, and leave confidential (`never_sent_to_ai`) folders and destructive file actions untouched.
 
+### Chat apps (Claude Desktop & ChatGPT)
+*Settings → Chat apps* connects the desktop app of Claude or ChatGPT to your library, so you can ask it things like "which of my papers use bunching at kinks, and what do they find?". It searches your papers, reads their text page by page, finds where a paper says something, and makes references from the checked records. It only looks: it cannot add, change or delete anything.
+
+- **Claude**: *Add to Claude…* (or `refs mcp claude`) opens Claude, which asks whether to install it.
+- **ChatGPT**, and Codex, which shares its settings: *Connect* (or `refs mcp chatgpt`), then quit it and open it again.
+- **Any other app** that runs local [MCP](https://modelcontextprotocol.io) servers: *Copy the settings* (or `refs mcp config`).
+
+What the chat app looks up goes to its company as part of your chat, the text of papers included. A paper with a PDF in a folder marked *never sent to the AI* is left out completely, and your notes and highlights are too unless you allow them there. It works on this Mac, not in claude.ai or chatgpt.com in a browser. The first time, macOS may ask whether the chat app may read the folder your library is in.
+
 ---
 
 ## Record Status Reference
@@ -273,7 +282,8 @@ The AI tags each paper with one or two broad fields and up to two methods, chose
 - **Spend caps & batch approval**: Automatic reading pauses at a monthly cap (**\$10/month** by default); AI search caps at **\$1/month**. Batches of more than 25 new PDFs wait for your confirmation (with an upfront cost estimate) before spending anything.
 
 ### Privacy & safety
-- **Never sent to AI**: Filenames, your notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to the AI*).
+- **Never sent to AI**: Filenames, your notes (unless you let a chat app read them), anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to the AI*).
+- **Chat apps**: only if you connect one, and only what it looks up. See [Chat apps](#chat-apps-claude-desktop--chatgpt).
 - **Registry lookups**: Send the paper's identifiers, or its title with up to three author surnames, the year and the journal, to Crossref, OpenAlex and arXiv. The weekly retraction check sends the DOIs in your library to Crossref. Without an API key, no page text leaves your Mac. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings → Paper sources*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
 - **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1`, answers only programs of your own account on this Mac, cannot be shown inside another website, and uses a per-Mac token for the bookmarklet.
 - **Non-destructive file handling**: `refs` only renames files automatically in your library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero. Undo stops at a step it cannot reverse (you renamed the file since, say) and says so.
@@ -305,6 +315,7 @@ refs doctor                                # check setup, folders, index, key, s
 refs service status                        # background service (install, restart, uninstall)
 refs serve --open                          # run in the foreground instead of background
 refs skill install                         # teach Claude Code & Codex to use refs
+refs mcp claude                            # let Claude Desktop use the library (or: refs mcp chatgpt)
 
 # Searching & browsing
 refs scan                                  # reconcile index with your folders

@@ -74,6 +74,6 @@ def test_the_logo_has_its_files():
 
 
 def test_only_the_page_says_the_new_name():
-    """While the name is being tried, everything technical is still called refs."""
+    """And what a chat app shows (chatapps.py, mcp_server.py). While the name is being tried, everything technical is still called refs."""
     says = {p.name for p in Path(app.__file__).parents[1].rglob("*.py") if re.search(rf"\b(APP|{brand.APP})\b", p.read_text(encoding="utf-8"))}
-    assert says == {"brand.py", "app.py", "settings.py", "watch.py"}
+    assert says == {"brand.py", "app.py", "settings.py", "watch.py", "chatapps.py", "mcp_server.py"}

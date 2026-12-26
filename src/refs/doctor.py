@@ -23,6 +23,7 @@ from . import __version__, config, safety
 OK, WARN, BAD = "✓", "!", "✗"
 OPENALEX_KEY = "the OpenAlex key in the Keychain"
 API_KEY = " API key in the Keychain"
+CHATGPT = "the connection in the settings of ChatGPT and Codex"
 
 
 @dataclass
@@ -237,7 +238,7 @@ def _status(port: int) -> dict | None:
 
 def leftovers(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[tuple[str, Path | None]]:
     """What uninstall removes: (description, path) pairs; path None = not a file."""
-    from . import embed, keys, providers, service
+    from . import chatapps, embed, keys, providers, service
     support = cfg.index_db.parent
     items: list[tuple[str, Path | None]] = [("the login service", service.PLIST)]
     for name in [cfg.index_db.name, cfg.index_db.name + "-wal", cfg.index_db.name + "-shm",
@@ -247,6 +248,9 @@ def leftovers(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[t
     items.append(("caches (search model, registry answers)", embed.CACHE_DIR.parent))
     items.append(("the log", service.LOG))
     items.append(("the daily copies of your records (the records themselves stay in the library)", safety.copies_dir(cfg).parent))
+    items.append(("the extension made for Claude (take it out of Claude in its settings, under Extensions)", chatapps.extension_path(cfg)))
+    if chatapps.chatgpt_status() == "connected":
+        items.append((CHATGPT, None))
     if not keep_settings:
         path = config.config_path()
         items += [("your settings", path), ("the settings backup", path.with_name(path.name + ".bak"))]
@@ -259,11 +263,13 @@ def leftovers(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[t
 
 def uninstall(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[str]:
     """Remove what refs created on this Mac. Returns what was removed."""
-    from . import embed, keys, providers, service
+    from . import chatapps, embed, keys, providers, service
     done = []
     for what, path in leftovers(cfg, keep_settings, keep_key):
         if what == OPENALEX_KEY:
             keys.set_openalex_key(None)
+        elif what == CHATGPT:
+            chatapps.connect_chatgpt(False)
         elif path is None:
             for p in keys.stored_api_keys():
                 if what == f"the {providers.PROVIDERS[p].company}{API_KEY}":

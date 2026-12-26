@@ -51,6 +51,8 @@ dialog.settings-window[open] { flex-direction: row; top: min(0px, max(-8vh, calc
 .set-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .set-edit p { margin: 0; }
 .set-help, .set-help p { color: var(--dim); font-size: 12px; line-height: 16px; text-wrap: pretty; }
+.set-body > .set-lead { margin: 0 0 16px; }
+.set-link { padding: 0; border: 0; background: none; color: var(--fg); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .set-help a { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
 .set-dim { color: var(--dim); }
 .set-bad { color: var(--bad); font-size: 12px; line-height: 16px; }

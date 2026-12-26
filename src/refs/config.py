@@ -111,6 +111,9 @@ DEFAULTS: dict = {
     # description ("IO paper on ice cream"). "auto" = only when the local
     # results look unsure, or when the query starts with "?"; "never" = never.
     "ask": "auto",
+    # May a chat app connected to refs (mcp_server.py) read your notes and highlights?
+    # The text of papers it can always read, but never anything in a `no_llm` folder.
+    "chat_notes": False,
     # Dollars per calendar month that asking may spend (about $0.0005 a question).
     # Once reached, searches stay local until the next month.
     "ask_monthly_cap": 1.0,
@@ -189,6 +192,7 @@ class Config:
     read_effort: str = "low"
     ask_effort: str = "low"
     ask: str = "auto"
+    chat_notes: bool = False
     ask_monthly_cap: float = 1.0
     read_monthly_cap: float = 10.0
     annotation_authors: list[str] = field(default_factory=list)
@@ -403,6 +407,7 @@ def _build(user: dict | None = None) -> Config:
         read_effort=_choice(settings["read_effort"], "read_effort", set(providers.EFFORTS)),
         ask_effort=_choice(settings["ask_effort"], "ask_effort", set(providers.EFFORTS)),
         ask=_choice(settings["ask"], "ask", {"auto", "never"}),
+        chat_notes=_flag(settings["chat_notes"], "chat_notes"),
         ask_monthly_cap=float(settings["ask_monthly_cap"]),
         read_monthly_cap=float(settings["read_monthly_cap"]),
         annotation_authors=[str(name) for name in settings["annotation_authors"]],
