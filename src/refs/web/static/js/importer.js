@@ -8,7 +8,7 @@ import { button, cancelButton, openForm } from "./forms.js";
 import { goTo } from "./go.js";
 import { say } from "./messages.js";
 import { state } from "./state.js";
-import { aiPerPdf } from "./activity.js";
+import { aiFree, aiPerPdf } from "./activity.js";
 import { APP } from "./brand.js";
 import { count, sentence } from "./words.js";
 
@@ -51,7 +51,7 @@ function paste(it) {
         <label class="check"><input type="checkbox" name="pdfs"${list.pdfs ? " checked" : ""}> Get open-access PDFs</label>
         <label class="check"><input type="checkbox" name="queue"${list.queue ? " checked" : ""}> Put them on the queue</label>
         <label class="check"><input type="checkbox" name="free"${list.free ? " checked" : ""}> <span>Read free-form text with the AI
-          <span class="dim">for syllabi, ${aiPerPdf() * 5 < 0.01 ? "under $0.01" : "a few cents"}</span></span></label>
+          <span class="dim">for syllabi, ${aiFree() ? "free" : aiPerPdf() * 5 < 0.01 ? "under $0.01" : "a few cents"}</span></span></label>
       </div>
       <input type="file" accept=".bib,.ris,.txt,.md" hidden>`,
     lead: button("Open a file…", { attrs: "data-file" }),

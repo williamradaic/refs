@@ -58,7 +58,7 @@ SECTIONS = [
     Section("notes", "Library", "Notes and citations", "Reading notes, highlights, and how papers are cited."),
     Section("privacy", "Library", "Privacy", f"What {APP} may read, and what may leave this Mac."),
     Section("ai", "Reading and search", "AI service",
-            "Reads new PDFs and helps with unsure searches, on your own key."),
+            "Reads new PDFs and helps with unsure searches, on your own key or with a model on this Mac."),
     Section("search", "Reading and search", "Search",
             "Search runs on this Mac. The AI steps in only when it is unsure."),
     Section("chat", "Reading and search", "Chat apps",
@@ -131,6 +131,8 @@ FIELDS = [
           help="Papers already read stay as they are."),
     Field("ai_model", "ai", "Model", kind="text",
           help="Another model must accept a JSON schema, and images if you have scanned PDFs."),
+    Field("ai_address", "ai", "Address", kind="text", placeholder="Found by itself",
+          help="Only if the server is not at its usual address, like http://localhost:8080."),
     Field("auto_process", "ai", "Read new PDFs", kind="choice", choices=["all", "library", "none"],
           labels={"all": "All", "library": "Library folder", "none": "Never"},
           help="On their own, as they arrive in any of your folders, or only in the library folder."),
@@ -233,8 +235,11 @@ def spending(cfg: config.Config) -> dict:
 
 
 def api_key_status(cfg: config.Config) -> str:
-    """Of the chosen AI service: "set" (in the Keychain), "environment" or "missing"."""
+    """Of the chosen AI service: "set" (in the Keychain), "environment" or "missing".
+    A model on this Mac: "unneeded", or "missing" until you choose which."""
     from . import keys
+    if cfg.ai_provider == providers.LOCAL and not cfg.ai_model:
+        return "missing"
     return keys.api_key_status(cfg.ai_provider)
 
 
@@ -387,6 +392,12 @@ def normalize(key: str, value, before: config.Config, library: str = ""):
     text = str(value).strip()                    # kind == "text"
     if key == "ai_model" and any(c.isspace() for c in text):
         raise SettingError(key, "a model's name has no spaces, like claude-haiku-5-5")
+    if key == "ai_address":
+        from . import local
+        try:
+            return local.clean_address(text)
+        except ValueError as error:
+            raise SettingError(key, str(error)) from None
     if key == "library_proxy" and text and not text.lower().startswith("https://"):
         raise SettingError(key, "a proxy address starts with https://")
     if key == "contact_email" and text and "@" not in text:

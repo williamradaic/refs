@@ -101,8 +101,30 @@ export function saveText(text, filename, type, count) {
   say(`Saved ${filename}, with ${count === 1 ? "1 paper" : `${count} papers`}.`, 6000);
 }
 
+// The models on this Mac, as the server at `address` ("": wherever one is found) lists them (local.py).
+export const localModels = (address = "") => post("/api/settings/local", { address })
+  .catch(() => ({ error: `${APP} is not answering.` }));
+
+// What the line about them says, and whether there is one to choose.
+export function localState(found) {
+  if (!found) return { text: "Looking for models on this Mac…" };
+  const said = found.error || found.problem;
+  if (said) return { text: `${said[0].toUpperCase()}${said.slice(1)}.`, missing: true };
+  const n = found.models.length, name = `${found.server[0].toUpperCase()}${found.server.slice(1)}`;
+  return n ? { text: `${name} has ${n === 1 ? "one model" : `${n} models`}`, ready: true }
+    : { text: `${name} is running, but has no ${found.cloud ? "model that runs on this Mac" : "model"} yet.`, missing: true };
+}
+
+// The way to get one, while there is none.
+export const localHelp = `Get <a class="link" href="https://lmstudio.ai/download" target="_blank" rel="noreferrer">LM Studio</a>, download a model in it
+  (Qwen3.5 4B is a start), and turn on its server: Developer, then Start server. Its settings can start the server at login. Then look again.
+  <a class="link" href="https://ollama.com/download" target="_blank" rel="noreferrer">Ollama</a> works too, and needs nothing turned on.`;
+export const modelOptions = (models, chosen) => models.map((m) =>
+  `<option value="${esc(m.name)}"${m.name === chosen ? " selected" : ""}>${esc(m.name)}${m.vision === false ? " (no scanned PDFs)" : ""}</option>`).join("");
+
 // What to know about an AI service before sending it your papers.
 export const aiNote = (provider) => ({
   google: `<p class="where">On Google's free tier, Google may use what it is sent to improve its products. With billing on, it does not.</p>`,
+  local: `<p class="where">What ${APP} asks it stays on this Mac, and is free. It is slower than a service, and small models make more mistakes.</p>`,
   openrouter: `<p class="where">${APP} asks OpenRouter to use only hosts that do not keep what they are sent.</p>`,
 }[provider] ?? "");

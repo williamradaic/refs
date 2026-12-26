@@ -685,7 +685,9 @@ def cmd_process(args: argparse.Namespace) -> int:
         # A large run says what it costs first (budget.py); --yes skips the question.
         from . import budget
         if len(todo) > budget.BULK and not args.yes and not args.relookup:
-            question = f"Reading {len(todo):,} PDFs costs about ${budget.estimate(cfg, len(todo)):.2f}. Go ahead? [y/N] "
+            costs = "is free, and can keep this Mac busy for hours" if cfg.ai_provider == providers.LOCAL \
+                else f"costs about ${budget.estimate(cfg, len(todo)):.2f}"
+            question = f"Reading {len(todo):,} PDFs {costs}. Go ahead? [y/N] "
             if not sys.stdin.isatty():
                 print(f"{question.split(' Go')[0]} Run again with --yes to go ahead.", file=sys.stderr)
                 return 1
@@ -694,6 +696,9 @@ def cmd_process(args: argparse.Namespace) -> int:
                 return 1
 
         api = llm.client(cfg)
+        if problem := llm.not_ready(api, providers.of(cfg)):
+            print(f"refs: {problem}. Nothing was read.", file=sys.stderr)
+            return 1
         topics = pipeline.known_topics(cfg)
         totals = {"input_tokens": 0, "output_tokens": 0}
         dollars = 0.0
@@ -744,6 +749,21 @@ def _process_free(cfg, conn, files: list[dict]) -> int:
     return 0
 
 
+def _which_local(cfg: config.Config, ask) -> str:
+    """`refs init`: which of the models on this Mac to use, or "" when there is none."""
+    from . import local
+    found = local.offered(cfg.ai_address)
+    names = [m["name"] for m in found["models"]]
+    if not names:
+        print(f"  {(why := found['problem'] or found['server'] + ' has no model yet')[0].upper()}{why[1:]}. "
+              "Choose a model later on the settings page, under AI service.")
+        return ""
+    for m in found["models"]:
+        print(f"  {m['name']}" + ("" if m["vision"] is not False else " (cannot read scanned PDFs)"))
+    wanted = ask(f"Which model in {found['server']}?", names[0])
+    return wanted if wanted in names else names[0]
+
+
 def cmd_compare(args: argparse.Namespace) -> int:
     """Read some of your papers at several effort levels (or with other models)
     and score each against the registries' records. The library is not changed."""
@@ -758,11 +778,18 @@ def cmd_compare(args: argparse.Namespace) -> int:
             if service not in providers.PROVIDERS:
                 print(f"refs: {name!r} does not start with a service: {', '.join(providers.PROVIDERS)}.", file=sys.stderr)
                 return 2
-            choices.append(providers.Choice(providers.PROVIDERS[service], model or providers.PROVIDERS[service].model))
+            chosen = providers.of(dataclasses.replace(cfg, ai_provider=service, ai_model=model))
+            if not chosen.model:
+                print("refs: say which model, like local:qwen3.5:4b.", file=sys.stderr)
+                return 2
+            choices.append(chosen)
     todo = []
     for choice in choices:
-        key = keys.get_api_key(choice.provider.id)
-        if not key:
+        key = "" if choice.provider.local else keys.get_api_key(choice.provider.id)
+        if choice.provider.local and (problem := providers.problem_with(choice, "")):
+            print(f"refs: {problem}.", file=sys.stderr)
+            return 1
+        if key is None:
             print(f"refs: no {choice.provider.company} API key (`refs setup-key --provider {choice.provider.id}`).",
                   file=sys.stderr)
             return 1
@@ -774,7 +801,8 @@ def cmd_compare(args: argparse.Namespace) -> int:
             print("No verified papers to compare with yet.")
             return 1
         cost = len(papers) * sum(choice.per_pdf for _, choice, _ in todo)
-        question = (f"Reading {_plural(len(papers), 'paper')} {len(todo)} times costs about ${max(cost, 0.01):.2f}. "
+        costs = f"costs about ${max(cost, 0.01):.2f}" if cost else "is free, and can keep this Mac busy for a while"
+        question = (f"Reading {_plural(len(papers), 'paper')} {len(todo)} times {costs}. "
                     "Go ahead? [y/N] ")
         if not args.yes:
             if not sys.stdin.isatty():
@@ -1463,18 +1491,22 @@ def cmd_init(args: argparse.Namespace) -> int:
         # 6. The API key and what to read.
         print("\nTo tell what each PDF is, refs sends the text of its first three pages (an image of")
         print("page one for scans) to an AI service, then checks Crossref and OpenAlex. Never file")
-        print("names, notes or private folders. It runs on your own API key for the service.")
+        print("names, notes or private folders. It runs on your own API key for the service, or with a")
+        print("model on this Mac (LM Studio, Ollama), which sends nothing to an AI service and is free.")
         print("Without a key, refs identifies the PDFs that print a DOI, arXiv or NBER number, for free.")
         choice = providers.of(cfg)
         if settings.api_key_status(cfg) == "missing":
             for p in providers.PROVIDERS.values():
                 each = providers.Choice(p, p.model)
-                print(f"  {p.id:<11} {p.label}, about ${each.per_pdf:.4f} a PDF with {p.model}")
+                print(f"  {p.id:<11} {p.label}, " + ("free" if p.local else f"about ${each.per_pdf:.4f} a PDF with {p.model}"))
             wanted = ask("Which service?", choice.provider.id).lower()
             if wanted in providers.PROVIDERS and wanted != choice.provider.id:
                 cfg = dataclasses.replace(cfg, ai_provider=wanted, ai_model="")
                 choice = providers.of(cfg)
-            for _ in range(2):
+            if choice.provider.local:
+                cfg = dataclasses.replace(cfg, ai_model=_which_local(cfg, ask))
+                choice = providers.of(cfg)
+            for _ in range(0 if choice.provider.local else 2):
                 key = getpass.getpass(f"{choice.provider.company} API key (hidden; Enter to skip for now): ").strip()
                 if not key:
                     break
@@ -1494,7 +1526,10 @@ def cmd_init(args: argparse.Namespace) -> int:
             else next((s for s in subjects.SUBJECTS if s.name.lower() == answer.lower()), None)
         n = onboarding.pdfs_in(found["tree"], inside, [os.path.relpath(f, place) for f in exclude]) + (holds["pdfs"] if bring and bring["copy_pdfs"] else 0)
         cost = onboarding.estimate(n, choice.per_pdf)
-        if settings.api_key_status(cfg) == "missing":
+        if choice.provider.local and choice.model:
+            answer = ask(f"Read [a]ll {n:,} PDFs now (free, but it can take hours), only papers you a[d]d "
+                         "from now on, or [n]othing", "d").lower()[:1]
+        elif settings.api_key_status(cfg) == "missing":
             answer = ask(f"Look up [a]ll {n:,} PDFs now (free), only papers you a[d]d from now on, "
                          "or [n]othing", "a").lower()[:1]
         else:
@@ -1508,6 +1543,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     changes = {"library": str(library), "other_folders": others, "exclude_paths": exclude,
                "no_llm": no_llm, "notes_folder": notes_folder, "auto_process": auto,
                "ai_provider": choice.provider.id}
+    if choice.provider.local:
+        changes["ai_model"] = choice.model
     if subject and subject.name != now:
         changes |= {"fields": subject.fields, "methods": subject.methods}
     try:
@@ -1644,6 +1681,9 @@ def cmd_setup_key(args: argparse.Namespace) -> int:
         return 0
     cfg = config.load()
     provider = providers.PROVIDERS[args.provider or cfg.ai_provider]
+    if provider.local:
+        print("A model on this Mac needs no key. Name a service: --provider anthropic, openai, google or openrouter.")
+        return 1
     choice = providers.of(cfg) if provider.id == cfg.ai_provider else providers.Choice(provider, provider.model)
     key = getpass.getpass(f"Paste your {provider.company} API key (it will not be shown): ").strip()
     if problem := providers.problem_with(choice, key):
@@ -1864,7 +1904,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(run=cmd_compare)
 
     p = sub.add_parser("setup-key", help="store the API key of an AI service in the Keychain")
-    p.add_argument("--provider", choices=list(providers.PROVIDERS),
+    p.add_argument("--provider", choices=[p for p in providers.PROVIDERS if p != providers.LOCAL],
                    help="whose key it is; refs then uses that service (default: the one in the settings)")
     p.add_argument("--openalex", action="store_true",
                    help="store an OpenAlex key instead (optional, free: more registry searches a day)")

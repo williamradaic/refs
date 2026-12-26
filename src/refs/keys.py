@@ -54,7 +54,9 @@ def _account(provider: str) -> str:
 
 
 def get_api_key(provider: str = providers.DEFAULT) -> str | None:
-    """The key for one AI service, or None."""
+    """The key for one AI service, or None (a model on this Mac needs none)."""
+    if provider == providers.LOCAL:
+        return None
     if env_key := os.environ.get(providers.PROVIDERS[provider].key_env):
         return env_key
     with _key_lock:
@@ -74,7 +76,10 @@ def set_api_key(key: str, provider: str = providers.DEFAULT) -> None:
 
 
 def api_key_status(provider: str = providers.DEFAULT) -> str:
-    """"set" (in the Keychain), "environment" (ANTHROPIC_API_KEY and so on) or "missing"."""
+    """"set" (in the Keychain), "environment" (ANTHROPIC_API_KEY and so on), "missing",
+    or "unneeded" for a model on this Mac."""
+    if provider == providers.LOCAL:
+        return "unneeded"
     if os.environ.get(providers.PROVIDERS[provider].key_env):
         return "environment"
     return "set" if get_api_key(provider) else "missing"

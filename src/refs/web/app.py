@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import binascii
 import copy
+import dataclasses
 import errno
 import hashlib
 from email.parser import BytesParser
@@ -656,7 +657,7 @@ def create_app(watch: bool = False) -> FastAPI:
                 # Not looked up by their printed identifiers yet (only that is done without a key).
                 "untried": sum(h not in tried for h in left),
                 "key": settings.api_key_status(cfg) != "missing",
-                "dollars": budget.estimate(cfg, len(left)), "watching": watcher is not None}
+                "dollars": budget.estimate(cfg, len(left)), "local": cfg.ai_provider == providers.LOCAL, "watching": watcher is not None}
 
     def inbox_waiting(conn) -> int | None:
         return inbox.waiting(cfg, conn) if shared.folders(cfg) else None
@@ -1871,6 +1872,14 @@ def create_app(watch: bool = False) -> FastAPI:
         service that cannot be asked (no key yet, offline) is no reason not to save."""
         model = str(changes.get("ai_model") or "").strip()
         provider = providers.PROVIDERS.get(changes.get("ai_provider", cfg.ai_provider))
+        if model and provider and provider.local:
+            try:
+                address = settings.normalize("ai_address", changes.get("ai_address", cfg.ai_address), cfg)
+            except settings.SettingError:
+                return None                           # saving says so
+            problem = providers.problem_with(providers.of(
+                dataclasses.replace(cfg, ai_provider=provider.id, ai_model=model, ai_address=address)), "")
+            return problem if problem and ("no model called" in problem or "not on this Mac" in problem) else None
         key = keys.get_api_key(provider.id) if model and provider else None
         if not key or any(c.isspace() for c in model):
             return None
@@ -2017,7 +2026,7 @@ def create_app(watch: bool = False) -> FastAPI:
         """Store an AI service's API key in the Keychain. It is never sent back."""
         guard(x_refs)
         key = key.strip()
-        if provider not in providers.PROVIDERS:
+        if provider not in providers.PROVIDERS or provider == providers.LOCAL:
             return JSONResponse({"error": f"{APP} does not know the service {provider!r}"}, status_code=400)
         spec = providers.PROVIDERS[provider]
         choice = providers.of(cfg) if provider == cfg.ai_provider else providers.Choice(spec, spec.model)
@@ -2027,6 +2036,16 @@ def create_app(watch: bool = False) -> FastAPI:
         if watcher is not None:
             watcher.poke()                            # what waited for a key can be read now
         return {"key": keys.api_key_status(provider)}
+
+    @app.post("/api/settings/local")
+    def local_models(address: str = Body(default="", embed=True), x_refs: str | None = Header(default=None)):
+        """The models on this Mac: which server answers, and what it has."""
+        guard(x_refs)
+        from .. import local
+        try:
+            return local.offered(local.clean_address(address))
+        except ValueError as error:
+            return JSONResponse({"error": str(error), "key": "ai_address"}, status_code=400)
 
     @app.post("/api/settings/openalex-key")
     def save_openalex_key(key: str = Body(embed=True), x_refs: str | None = Header(default=None)):

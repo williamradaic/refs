@@ -128,7 +128,13 @@ def checks(online: bool = True) -> list[Check]:
         choice = providers.of(cfg)
         service_name = choice.provider.company
         state = keys.api_key_status(choice.provider.id)
-        if state == "missing":
+        if choice.provider.local:
+            from . import local
+            problem = local.problem_with(choice) if choice.model else "no model is chosen"
+            out.append(Check(WARN if problem else OK, "AI model", f"on this Mac: {choice.model or 'none'}"
+                             + (f", but {problem}" if problem else ""),
+                             "settings page, under AI service" if problem else ""))
+        elif state == "missing":
             out.append(Check(WARN, "API key", f"none for {service_name}: only PDFs that print a DOI, arXiv or NBER number are identified",
                              "settings page, or `refs setup-key`"))
         else:

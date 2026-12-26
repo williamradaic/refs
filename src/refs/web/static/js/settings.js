@@ -5,7 +5,7 @@
 // list" section) is saved as you click. Everything else is a draft until "Save
 // changes", because it can start a scan, and is checked as a whole.
 
-import { $, aiNote, clock, copyText, esc, get, post, say } from "./api.js";
+import { $, aiNote, clock, copyText, esc, get, localHelp, localModels, localState, modelOptions, post, say } from "./api.js";
 import { APP, HELPER } from "./brand.js";
 import { COLUMNS, layout, showColumn } from "./columns.js";
 import { openDialog } from "./dialog.js";
@@ -33,6 +33,7 @@ const st = {
   section: "look",     // the one shown, remembered while the page is open
   newKey: false,       // replacing an API key that is already stored
   saving: false,
+  local: null,         // the models on this Mac, once asked for (localModels)
 };
 
 const box = () => $("settings");
@@ -67,6 +68,7 @@ export async function openSettings(section = null) {
   const fresh = await get("/api/settings").catch(() => ({ error: `${APP} is not answering.` }));
   if (!dialog.open) return;
   st.data = fresh;
+  st.local = null;
   st.newKey = false;
   if (section && !fresh.error) st.section = field(section)?.section ?? section;
   draw();
@@ -225,8 +227,15 @@ function fieldRow(f) {
   if (f.key === "theme") return row(f.label, palettes(f, now), { ...options, group: true });
   if (f.kind === "flag") return row(f.label, `<label class="set-tick"><input type="checkbox" data-set-flag="${esc(f.key)}"${
     now ? " checked" : ""}>${f.placeholder ? esc(f.placeholder) : `Show ${esc(HELPER.name)}`}</label>`, options);
-  if (f.key === "ai_provider") return row(f.label, popup(f, now, named), { ...options, help: esc(f.help) + aiNote(now) }) + keyRow();
-  if (f.key === "ai_model") return modelRow(f, named, options);
+  if (f.key === "ai_provider") {
+    const elsewhere = now === "local" && st.local?.here === false;
+    return row(f.label, popup(f, now, named), { ...options, help: esc(f.help) + (elsewhere
+      ? `<p class="set-warn">This address is not on this Mac: the text of your papers goes to that computer.</p>` : aiNote(now)) })
+      + (now === "local" ? localRow() : keyRow());
+  }
+  if (f.key === "ai_model") return service().local ? localModelRow(f, named, options) : modelRow(f, named, options);
+  if (f.key === "ai_address") return service().local ? addressRow(f, now, named, options) : "";
+  if (f.key === "read_monthly_cap" && service().local) return "";          // nothing to limit
   if (f.kind === "choice") return SIDE_BY_SIDE.has(f.key)
     ? row(f.label, segments(f, now), { ...options, group: true }) : row(f.label, popup(f, now, named), options);
   if (f.kind === "number") {
@@ -373,6 +382,40 @@ function modelRow(f, named, options) {
     <datalist id="set-models">${ai.models.map((m) => `<option value="${esc(m)}">`).join("")}</datalist>`, { ...options, help: esc(help) });
 }
 
+// --- a model on this Mac ---
+
+function localRow() {
+  if (!st.local) findLocal();
+  const now = localState(st.local);
+  return row("Server", `<div class="set-line">${now.ready ? `<span class="set-ok" aria-hidden="true"></span>` : ""}
+      <span class="set-grow${now.missing ? " set-warn" : ""}" role="status">${esc(now.text)}</span>
+      <button class="btn" data-set="findlocal"${st.local ? "" : " disabled"}>Look again</button></div>`,
+    { key: "ai_server", help: now.missing ? localHelp : "" });
+}
+
+function localModelRow(f, named, options) {
+  const models = st.local?.models ?? [], now = model();
+  const gone = now && !models.some((m) => m.name === now);         // chosen before, not there now
+  const help = "Models that cannot see are marked: they read text, not scanned PDFs. Larger ones read better and take longer.";
+  return row(f.label, `<span class="set-select"><select class="field" data-set-key="ai_model" ${named}>
+      ${now ? "" : `<option value="" selected>${models.length ? "Choose one" : "None yet"}</option>`}
+      ${gone ? `<option value="${esc(now)}" selected>${esc(now)}${st.local ? " (not there now)" : ""}</option>` : ""}${modelOptions(models, now)}</select></span>`,
+    { ...options, help: esc(help) });
+}
+
+const addressRow = (f, now, named, options) => row(f.label, `<input class="field" type="text" data-set-key="ai_address" value="${esc(now)}"
+  placeholder="${esc(f.placeholder)}" spellcheck="false" autocomplete="off" ${named}>`, options);
+
+let asked = 0;                     // only the last answer counts
+async function findLocal() {
+  const turn = ++asked, found = await localModels(value("ai_address"));
+  if (turn !== asked || !st.data?.fields) return;
+  st.local = found;
+  // The first one is as good a start as any, until you choose.
+  if (found.models?.length && value("ai_provider") === "local" && !model()) put("ai_model", found.models[0].name);
+  if ($("set-body") && st.section === "ai") draw();
+}
+
 async function saveKey() {
   const input = $("set-key"), ai = service(), key = input.value.trim();
   if (!key) { input.focus(); return; }
@@ -484,6 +527,7 @@ const ACTIONS = {
   newkey: () => { st.newKey = true; draw(); $("set-key").focus(); },
   oldkey: () => { st.newKey = false; if (st.error?.key === "ai_key") st.error = null; draw(); },
   savekey: saveKey,
+  findlocal: () => { st.local = null; draw(); },
   savealex: () => { const key = $("set-alex").value.trim(); return key ? saveOpenalex(key) : $("set-alex").focus(); },
   dropalex: () => saveOpenalex(""),
   file: () => post("/api/settings/file", {}),
@@ -531,8 +575,11 @@ function onChange(event) {
     draw();
   } else if (d.setKey && el.tagName === "SELECT") {
     if (LIVE.has(d.setKey)) { setPref(d.setKey, el.value); return; }
-    if (d.setKey === "ai_provider") { delete st.draft.ai_model; st.newKey = false; if (st.error?.key === "ai_key") st.error = null; }
+    if (d.setKey === "ai_provider") { delete st.draft.ai_model; st.local = null; st.newKey = false; if (st.error?.key === "ai_key") st.error = null; }
     put(d.setKey, el.value);
+    draw();
+  } else if (d.setKey === "ai_address") {                // typed in full: look there
+    st.local = null;
     draw();
   }
 }

@@ -81,7 +81,8 @@ def run(cfg: Config, papers: list[tuple[str, dict]], settings: list[tuple[object
     for api, choice, effort in settings:
         tell(f"reading {len(opened)} papers with {choice.model}, effort {effort} …")
         score = Score(choice, effort)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
+        # (A model on this Mac takes one at a time, and waiting is not its own time.)
+        with ThreadPoolExecutor(max_workers=1 if choice.provider.local else workers) as pool:
             answers = list(pool.map(lambda p: _one(cfg, api, choice, effort, p[2], topics), opened))
         for (path, raw, _), (reading, usage, seconds, problem) in zip(opened, answers):
             name = path.rsplit("/", 1)[-1]

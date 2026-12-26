@@ -86,13 +86,13 @@ export const askBringMarks = (path) => ask({
   ok: "Bring them in" });
 
 // Reading PDFs again. Resolves to null (no), or { clear }: whether your own edits go.
-export async function askReread({ total, edited = false, skipped = 0, dollars = 0, reader = "the AI" }) {
+export async function askReread({ total, edited = false, skipped = 0, dollars = 0, reader = "the AI", free = false }) {
   if (total === 1) {
     if (!edited) return { clear: false };
     return await ask({ title: "Read this PDF again?", ok: "Read it again",
       body: "You edited this paper's details yourself. They are replaced by what the PDF and the registries say." }) ? { clear: true } : null;
   }
-  const cost = dollars < 0.01 ? "for under $0.01" : `for about $${dollars.toFixed(2)}`;
+  const cost = free ? "for free" : dollars < 0.01 ? "for under $0.01" : `for about $${dollars.toFixed(2)}`;
   return await ask({ title: `Read ${total.toLocaleString("en-US")} PDFs again?`, ok: "Read them",
     body: [`${reader} reads them again, ${cost}. Keys, projects, notes and your own edits stay.`,
       skipped ? `${count(skipped, "selected paper has", "selected papers have")} no PDF and ${skipped === 1 ? "is" : "are"} left out.` : ""] })

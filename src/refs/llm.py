@@ -162,11 +162,22 @@ def client(cfg: "Config"):
     Keychain (or the environment)."""
     from . import keys
 
-    provider = providers.of(cfg).provider
+    choice = providers.of(cfg)
+    provider = choice.provider
+    if provider.local:
+        if not choice.model:
+            raise SystemExit("No model chosen yet. Choose one in the settings, under AI service.")
+        return providers.client(provider, "")
     key = keys.get_api_key(provider.id)
     if not key:
         raise SystemExit(f"No {provider.company} API key found. Run `refs setup-key` first.")
     return providers.client(provider, key)
+
+
+def not_ready(api, choice: providers.Choice) -> str | None:
+    """Why a model on this Mac cannot be asked now (its server is closed, say), or
+    None. A service is always worth a try."""
+    return api.ready(choice.model) if choice.provider.local else None
 
 
 def complete(api, choice: providers.Choice, *, system: list[str], text: str, output: type,

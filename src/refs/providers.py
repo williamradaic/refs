@@ -1,14 +1,16 @@
-"""Whose model reads papers and answers searches: Claude, OpenAI, Gemini or OpenRouter.
+"""Whose model reads papers and answers searches: Claude, OpenAI, Gemini, OpenRouter,
+or one that runs on this Mac (local.py).
 
 You choose one service (`ai_provider`), and optionally a model of it
 (`ai_model`), on the settings page. Everything the model is asked goes through
-llm.complete(), which speaks to a service in one of two ways:
+llm.complete(), which speaks to a service in one of these ways:
 
 * Claude through Anthropic's own SDK. Their OpenAI-compatible address exists,
   but ignores the effort setting and has no prompt caching.
 * The others through the "chat completions" request that OpenAI introduced and
   Google and OpenRouter also accept (`Compatible`, below). OpenRouter in turn
   reaches hundreds of models, open-weights ones among them.
+* A model on this Mac through Ollama's own API or chat completions (local.py).
 
 Prices are list prices, checked in December 2026. They are used to keep the
 monthly limits. OpenRouter reports what each call cost, so its prices only
@@ -22,7 +24,7 @@ import json
 import random
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -30,8 +32,9 @@ if TYPE_CHECKING:
 
     from .config import Config
 
-EFFORTS = ["low", "medium", "high"]          # the levels all four services know
+EFFORTS = ["low", "medium", "high"]          # the levels all services know
 DEFAULT = "anthropic"
+LOCAL = "local"                              # a model on this Mac: no key, no cost
 # One reading, roughly: three pages, the instructions, and an answer with some thinking.
 TYPICAL_READING = {"input_tokens": 5000, "output_tokens": 1000}
 
@@ -67,7 +70,11 @@ class Provider:
     key_prefix: str
     unlisted: Price
     prices: dict[str, Price] = field(default_factory=dict)
-    url: str = ""                 # "" = Anthropic's own SDK
+    url: str = ""                 # "" = Anthropic's own SDK (LOCAL: wherever a server is found)
+
+    @property
+    def local(self) -> bool:
+        return self.id == LOCAL
 
 
 PROVIDERS = {p.id: p for p in [
@@ -111,6 +118,9 @@ PROVIDERS = {p.id: p for p in [
                 "google/gemini-3.5-flash-lite": Price(0.30, 2.50, 0.03),
                 "qwen/qwen3.8-27b": Price(0.06, 2.0, 0.06)},
         url="https://openrouter.ai/api/v1"),
+    # No model unless you choose one: which there are depends on what you installed.
+    Provider(LOCAL, "On this Mac (LM Studio, Ollama)", "a model on this Mac", "the local server", "",
+             "", "", "", unlisted=Price(0.0, 0.0, 0.0)),
 ]}
 
 
@@ -123,7 +133,7 @@ class Choice:
 
     @property
     def listed(self) -> bool:
-        return self.model in self.provider.prices
+        return self.provider.local or self.model in self.provider.prices
 
     @property
     def price(self) -> Price:
@@ -138,12 +148,15 @@ class Choice:
         """What the page needs to name it."""
         p = self.provider
         return {"provider": p.id, "name": p.name, "company": p.company, "model": self.model,
-                "per_pdf": self.per_pdf, "listed": self.listed}
+                "per_pdf": self.per_pdf, "listed": self.listed, "local": p.local}
 
 
 def of(cfg: "Config") -> Choice:
     provider = PROVIDERS[cfg.ai_provider]
-    return Choice(provider, cfg.ai_model or provider.model)
+    model = cfg.ai_model or provider.model
+    if provider.local:                           # it goes by the model's own name
+        provider = replace(provider, name=model or provider.name, url=cfg.ai_address)
+    return Choice(provider, model)
 
 
 class ServiceError(Exception):
@@ -200,6 +213,8 @@ _RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}
 class Compatible:
     """A client for one service that accepts OpenAI's chat completions request."""
 
+    retries = RETRIES
+
     def __init__(self, provider: Provider, key: str, http: "httpx.Client | None" = None) -> None:
         import httpx
         self.provider = provider
@@ -214,16 +229,10 @@ class Compatible:
                  output: type, effort: str, max_tokens: int) -> tuple[object | None, dict, str]:
         """One question. Returns the parsed answer (None if there is no usable
         one), the token usage, and why the model stopped."""
-        content: list[dict] = []
-        if image_png is not None:
-            import base64
-            data = base64.standard_b64encode(image_png).decode("ascii")
-            content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}})
-        content.append({"type": "text", "text": text})
         body = {
             "model": model,
             "messages": [{"role": "system", "content": "\n\n".join(system)},
-                         {"role": "user", "content": content}],
+                         {"role": "user", "content": self._content(text, image_png)}],
             "response_format": {"type": "json_schema", "json_schema": {
                 "name": output.__name__, "strict": True, "schema": strict_schema(output)}},
         }
@@ -252,6 +261,15 @@ class Compatible:
         return self._read(answer, output)
 
     @staticmethod
+    def _content(text: str, image_png: bytes | None) -> list[dict]:
+        content: list[dict] = []
+        if image_png is not None:
+            import base64
+            data = base64.standard_b64encode(image_png).decode("ascii")
+            content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}})
+        return [*content, {"type": "text", "text": text}]
+
+    @staticmethod
     def _read(answer: dict, output: type) -> tuple[object | None, dict, str]:
         counts = answer.get("usage") or {}
         prompt = counts.get("prompt_tokens") or 0
@@ -269,13 +287,14 @@ class Compatible:
             return None, usage, "refusal"
         if stop == "length":
             return None, usage, "max_tokens"
-        parsed = parse_json(message.get("content"), output)
+        # (LM Studio puts the whole answer of some models under their thinking.)
+        parsed = parse_json(message.get("content") or message.get("reasoning_content"), output)
         return parsed, usage, stop if parsed is not None else "an answer of the wrong shape"
 
-    def _post(self, body: dict) -> dict:
+    def _post(self, body: dict, url: str = "") -> dict:
         import httpx
-        url = f"{self.provider.url}/chat/completions"
-        for attempt in range(RETRIES + 1):
+        url = url or f"{self.provider.url}/chat/completions"
+        for attempt in range(self.retries + 1):
             wait = min(30.0, 0.5 * 2 ** attempt) * random.uniform(0.75, 1.0)
             try:
                 response = self._http.post(url, json=body, headers=self._headers)
@@ -296,7 +315,7 @@ class Compatible:
                     wait = max(wait, min(60.0, float(response.headers.get("retry-after", 0))))
                 except ValueError:                # a date: our own wait will do
                     pass
-            if attempt == RETRIES:
+            if attempt == self.retries:
                 raise failure
             time.sleep(wait)
         raise AssertionError("unreachable")
@@ -369,23 +388,26 @@ def _explain(provider: Provider, status: int, error: dict) -> str:
     return f"{provider.company} answered {status}: {said or 'no reason given'}"
 
 
-# --- Clients, one per service and key ----------------------------------------------------
+# --- Clients, one per service, address and key ----------------------------------------------------
 
 _lock = threading.Lock()
-_clients: dict[tuple[str, str], object] = {}
+_clients: dict[tuple[str, str, str], object] = {}
 
 
 def client(provider: Provider, key: str):
     with _lock:
-        api = _clients.get((provider.id, key))
+        api = _clients.get((provider.id, provider.url, key))
         if api is None:
-            if provider.url:
+            if provider.local:
+                from . import local
+                api = local.Client(provider)
+            elif provider.url:
                 api = Compatible(provider, key)
             else:
                 import anthropic
                 # max_retries: the SDK waits and retries on rate limits and server errors.
                 api = anthropic.Anthropic(api_key=key, max_retries=RETRIES)
-            _clients[provider.id, key] = api
+            _clients[provider.id, provider.url, key] = api
         return api
 
 
@@ -405,6 +427,9 @@ def problem_with(choice: Choice, key: str) -> str | None:
     """Why this key and model cannot be used, or None if the service accepts
     them. Asks for the model's description, which costs nothing."""
     provider, key = choice.provider, key.strip()
+    if provider.local:
+        from . import local
+        return local.problem_with(choice)
     if len(key) < 8 or not key.isascii() or any(c.isspace() for c in key) \
             or not key.startswith(provider.key_prefix):
         return (f"that does not look like an API key from {provider.company}"
