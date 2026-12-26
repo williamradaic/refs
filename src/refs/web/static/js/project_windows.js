@@ -109,7 +109,7 @@ export async function openProject({ name = "", edit = false } = {}) {
         if (answer.error || answer.detail) bad(answer.error ?? answer.detail);
         if (answer.path) {
           const input = $f(b.dataset.choose);
-          input.value = answer.path;
+          input.value = answer.short;
           input.dispatchEvent(new Event("input", { bubbles: true }));
         }
       }

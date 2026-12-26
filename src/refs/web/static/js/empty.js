@@ -36,7 +36,7 @@ const VIEWS = {
 };
 
 export function emptyHtml() {
-  const { collection, collectionFilter, context, tag, query, view, asked, dump } = state;
+  const { collection, collectionFilter, context, tag, query, view, asked, library } = state;
   const narrowed = collection || context || tag || view !== "all";
   if (query && state.searchError) {
     return screen({ title: "This search did not work", text: esc(sentence(state.searchError)), buttons: button("clear", "Clear the search") });
@@ -57,7 +57,7 @@ export function emptyHtml() {
   if (view === "all" && !context && !tag) {
     if (watchStatus?.blocked?.length) return "";          // the box above the list says why
     return screen({ drop: true, says: "empty", title: "No papers yet",
-      text: `Drop PDFs here, add one by its link or DOI, or save PDFs into <span class="mono">${esc(dump)}</span>. ${APP} names them and fills in the details.`,
+      text: `Drop PDFs here, add one by its link or DOI, or save PDFs into <span class="mono">${esc(library)}</span>. ${APP} names them and fills in the details.`,
       buttons: button("add", "Add a paper… <kbd>a</kbd>", true) + button("import", "Import a list…") + button("import-folder", "Import a folder…") });
   }
   const [title, text] = (!context && !tag && VIEWS[view]) || ["No papers here", ""];

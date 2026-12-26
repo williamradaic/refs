@@ -5,7 +5,7 @@ from refs.index import guess_kind
 from refs.naming import parse_filename
 
 TERMS = [f"phd/coursework/{term}" for term in ("2025-fall", "2026-spring", "2026-fall")]
-derive = Layout(["phd", *TERMS, "phd/research", "papers-dump"], "papers-dump").derive
+derive = Layout("papers-dump", ["phd", *TERMS, "phd/research"]).derive
 
 
 def kind(rel: str) -> str:

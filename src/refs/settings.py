@@ -7,7 +7,7 @@ place instead of rewriting it), and the previous version is kept next to it as
 config.toml.bak.
 
 Every change is checked before anything is written: each value on its own
-(a watched folder must exist inside the library folder, the notes folder
+(a folder to watch must exist, the notes folder
 must be somewhere that exists), then the whole file, by loading it exactly as refs will.
 
 The lists that keep files away from the app (exclude_paths, no_llm) only ever
@@ -28,7 +28,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import cite, config, notes, providers, subjects
+from . import cite, config, notes, onboarding, providers, subjects
 from .brand import APP
 
 HEADER = """\
@@ -75,7 +75,7 @@ class Field:
     section: str     # a Section's id
     label: str
     help: str
-    kind: str        # library | folders | folder | local | names | globs | rules | notes | text | number | choice | authors | tags | flag
+    kind: str        # library | folders | local | names | globs | rules | notes | text | number | choice | authors | tags | flag
     choices: list[str] = field(default_factory=list)
     labels: dict[str, str] = field(default_factory=dict)   # what the page calls a choice, if not itself
     placeholder: str = ""
@@ -92,12 +92,12 @@ FIELDS = [
     Field("helper", "look", "Helper", kind="flag",
           help="On empty screens, in setup and during long reads. Never while you work."),
 
-    Field("dropbox_root", "folders", "Library folder", kind="library",
-          help=f"The folder {APP} indexes, usually your Dropbox. Every folder below is inside it."),
-    Field("roots", "folders", "Watched folders", kind="folders", placeholder="Add a folder",
-          help="Scanned for PDFs, with everything inside them. Each folder inside one becomes a project."),
-    Field("dump", "folders", "Quick-add folder", kind="folder",
-          help=f"Where added papers go, and the one folder {APP} renames freely. Created if it does not exist."),
+    Field("library", "folders", "Library folder", kind="library", placeholder=f"~/Documents/{config.LIBRARY_NAME}",
+          help=f"Papers you add go here, and {APP} gives the PDFs in it tidy names. Each folder in it is a project. "
+               "If you choose another, the papers in this one stay where they are and in the list."),
+    Field("other_folders", "folders", "Other folders", kind="folders", placeholder="Add a folder",
+          help=f"Optional. If you also keep papers elsewhere on this Mac, {APP} lists them from where they are and never "
+               "renames them on its own. Each folder inside one is a project."),
     Field("downloads_folder", "folders", "Downloads folder", kind="local", placeholder="~/Downloads",
           help="Where your browser saves PDFs. Nothing there is sent anywhere until you take it in. "
                "Empty turns the Downloads view off."),
@@ -117,7 +117,7 @@ FIELDS = [
           help="What the Citation button and c copy. The right-click menu has the others, under Copy as."),
     Field("bib_files", "notes", "Project .bib files", kind="globs", placeholder="Add a path or pattern",
           help=f"{APP} learns the keys your projects use. It only reads these files. ~/research/*/main.bib is a "
-               "pattern on this Mac; a path without ~ or / is inside the library folder."),
+               "pattern on this Mac; a path without ~ or / starts from the folder that holds your library folder."),
 
     Field("exclude_paths", "privacy", "Left out entirely", kind="folders", placeholder="Add a folder",
           help="Never read, indexed or sent anywhere."),
@@ -129,9 +129,9 @@ FIELDS = [
           help="Papers already read stay as they are."),
     Field("ai_model", "ai", "Model", kind="text",
           help="Another model must accept a JSON schema, and images if you have scanned PDFs."),
-    Field("auto_process", "ai", "Read new PDFs", kind="choice", choices=["all", "dump", "none"],
-          labels={"all": "All", "dump": "Quick-add", "none": "Never"},
-          help="On their own, as they arrive in a watched folder, or only in the quick-add folder."),
+    Field("auto_process", "ai", "Read new PDFs", kind="choice", choices=["all", "library", "none"],
+          labels={"all": "All", "library": "Library folder", "none": "Never"},
+          help="On their own, as they arrive in any of your folders, or only in the library folder."),
     Field("read_effort", "ai", "Reading effort", kind="choice", choices=providers.EFFORTS, labels=EFFORT_LABELS,
           help="How hard the model thinks about each PDF. Low is enough for most papers."),
     Field("read_monthly_cap", "ai", "Monthly limit", kind="number",
@@ -177,9 +177,11 @@ def _value(cfg: config.Config, key: str):
     value = getattr(cfg, key)
     if key in config.PROTECTIVE:           # only your additions; the defaults are fixed
         builtin = {str(v).lower() for v in config.DEFAULTS[key]}
-        return [v for v in value if str(v).lower() not in builtin]
-    if key == "dropbox_root":
-        return _home(value)
+        value = [v for v in value if str(v).lower() not in builtin]
+    if BY_KEY[key].kind == "folders":
+        return [_home(cfg.absolute(folder)) for folder in value]
+    if key == "library":
+        return _home(cfg.absolute(value)) if cfg.set_up else ""
     if key in {"notes_folder", "downloads_folder"}:
         return _home(value) if value else ""
     if isinstance(value, frozenset):
@@ -284,46 +286,43 @@ def _strings(key: str, value) -> list[str]:
     return list(dict.fromkeys(v.strip() for v in value))
 
 
-def _inside(key: str, text: str, root: Path) -> str:
-    """A folder as refs stores it: relative to the library folder, NFC, no slashes
-    at the ends. Accepts a full path (what the folder dialog returns) too."""
+def _folder(key: str, text: str, base: Path) -> str:
+    """A folder as config.toml names it: "~/...". One without "~" or "/" in
+    front starts from the base folder (config.py)."""
     text = unicodedata.normalize("NFC", text.strip())
-    if text.startswith(("/", "~")):
-        full = Path(text).expanduser().resolve()
-        try:
-            text = str(full.relative_to(root))
-        except ValueError:
-            raise SettingError(key, f"This folder is not inside the library folder, {_home(root)}. Choose one inside it.") from None
-    text = text.strip("/")
-    if key == "roots" and text == config.WHOLE:
-        return text
-    if text in {"", "."} or ".." in Path(text).parts:
-        raise SettingError(key, f"{text!r} is not a folder inside the library folder")
-    return text
+    if ".." in Path(text).parts:
+        raise SettingError(key, f"Give {text!r} in full, like ~/Dropbox/Research.")
+    return _home((base / Path(text).expanduser()).resolve())
 
 
-def normalize(key: str, value, root: Path):
-    """Check one changed value and put it in the form config.toml stores."""
+def normalize(key: str, value, before: config.Config, library: str = ""):
+    """Check one changed value and put it in the form config.toml stores.
+    `library`: the library folder being saved with it, which may be new."""
     spec = BY_KEY.get(key)
     if spec is None:
         raise SettingError(key, f"{key} cannot be changed here")
     kind = spec.kind
 
     if kind == "library":
-        folder = Path(str(value).strip()).expanduser()
-        if not folder.is_dir():
-            raise SettingError(key, f"there is no folder {value!r}")
-        return _home(folder.resolve())
+        text = str(value).strip()
+        if not text:
+            raise SettingError(key, "Choose a folder.")
+        name = _folder(key, text, before.base)
+        folder = Path(name).expanduser()
+        # refs renames what is in it: never your whole home folder or Dropbox.
+        if folder in onboarding.shared_places():
+            raise SettingError(key, f"{name} holds more than papers. Choose a folder in it, like {name}/{config.LIBRARY_NAME}.")
+        # A new folder goes in one that exists: a longer missing path is a typo.
+        if not folder.is_dir() and (folder.exists() or not folder.parent.is_dir()):
+            raise SettingError(key, f"There is no folder {name}.")
+        return name
 
     if kind == "folders":                        # (save() checks that watched folders exist)
-        folders = [_inside(key, v, root) for v in _strings(key, value) if v]
-        return _without_builtin(key, folders)
-
-    if kind == "folder":
-        return _inside(key, str(value), root)
+        builtin = set(config.DEFAULTS[key]) if key in config.PROTECTIVE else set()
+        return list(dict.fromkeys(_folder(key, v, before.base) for v in _strings(key, value) if v and v not in builtin))
 
     if kind == "globs":
-        return _without_builtin(key, [v for v in _strings(key, value) if v])
+        return [v for v in _strings(key, value) if v]
 
     if kind == "tags":                           # "a, b" typed or pasted is two names
         names = subjects.clean([name for v in _strings(key, value) for name in v.split(",")])
@@ -342,21 +341,22 @@ def normalize(key: str, value, root: Path):
             raise SettingError(key, f"give the notes folder in full, like ~/Documents/{text}")
         folder = Path(text).expanduser().resolve()
         # A new folder goes in one that exists: a longer missing path is a typo.
-        if not folder.is_dir() and not folder.parent.is_dir() and notes.vault_of(folder) is None:
+        if not folder.is_dir() and not folder.parent.is_dir() and notes.vault_of(folder) is None \
+                and _home(folder.parent) != library:
             raise SettingError(key, f"there is no folder {_home(folder.parent)} to make the notes folder in")
         if folder.exists() and not folder.is_dir():
             raise SettingError(key, f"{text} is not a folder")
         return _home(folder)
 
-    if kind == "local":                          # a folder on this Mac, outside the library
+    if kind == "local":                          # a folder on this Mac that refs does not watch
         text = str(value).strip()
         if not text:
             return ""                            # off
         folder = Path(text).expanduser()
         if not folder.is_dir():
             raise SettingError(key, f"{text} is not a folder on this Mac")
-        if folder.resolve().is_relative_to(Path(root).resolve()):
-            raise SettingError(key, "that folder is inside the library; pick one outside it")
+        if before.is_watched(before.relative(folder.resolve())):
+            raise SettingError(key, f"{APP} watches that folder already. Choose another.")
         return _home(folder.resolve())
 
     if kind == "number":
@@ -388,14 +388,6 @@ def normalize(key: str, value, root: Path):
     return text
 
 
-def _without_builtin(key: str, values: list[str]) -> list[str]:
-    """The protective lists store only additions to their defaults."""
-    if key not in config.PROTECTIVE:
-        return values
-    builtin = {str(v).lower() for v in config.DEFAULTS[key]}
-    return [v for v in values if v.lower() not in builtin]
-
-
 # --- Saving -------------------------------------------------------------------------
 
 def _toml(value):
@@ -418,29 +410,17 @@ def save(changes: dict, path: Path | None = None, *, only_unset: bool = False) -
     path = path or config.config_path()
     before = config.load(path)
 
-    # The library folder first: the other folders are checked against it.
-    clean: dict = {}
-    if "dropbox_root" in changes:
-        clean["dropbox_root"] = normalize("dropbox_root", changes["dropbox_root"], before.dropbox_root)
-    root = Path(clean["dropbox_root"]).expanduser() if "dropbox_root" in clean else before.dropbox_root
-    for key, value in changes.items():
-        if key != "dropbox_root":
-            clean[key] = normalize(key, value, root)
+    library = normalize("library", changes["library"], before) if "library" in changes else ""
+    clean = {key: normalize(key, value, before, library) for key, value in changes.items()}
 
     # A model belongs to its service: another service starts with its own default.
     if clean.get("ai_provider", before.ai_provider) != before.ai_provider and "ai_model" not in clean:
         clean["ai_model"] = ""
 
-    # The quick-add folder is always watched: a paper saved there must be found.
-    # (It is created below if new, so it need not exist yet.)
-    roots = clean.get("roots", before.roots)
-    dump = clean.get("dump", before.dump)
-    if roots and not any(r == config.WHOLE or dump == r or dump.startswith(r + "/") for r in roots):
-        clean["roots"] = roots = [*roots, dump]
-    if "roots" in clean or "dropbox_root" in clean:
-        for folder in roots:
-            if folder != dump and not (root / folder).is_dir():
-                raise SettingError("roots", f"there is no folder {folder!r} in the library folder")
+    known = {_home(before.absolute(folder)) for folder in before.other_folders}
+    for folder in clean.get("other_folders", []):
+        if folder not in known and not Path(folder).expanduser().is_dir():     # (one on a disk not connected stays)
+            raise SettingError("other_folders", f"There is no folder {folder}.")
 
     text = path.read_text(encoding="utf-8") if path.is_file() else HEADER
     try:
@@ -451,6 +431,17 @@ def save(changes: dict, path: Path | None = None, *, only_unset: bool = False) -
         clean = {key: value for key, value in clean.items() if key not in document}
         if not clean:
             return before
+    if clean.keys() & {"library", "other_folders"}:
+        # In full, as they are relative to a base folder that may now be another:
+        # what was private must stay private.
+        for key in ("exclude_paths", "no_llm"):
+            if key not in clean and (value := _value(before, key)):
+                clean[key] = value
+        if any(not p.startswith(config.OUTSIDE) for p in before.bib_files):
+            clean.setdefault("bib_files", [p if p.startswith(config.OUTSIDE) else _home(before.base / p) for p in before.bib_files])
+        clean |= _folder_settings(clean, before)
+        for key in (*config.OLD_NAMES, "base_folder", "state_dir"):
+            document.pop(key, None)
     for key, value in clean.items():
         document[key] = _toml(value)
     if "notes_folder" in clean:                  # what older versions had instead
@@ -465,6 +456,11 @@ def save(changes: dict, path: Path | None = None, *, only_unset: bool = False) -
         raise SettingError(None, str(error).removeprefix("config.toml: ")) from None
 
     # Made before saving, so that a place refs may not write to is refused.
+    if "library" in changes:
+        try:
+            after.absolute(after.library).mkdir(exist_ok=True)
+        except OSError as error:
+            raise SettingError("library", f"The library folder cannot be made ({error.strerror}).") from None
     if clean.get("notes_folder"):
         try:
             after.notes_folder.mkdir(parents=True, exist_ok=True)
@@ -484,10 +480,32 @@ def save(changes: dict, path: Path | None = None, *, only_unset: bool = False) -
         temporary.unlink(missing_ok=True)
         raise
 
-    # A new quick-add folder is created, so adding a paper never fails on it.
-    if "dump" in clean:
-        after.absolute(after.dump).mkdir(parents=True, exist_ok=True)
     return after
+
+
+def _folder_settings(clean: dict, before: config.Config) -> dict:
+    """The folder settings to write with a changed `library` or `other_folders`:
+    all of them, under today's names (config.OLD_NAMES), and so that nothing you
+    have is left behind. refs' records stay where they are, unless the new library
+    folder has its own, in it or beside it (you moved the folder, or use it on
+    another Mac), and the papers in the old library folder stay in the list."""
+    was = before.absolute(before.library)
+    now = Path(clean["library"]).expanduser() if "library" in clean else was
+    out: dict = {"library": _home(now)}
+    others = clean.get("other_folders", [_home(before.absolute(f)) for f in before.other_folders])
+    if before.set_up and now != was and was.is_dir() and not was.is_relative_to(now):
+        others = [*others, _home(was)]
+    out["other_folders"] = [f for f in dict.fromkeys(others) if f != out["library"]]
+    base, state = before.base, before.absolute(before.state_dir)
+    if now != was or not before.set_up:
+        own = next((d for d in (now / ".refs", now.parent / ".refs") if (d / "works").is_dir()), None)
+        if own or not (before.set_up and state.is_dir()):
+            base, state = now.parent, own or now / ".refs"
+    if base != now.parent:
+        out["base_folder"] = _home(base)
+    if state != now / ".refs":
+        out["state_dir"] = _home(state)
+    return out
 
 
 def ensure_file(path: Path | None = None) -> Path:

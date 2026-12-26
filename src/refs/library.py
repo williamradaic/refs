@@ -1,8 +1,6 @@
 """The library folder: where every reading lives once, under its canonical name.
 
-The library folder is the quick-add folder (`dump` in config.toml),
-refs-library. A project is a
-collection (collection.py), not a folder, so a paper needs only this one copy;
+The library folder is `library` in config.toml. A project is a collection (collection.py), not a folder, so a paper needs only this one copy;
 the exceptions are shared project folders (shared.py), which get recorded
 copies for coauthors.
 
@@ -23,11 +21,11 @@ from .config import Config
 
 
 def folder(cfg: Config) -> str:
-    return cfg.dump.strip("/")
+    return cfg.library
 
 
 def holds(cfg: Config, rel: str) -> bool:
-    """Is this library-relative path inside the library folder?"""
+    """Is this stored path inside the library folder?"""
     root = folder(cfg)
     return rel == root or rel.startswith(root + "/")
 

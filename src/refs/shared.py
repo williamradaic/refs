@@ -20,13 +20,13 @@ from __future__ import annotations
 
 import sqlite3
 
-from . import collection, library, organize
+from . import collection, config, library, organize
 from .config import Config
 
 
 def folders(cfg: Config) -> dict[str, str]:
     """Shared collections and their folders: {name: folder}."""
-    return {name: entry["folder"].strip("/") for name, entry in collection.load(cfg).items()
+    return {name: config.stored(entry["folder"], cfg.base) for name, entry in collection.load(cfg).items()
             if entry.get("shared") and entry.get("folder")}
 
 

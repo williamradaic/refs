@@ -94,7 +94,7 @@ function drawFolderDetail(had) {
   }
   $("detail").innerHTML = `<div class="takein"><h1>Import a folder</h1>
     <p>The papers in <span class="mono">${esc(data.where)}</span> and every folder inside it. Each ticked one is copied into
-      <span class="mono">${esc(data.dump)}</span> and read like any new paper (${aiCost()} a PDF). <span data-had>${hadText(had)}</span></p>
+      <span class="mono">${esc(data.library)}</span> and read like any new paper (${aiCost()} a PDF). <span data-had>${hadText(had)}</span></p>
     <section><h2 class="heading">Into</h2>
       <input class="field" name="folderinto" data-folder="${esc(data.folder)}" aria-label="Projects to put them in" value="${esc(state.importInto ?? "")}"
         placeholder="Projects: #bets #thesis" spellcheck="false" autocomplete="off">

@@ -51,7 +51,7 @@ export async function search(keepId = null, ask = "off") {
   // The sidebar selection becomes ordinary filters in front of the typed query.
   const parts = [];
   if (state.collection) parts.push(`#${state.collection}`);
-  if (state.context) parts.push(state.context === "dump" ? "area:dump" : `in:${state.context}`);
+  if (state.context) parts.push(state.context === "library" ? "area:library" : `in:${state.context}`);
   if (state.tag) parts.push(`tag:${state.tag.replace(/\s+/g, "-")}`);
   if (state.query) parts.push(state.query);
   // The typed query goes first, so a leading "?" (always ask the AI) stays leading.

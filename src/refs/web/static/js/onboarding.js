@@ -13,15 +13,16 @@ import { wordmark } from "./logo.js";
 import { say, sayBad, sayBusy } from "./messages.js";
 import { count, sentence } from "./words.js";
 
-const STEPS = ["welcome", "from", "zotero", "library", "folders", "new", "private", "notes", "reading", "progress"];
-const NUMBERS = { 7: "Seven", 8: "Eight" };
-const WHOLE = ".";                 // in `roots`: the library folder itself (config.WHOLE)
+const STEPS = ["welcome", "from", "zotero", "library", "folders", "private", "notes", "reading", "progress"];
+const NUMBERS = { 6: "Six", 7: "Seven" };
 const SILENT = `${APP} is not answering. Try again in a moment.`;
 
 const ob = {
-  step: 0, info: null, library: null, survey: null, open: new Set(),
-  roots: new Set(), dump: "", exclude: new Set(), noLlm: new Set(), suggested: false,
-  notes: null, ai: null, subject: null, key: "", read: "dump", readChosen: false,
+  step: 0, info: null, library: "", survey: null, open: new Set(),
+  folders: new Set(),               // the other folders ticked in the tree, and
+  elsewhere: new Map(),             // the ones added from anywhere: path → its survey
+  exclude: new Set(), noLlm: new Set(), suggested: new Set(),
+  notes: null, ai: null, subject: null, key: "", read: "library", readChosen: false,
   saving: false, error: null, startedPass: null, counted: null,
   from: "none", list: null,         // what you use today: "zotero", "list" (then { name, text }) or "none"
   zotero: { folder: "", found: null, error: "", copy: true },
@@ -42,23 +43,30 @@ const hasKey = () => service().key !== "missing";
 // The subject whose fields and methods papers are tagged with (null: lists of your own).
 const subject = () => ob.subject ?? ob.info.subject;
 
-const under = (path, folders) => [...folders].some((f) => f === WHOLE || path === f || path.startsWith(`${f}/`));
-// PDFs in the library folder itself, in none of its folders.
+const under = (path, folders) => [...folders].some((f) => path === f || path.startsWith(`${f}/`));
+const watched = () => [ob.library, ...ob.folders, ...ob.elsewhere.keys()];
+// The folder looked in for other folders with papers: the Dropbox (or iCloud Drive …)
+// that holds the library folder, or else only the library folder itself.
+const place = () => ob.info.places.map((o) => o.path).filter((path) => under(ob.library, [path]))
+  .sort((a, b) => b.length - a.length)[0] ?? ob.library;
+// PDFs in that folder itself, in none of its folders.
 const loose = () => { const { tree } = ob.survey; return tree.pdfs - tree.children.reduce((n, c) => n + c.pdfs, 0); };
-function pdfs() {
+// PDFs in these folders, of what was counted.
+function pdfs(folders = watched()) {
   let n = 0;
   const walk = (node) => {
-    if (ob.roots.has(node.path || WHOLE) && !under(node.path, ob.exclude)) { n += node.pdfs; return; }
-    node.children.forEach(walk);
+    if (!under(node.path, folders)) node.children.forEach(walk);
+    else if (!under(node.path, ob.exclude)) n += node.pdfs;
   };
   if (ob.survey?.tree) walk(ob.survey.tree);
+  for (const [path, { tree }] of ob.elsewhere) if (under(path, folders)) walk(tree);
   return n;
 }
 const bringing = () => Boolean(ob.from === "zotero" && ob.zotero.found);
 const zoteroPdfs = () => (bringing() && ob.zotero.copy ? ob.zotero.found.pdfs : 0);
 const toRead = () => pdfs() + zoteroPdfs();
 // What to read, unless you chose: everything when it is free or cheap.
-const readDefault = () => (!hasKey() || toRead() * service().per_pdf <= 5 ? "all" : "dump");
+const readDefault = () => (!hasKey() || toRead() * service().per_pdf <= 5 ? "all" : "library");
 
 // Where notes go unless you chose: your Obsidian vault, or a folder in the library.
 const plainNotes = () => `${ob.library.replace(/\/+$/, "")}/${ob.info.notes_name}`;
@@ -68,7 +76,10 @@ const number = (n) => n.toLocaleString("en-US");
 const dollars = (x) => (x < 0.01 ? "under $0.01" : `about $${x < 10 ? x.toFixed(2) : Math.round(x)}`);
 const megabytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`);
 // "/Users/ana/Dropbox" is "~/Dropbox" to the person whose Mac it is.
-const home = (path) => esc(path.replace(/^\/(Users|home)\/[^/]+(?=\/|$)/, "~"));
+const home = (path) => esc(path === ob.info.home || path.startsWith(`${ob.info.home}/`) ? `~${path.slice(ob.info.home.length)}` : path);
+
+// A new library folder in a folder that holds other things too.
+const newIn = (folder) => `${folder}/${ob.info.library_name}`;
 
 // --- the pieces of a screen --------------------------------------------------------------
 
@@ -108,58 +119,47 @@ const SCREENS = {
   },
 
   library() {
-    const rows = [...ob.info.libraries];
-    if (!rows.some((o) => o.path === ob.library)) rows.push({ label: "Chosen", path: ob.library });
+    const rows = ob.info.places.map((o) => ({ label: `New folder in ${o.label}`, path: newIn(o.path) }));
+    if (!rows.some((o) => o.path === ob.library)) rows.push({ label: "Your folder", path: ob.library });
     return {
-      title: "Where do you keep your papers?",
-      body: dim(`${APP} looks inside this folder and nowhere else. It is usually your Dropbox or iCloud Drive.`)
+      title: "Which folder should hold your papers?",
+      body: dim(`This is your library folder. The papers you add are saved in it, and ${APP} gives the PDFs in it tidy names. In Dropbox or iCloud Drive, it is also on your other devices.`)
         + options(rows.map((o) => option("radio", `name="library" value="${esc(o.path)}"`, o.path === ob.library,
-          esc(o.label === "set now" ? "Set now" : o.label), mono(home(o.path)))))
+          esc(o.label), mono(home(o.path)))))
         + `<div class="buttons">${act("Choose another folder…", `data-choose="library"`)}</div>`,
     };
   },
 
   folders() {
-    const { survey } = ob;
-    if (!survey) return { title: "Counting your PDFs", body: dim(`Looking in ${mono(home(ob.library))}.`) + `<div class="progress busy" role="progressbar" aria-label="Counting"><span></span></div>`, ready: false };
+    const { survey } = ob, top = place(), here = mono(home(top)), add = act("Add a folder…", `data-choose="other"`);
+    if (!survey) return { title: "Counting your PDFs", body: dim(`Looking in ${here}.`) + `<div class="progress busy" role="progressbar" aria-label="Counting"><span></span></div>`, ready: false };
     if (survey.error) {
       return { title: "That folder cannot be read", body: `<p class="bad" role="alert">${esc(sentence(survey.error))}</p>`,
         extra: act("Try again", "data-recount"), ready: false };
     }
     if (survey.blocked.some((b) => !b.path)) {
-      return { title: `${APP} cannot open that folder`, body: blockedHtml(survey.blocked, survey.program, { library: ob.library, retry: false }),
+      return { title: `${APP} cannot open that folder`, body: blockedHtml(survey.blocked, survey.program, { library: top, retry: false }),
         extra: act("Try again", "data-recount"), ready: false };
     }
-    const { tree } = survey, n = pdfs(), alone = loose(), here = mono(home(ob.library));
-    const again = survey.blocked.length ? act("Count again", "data-recount") : "";
-    if (!tree.pdfs && !survey.blocked.length) {
-      return { title: "There are no PDFs in there yet", next: "Start with an empty library",
-        body: p(`${here} holds no PDFs. You can start with an empty library, and ${APP} makes a folder in there for the papers you add.`)
-          + dim("If your papers are somewhere else, go back and choose that folder.") };
-    }
+    const { tree } = survey, others = ob.folders.size + ob.elsewhere.size, alone = loose(), own = pdfs([ob.library]);
+    const look = top !== ob.library && tree.pdfs > 0;             // there is something to tick
     return {
-      title: "Which folders hold papers?", ready: ob.roots.size > 0,
-      extra: ob.roots.size ? "" : act("Start with an empty library", "data-empty"),
-      body: dim(`${APP} watches the folders you tick, with everything inside them. The numbers are PDFs.`)
-        + (survey.complete ? "" : `<p class="warn">This library is large: counting stopped after ${survey.seconds} s, so the numbers are low.</p>`)
+      title: "Do you keep papers in other folders too?", next: others ? "Continue" : "No, only the library folder",
+      body: dim(`${APP} can list them from where they are. It never moves these PDFs, and does not rename them on its own.${look ? " The numbers are PDFs." : ""}`)
+        + (survey.complete ? "" : `<p class="warn">There is a lot in ${here}: counting stopped after ${survey.seconds} s, so the numbers are low.</p>`)
         + blockedHtml(survey.blocked, survey.program, { retry: false })
-        + (again ? `<div class="buttons">${again}</div>` : "")
-        + `<div class="tree">${wholeLeaf()}${branch(tree, 0)}</div>`
-        + p(ob.roots.has(WHOLE) ? `<strong>${count(n, "PDF")}</strong> in ${here}`
-          : ob.roots.size ? `<strong>${count(n, "PDF")}</strong> in ${count(ob.roots.size, "folder")}` : "No folder ticked yet")
-        + (alone && ob.roots.size && !ob.roots.has(WHOLE) ? `<p class="warn">${count(alone, "PDF is", "PDFs are")} in no folder, so ${
+        + (look ? `<div class="tree">${wholeLeaf()}${branch(tree, 0)}</div>` : top !== ob.library ? p(`There are no PDFs in ${here}.`) : "")
+        + (ob.elsewhere.size ? options([...ob.elsewhere].map(([path, { tree: { pdfs: n } }]) =>
+          option("checkbox", `data-elsewhere="${esc(path)}"`, true, mono(home(path)), count(n, "PDF")))) : "")
+        + `<div class="buttons">${add}${survey.blocked.length ? act("Count again", "data-recount") : ""}</div>`
+        + (others ? p(`<strong>${count(pdfs([...ob.folders, ...ob.elsewhere.keys()]), "PDF")}</strong> in ${count(others, "other folder")}`)
+          + dim("Each folder directly inside one of them becomes a project.") : "")
+        + (alone && look && ob.folders.size && !ob.folders.has(tree.path) ? `<p class="warn">${count(alone, "PDF is", "PDFs are")} in no folder, so ${
           alone === 1 ? "it is" : "they are"} left out. Tick the first line to include ${alone === 1 ? "it" : "them"}.</p>` : "")
-        + dim("Each folder directly inside a ticked one becomes a project."),
+        + (own ? `<p class="warn">Your library folder, ${mono(home(ob.library))}, has ${count(own, "PDF")} already. ${APP} renames ${own === 1 ? "it" : "them"} once ${
+          own === 1 ? "it is" : "they are"} identified. To keep the names you gave, go back, choose a new folder, and add this one here.</p>` : ""),
     };
   },
-
-  new: () => ({
-    title: "Where should new papers go?",
-    body: dim(`Papers you add in ${APP} are saved in this folder, with tidy names. ${APP} makes it if it does not exist.`)
-      + `<div class="inline"><input class="field" name="dump" value="${esc(ob.dump)}" autofocus spellcheck="false" autocomplete="off" aria-label="Folder for new papers">
-        ${act("Choose folder…", `data-choose="dump"`)}</div>`
-      + dim(`Inside ${mono(home(ob.library))}.`),
-  }),
 
   zotero() {
     const z = ob.zotero, f = z.found, title = "Your Zotero library";
@@ -181,16 +181,16 @@ const SCREENS = {
           row(f.highlights, "highlight or comment made in Zotero’s reader", "highlights and comments made in Zotero’s reader")}${
           row(f.notes, "note", "notes")}${row(f.collections, "collection", "collections")}</ul>`
         + dim(`Tags and citation keys come too.${left.length ? ` Left in Zotero: ${left.join("; ")}.` : ""}`)
-        + (f.pdfs ? options([option("checkbox", `name="zotero-copy"`, z.copy, "Copy the PDFs that are only in Zotero into the folder for new papers", `up to ${megabytes(f.bytes)}`)])
+        + (f.pdfs ? options([option("checkbox", `name="zotero-copy"`, z.copy, "Copy the PDFs that are only in Zotero into your library folder", `up to ${megabytes(f.bytes)}`)])
           + (f.highlights ? dim(`Your highlights are drawn into those copies, so any PDF program shows them. PDFs already in your folders are not altered: ${APP} lists their highlights with the paper.`) : "") : "")
         + `<div class="buttons">${other}</div>`,
     };
   },
 
   private() {
-    const suggested = (ob.survey?.suggestions ?? []).filter((s) => under(s.path, ob.roots)), listed = new Set(suggested.map((s) => s.path));
+    const suggested = suggestions(), listed = new Set(suggested.map((s) => s.path));
     const row = (path, kind) => option("checkbox", `data-private="${esc(path)}" data-kind="${kind}"`,
-      (kind === "no_llm" ? ob.noLlm : ob.exclude).has(path), mono(esc(path)), kind === "no_llm" ? "indexed, never sent to the AI" : "left out entirely");
+      (kind === "no_llm" ? ob.noLlm : ob.exclude).has(path), mono(home(path)), kind === "no_llm" ? "indexed, never sent to the AI" : "left out entirely");
     const added = [...[...ob.exclude].map((path) => [path, "exclude"]), ...[...ob.noLlm].map((path) => [path, "no_llm"])]
       .filter(([path]) => !listed.has(path));
     return {
@@ -235,7 +235,7 @@ const SCREENS = {
             <span class="dim">Kept in the macOS Keychain. <a class="link" href="${esc(ai.key_page)}" target="_blank" rel="noreferrer">Get a key</a></span></div>`)
         + `<div class="stack"><span>Read</span>${options([
           read("all", n ? `${n === 1 ? "The one PDF" : `${zoteroPdfs() ? "Up to" : "All"} ${number(n)} PDFs`} now` : "Every PDF in my library", paid && n ? `${dollars(cost)}, ${minutes}` : "free"),
-          read("dump", "Only papers I add from now on"), read("none", "Nothing for now")])}</div>`
+          read("library", "Only papers I add from now on"), read("none", "Nothing for now")])}</div>`
         + (paid && ob.read === "all" && cost > info.read_cap ? `<p class="warn">That is above the monthly limit of $${info.read_cap}. Raise it in settings to read them all.</p>` : "")
         + (ob.error ? `<p class="bad" role="alert">${esc(sentence(ob.error))}</p>` : ""),
     };
@@ -259,21 +259,22 @@ const SCREENS = {
   },
 };
 
-// The first line: the library folder itself, with everything in it.
+// The first line: the folder looked in itself, with everything in it.
 function wholeLeaf() {
-  const { tree } = ob.survey, on = ob.roots.has(WHOLE), alone = loose();
-  return `<div class="leaf${on ? "" : " off"}" style="--depth: 0"><i></i><label><input type="checkbox" data-root="${WHOLE}"${on ? " checked" : ""}><span>Everything in ${
+  const { tree } = ob.survey, on = ob.folders.has(tree.path), alone = loose();
+  return `<div class="leaf${on ? "" : " off"}" style="--depth: 0"><i></i><label><input type="checkbox" data-folder="${esc(tree.path)}"${on ? " checked" : ""}><span>Everything in ${
     esc(tree.name)}${alone ? `, with ${count(alone, "PDF")} in no folder` : ""}</span><span class="mono dim">${number(tree.pdfs)}</span></label></div>`;
 }
 
 function branch(node, depth) {
   return node.children.filter((c) => c.pdfs > 0 || depth === 0).map((c) => {
-    const inside = under(c.path, [...ob.roots].filter((r) => r !== c.path)), on = ob.roots.has(c.path) || inside;
+    // (The library folder is watched anyway.)
+    const inside = under(c.path, [ob.library, ...[...ob.folders].filter((f) => f !== c.path)]), on = ob.folders.has(c.path) || inside;
     const more = c.children.some((g) => g.pdfs > 0), opened = ob.open.has(c.path);
-    const refused = ob.survey.blocked.some((b) => b.path === c.path);
+    const refused = ob.survey.blocked.some((b) => `${ob.survey.tree.path}/${b.path}` === c.path);
     return `<div class="leaf${on ? "" : " off"}" style="--depth: ${depth}">${more ? `<button type="button" data-fold="${esc(c.path)}" aria-expanded="${opened}"
-        aria-label="${opened ? "Close" : "Open"} ${esc(c.name)}">${opened ? "▾" : "▸"}</button>` : "<i></i>"}<label><input type="checkbox" data-root="${esc(c.path)}"${
-      on ? " checked" : ""}${inside ? " disabled" : ""}><span>${esc(c.name)}</span><span class="mono ${refused ? "bad" : "dim"}">${
+        aria-label="${opened ? "Close" : "Open"} ${esc(c.name)}">${opened ? "▾" : "▸"}</button>` : "<i></i>"}<label><input type="checkbox" data-folder="${esc(c.path)}"${
+      on ? " checked" : ""}${inside ? " disabled" : ""}><span>${esc(c.name)}${c.path === ob.library ? ` <span class="dim">your library folder</span>` : ""}</span><span class="mono ${refused ? "bad" : "dim"}">${
       refused ? "cannot read" : number(c.pdfs)}</span></label></div>${opened ? branch(c, depth + 1) : ""}`;
   }).join("");
 }
@@ -296,7 +297,7 @@ function outcome(s) {
       : `${APP} could not read ${one ? "it" : "them"} this time, and folder activity (<kbd>w</kbd>) says why.`;
     html += p(`${done}${count(unprocessed, "PDF is", "PDFs are")} not identified yet.`) + dim(`${why} You find ${one ? "it" : "them"} at the end of All papers, where you can also say what ${one ? "it is" : "each one is"} yourself.`);
   } else if (done) html += p(done);
-  else if (!s.blocked?.length) html += p(`Your library is empty. Add a paper, or save PDFs in ${mono(esc(ob.dump))}.`);
+  else if (!s.blocked?.length) html += p(`Your library is empty. Add a paper, or save PDFs in ${mono(home(ob.library))}.`);
   return html;
 }
 
@@ -348,15 +349,25 @@ const send = (url, body) => fetch(url, { method: "POST", headers: { "Content-Typ
   .then(async (response) => ({ ok: response.ok, answer: await response.json() }))
   .catch(() => ({ ok: false, answer: { error: SILENT } }));
 
+// What is in a folder, with every path in full.
+async function surveyed(folder) {
+  const survey = await askServer(`/api/onboarding/survey?root=${encodeURIComponent(folder)}`);
+  if (!survey.tree) return survey;
+  const full = (node) => { node.path = node.path ? `${folder}/${node.path}` : folder; node.children?.forEach(full); };
+  full(survey.tree);
+  survey.suggestions.forEach(full);
+  return survey;
+}
+
 async function countPdfs() {
   ob.survey = null; draw();
-  const { library: asked } = ob, survey = await askServer(`/api/onboarding/survey?root=${encodeURIComponent(asked)}`);
-  if (asked !== ob.library) return;            // another folder was chosen meanwhile
+  const asked = place(), survey = await surveyed(asked);
+  if (asked !== place()) return;               // another folder was chosen meanwhile
   ob.survey = survey;
-  // All of them lie loose in the folder: there is only one line to tick.
-  if (survey.tree && loose() && !survey.tree.children.some((c) => c.pdfs)) ob.roots.add(WHOLE);
   draw();
 }
+
+const suggestions = () => [ob.survey, ...ob.elsewhere.values()].flatMap((s) => s?.suggestions ?? []).filter((s) => under(s.path, watched()));
 
 async function readZotero() {
   const z = ob.zotero, { folder } = z;
@@ -397,7 +408,7 @@ async function finish() {
   ob.saving = true; ob.error = null; draw();
   try { ob.startedPass = (await get("/api/changes")).last_pass; } catch { /* the save says so */ }
   const changes = {
-    dropbox_root: ob.library, roots: ob.roots.size ? [...ob.roots] : [ob.dump], dump: ob.dump, exclude_paths: [...ob.exclude], no_llm: [...ob.noLlm],
+    library: ob.library, other_folders: [...ob.folders, ...ob.elsewhere.keys()], exclude_paths: [...ob.exclude], no_llm: [...ob.noLlm],
     notes_folder: notesAt(), auto_process: ob.read, ai_provider: service().provider,
   };
   const lists = ob.info.subjects.find((s) => s.name === ob.subject);
@@ -415,21 +426,19 @@ async function finish() {
 async function next() {
   const name = stepName();
   if (name === "library") {
-    // Another library folder: what was said about folders inside the last one no longer holds.
-    if (ob.counted !== ob.library) {
-      for (const set of [ob.roots, ob.open, ob.exclude, ob.noLlm]) set.clear();
-      ob.suggested = false; ob.counted = ob.library; ob.step += 1;
+    for (const set of [ob.folders, ob.elsewhere]) set.delete(ob.library);       // chosen after all
+    // Another place to look in: what was ticked in the last one no longer holds.
+    if (ob.counted !== place()) {
+      for (const set of [ob.folders, ob.open, ob.exclude, ob.noLlm]) set.clear();
+      ob.suggested.clear(); ob.counted = place(); ob.step += 1;
       await countPdfs();
       return;
     }
   }
-  if (name === "new") {
-    ob.dump = ob.dump.trim().replace(/^\/+|\/+$/g, "") || ob.info.dump;
-    if (!ob.suggested) {
-      ob.suggested = true;
-      for (const s of ob.survey?.suggestions ?? []) {
-        if (s.ticked && under(s.path, ob.roots)) (s.kind === "no_llm" ? ob.noLlm : ob.exclude).add(s.path);
-      }
+  if (name === "folders") {                    // each likely one is ticked once: you may untick it
+    for (const s of suggestions()) {
+      if (s.ticked && !ob.suggested.has(s.path)) (s.kind === "no_llm" ? ob.noLlm : ob.exclude).add(s.path);
+      ob.suggested.add(s.path);
     }
   }
   if (name === "reading") { await finish(); return; }
@@ -439,16 +448,36 @@ async function next() {
   draw();
 }
 
-const DIALOGS = { library: "the library folder", notes: "a folder for your notes", dump: "a folder for new papers",
+const DIALOGS = { library: "the library folder", notes: "a folder for your notes", other: "another folder with papers",
   zotero: "the Zotero data folder (it holds zotero.sqlite)", exclude: "a folder to leave out", no_llm: "a folder to keep from the AI" };
+// Another folder with papers, from anywhere: ticked in the tree if it is there.
+async function addFolder(path) {
+  if (under(path, watched())) { say("Those papers are in the list already."); return; }
+  const parents = [];
+  const seen = (node) => node.path === path || node.children.some((c) => under(path, [c.path]) && parents.push(c.path) && seen(c));
+  if (ob.survey?.tree && path !== ob.survey.tree.path && under(path, [ob.survey.tree.path]) && seen(ob.survey.tree)) {
+    parents.slice(0, -1).forEach((p) => ob.open.add(p));
+    ob.folders.add(path);
+  } else {
+    sayBusy("Counting the PDFs in there …");
+    const survey = await surveyed(path);
+    if (survey.error) { sayBad(sentence(survey.error)); return; }
+    if (survey.blocked.some((b) => !b.path)) { sayBad(`${APP} cannot open that folder: ${survey.blocked[0].why}.`); return; }
+    say(`${count(survey.tree.pdfs, "PDF")} in there.`, 1500);
+    ob.elsewhere.set(path, survey);
+  }
+  draw();
+}
+
 async function choose(kind) {
   const { answer } = await send("/api/settings/folder", { prompt: `${APP}: ${DIALOGS[kind]}`,
-    kind: ["library", "notes", "zotero"].includes(kind) ? kind : "folders", library: ob.library });
+    kind: ["library", "notes", "zotero"].includes(kind) ? kind : "folders" });
   if (answer.error || answer.detail) sayBad(sentence(answer.error ?? answer.detail));
   if (!answer.path) return;
-  if (kind === "library") ob.library = answer.path;
+  // Never all of your home folder or Dropbox: refs renames what is in the library folder.
+  if (kind === "library") ob.library = [ob.info.home, ...ob.info.places.map((o) => o.path)].includes(answer.path) ? newIn(answer.path) : answer.path;
+  else if (kind === "other") { await addFolder(answer.path); return; }
   else if (kind === "notes") ob.notes = answer.path;
-  else if (kind === "dump") ob.dump = answer.path;
   else if (kind === "zotero") {
     ob.zotero.folder = answer.path;
     if (stepName() === "from") await next(); else await readZotero();
@@ -467,7 +496,6 @@ async function onClick(event) {
   else if (kind) await choose(kind);
   else if (fold) { if (!ob.open.delete(fold)) ob.open.add(fold); draw(); }
   else if ("list" in el.dataset) $("onboard").querySelector("input[type=file]").click();
-  else if ("empty" in el.dataset) { ob.roots.clear(); ob.step += 1; draw(); }
   else if (zotero === "again") await readZotero();
   else if (zotero === "without") { ob.from = "none"; ob.step += 1; draw(); }
   else if (zotero || (access === "retry" && stepName() === "progress")) {      // on the last screen: follow the new pass
@@ -493,12 +521,15 @@ function onChange({ target: el }) {
     ob.ai = el.value; ob.key = "";
     if (!ob.readChosen) ob.read = readDefault();
     draw();
-  } else if (el.dataset.root !== undefined) {
-    const path = el.dataset.root;
+  } else if (el.dataset.folder) {
+    const path = el.dataset.folder;
     if (el.checked) {
-      for (const r of [...ob.roots]) if (under(r, [path])) ob.roots.delete(r);
-      ob.roots.add(path);
-    } else ob.roots.delete(path);
+      for (const f of [...ob.folders]) if (under(f, [path])) ob.folders.delete(f);
+      ob.folders.add(path);
+    } else ob.folders.delete(path);
+    draw();
+  } else if (el.dataset.elsewhere) {
+    ob.elsewhere.delete(el.dataset.elsewhere);
     draw();
   } else if (el.dataset.private !== undefined) {
     (el.dataset.kind === "no_llm" ? ob.noLlm : ob.exclude)[el.checked ? "add" : "delete"](el.dataset.private);
@@ -530,8 +561,7 @@ export async function maybeOnboard(ctx) {
   const info = await askSetup();
   if (!info.needed) return;
   ob.info = info;
-  ob.library = info.libraries[0]?.path ?? info.library;
-  ob.dump = info.dump;
+  ob.library = newIn(info.places[0]?.path ?? info.home);
   ob.zotero.folder = info.zotero ?? "";
   if (info.zotero) ob.from = "zotero";
   const box = document.createElement("section");
@@ -549,7 +579,6 @@ export async function maybeOnboard(ctx) {
   box.addEventListener("click", onClick);
   box.addEventListener("change", onChange);
   box.addEventListener("input", ({ target }) => {
-    if (target.name === "dump") ob.dump = target.value;
     if (target.name === "key") ob.key = target.value;
   });
   let moving = false;                          // Enter held down, or pressed twice, goes on once

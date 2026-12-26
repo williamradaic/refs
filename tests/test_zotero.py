@@ -107,7 +107,8 @@ def pdf_bytes(text, rotate=0, crop=False):
 def mac(tmp_path, monkeypatch):
     root = tmp_path / "Dropbox"
     (root / "Papers").mkdir(parents=True)
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    (root / "papers-dump").mkdir()
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "support" / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -119,7 +120,7 @@ def mac(tmp_path, monkeypatch):
 
 def bring(mac, auto="none", **options):
     mac.z.db.commit()
-    (mac.tmp / "config.toml").write_text(f'roots = ["Papers", "papers-dump"]\nauto_process = "{auto}"\n')
+    (mac.tmp / "config.toml").write_text(f'library = "papers-dump"\nother_folders = ["Papers"]\nauto_process = "{auto}"\n')
     cfg = config.load()
     zotero.request(cfg, mac.z.folder, **options)
     read = []
@@ -215,7 +216,7 @@ def test_files_with_the_same_name_do_not_replace_each_other(mac):
     mac.z.pdf(item, "Full Text.pdf", pdf_bytes("three")[0])
     mac.z.pdf(item, "Supplement.pdf", pdf_bytes("four")[0])
     cfg, *_ = bring(mac)
-    assert sorted(p.name for p in cfg.absolute("papers-dump").iterdir()) == [
+    assert sorted(p.name for p in cfg.absolute("papers-dump").glob("*.pdf")) == [
         "Full Text-2.pdf", "Full Text.pdf", "doe-2020-costly-credit-2.pdf", "doe-2020-costly-credit.pdf"]
     assert len(papers(cfg)["Costly Credit"]["files"]) == 2
 
@@ -223,7 +224,7 @@ def test_files_with_the_same_name_do_not_replace_each_other(mac):
 def test_what_is_read_follows_what_you_chose(mac):
     mac.z.pdf(mac.z.paper("Costly Credit", "Doe"), "a.pdf", pdf_bytes("one")[0])
     mac.z.pdf(None, "loose.pdf", pdf_bytes("two")[0])
-    cfg, _, read = bring(mac, auto="dump")
+    cfg, _, read = bring(mac, auto="library")
     assert read == []                                    # "only papers I add from now on"
     with closing(index.connect(cfg)) as conn:
         assert len(ingest.unread_files(cfg, conn)) == 2  # "everything"
@@ -269,7 +270,7 @@ def test_a_failed_import_waits_for_you_and_repeats_nothing(mac):
         zotero.retry(cfg)
         Watcher(cfg, notifier=None).run_pass()
     assert zotero.status(cfg)["state"] == "done"
-    assert len(works.load_all(cfg)) == 1 and len(list(cfg.absolute("papers-dump").iterdir())) == 2
+    assert len(works.load_all(cfg)) == 1 and len(list(cfg.absolute("papers-dump").glob("*.pdf"))) == 2
 
 
 def test_offered_on_the_first_run_only(mac, monkeypatch):
@@ -281,7 +282,7 @@ def test_offered_on_the_first_run_only(mac, monkeypatch):
     assert client.get("/api/onboarding/zotero", params={"folder": str(mac.root)}).status_code == 400
     asked = []
     monkeypatch.setattr(zotero, "request", lambda cfg, folder, **k: asked.append(folder))
-    body = {"changes": {"roots": ["Papers"]}, "zotero_import": {"folder": str(mac.z.folder), "copy_pdfs": True}}
+    body = {"changes": {"library": "papers-dump", "other_folders": ["Papers"]}, "zotero_import": {"folder": str(mac.z.folder), "copy_pdfs": True}}
     for _ in range(2):
         assert client.post("/api/settings", headers=H, json=body).status_code == 200
     assert asked == [mac.z.folder]                       # not once refs is set up

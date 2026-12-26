@@ -27,7 +27,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import records
+from . import config, records
 
 if TYPE_CHECKING:
     from .config import Config
@@ -43,8 +43,12 @@ def _state(cfg: Config) -> Path:
 
 
 def library_missing(cfg: Config) -> bool:
-    """Is the library folder itself gone (moved, or on a disk not connected)?"""
-    return not cfg.dropbox_root.is_dir()
+    """Is the library folder itself gone (moved, or on a disk not connected)?
+    With the records kept elsewhere, an absent library folder only means that
+    nothing was added yet."""
+    if not cfg.base.is_dir():
+        return True
+    return config.inside(cfg.state_dir, cfg.library) and not cfg.absolute(cfg.library).is_dir()
 
 
 # --- Daily copies ------------------------------------------------------------------------

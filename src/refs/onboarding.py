@@ -1,9 +1,8 @@
 """First run: what the onboarding (web page and `refs init`) needs to ask.
 
-Onboarding runs while refs is not set up (no watched folders, config.not_set_up)
-and asks, in order: the library folder, the folders that hold papers (shown as
-a tree with PDF counts), the quick-add folder, private folders, the
-folder for notes, and the API key and how much to read. The answers are saved with
+Onboarding runs while refs is not set up (no library folder, config.not_set_up)
+and asks, in order: the library folder, the other folders that hold papers (shown
+as a tree with PDF counts), private folders, the folder for notes, and the API key and how much to read. The answers are saved with
 settings.save(), like any change on the settings page.
 
 Everything here only looks: it lists folders and counts PDFs, nothing more.
@@ -61,7 +60,7 @@ class Folder:
     """One folder of the tree: its PDFs include every folder below it."""
 
     name: str
-    path: str                                   # relative to the library folder
+    path: str                                   # relative to the folder looked in
     pdfs: int = 0
     children: list[Folder] = field(default_factory=list)
 
@@ -70,8 +69,13 @@ class Folder:
                 "children": [c.as_dict() for c in sorted(self.children, key=lambda c: c.name.lower())]}
 
 
-def library_candidates() -> list[dict]:
-    """Folders on this Mac that could hold a library, most likely first."""
+def shared_places() -> set[Path]:
+    """Folders that hold everything you have, so none of them is a library folder."""
+    return {Path.home().resolve(), *(Path(p["path"]) for p in places())}
+
+
+def places() -> list[dict]:
+    """Folders on this Mac where a library folder could be, most likely first."""
     home = Path.home()
     cloud = home / "Library" / "CloudStorage"
     found: list[tuple[str, Path]] = []
@@ -100,7 +104,7 @@ def library_candidates() -> list[dict]:
 
 def survey(root: Path, ignore_dirs: frozenset[str] | None = None,
            time_limit: float = TIME_LIMIT) -> dict:
-    """Walk the library folder once: the tree of folders with PDF counts (to
+    """Walk a folder once: the tree of folders with PDF counts (to
     TREE_DEPTH levels), folders whose names suggest they are private, and
     whether the walk finished in time. Hidden folders, app bundles and the
     usual ignored names (.git, node_modules, ...) are skipped."""
@@ -178,12 +182,9 @@ def estimate(pdfs: int, per_pdf: float) -> dict:
             "minutes": max(1, round(pdfs * 4 / 60))}       # about 4 s a PDF, one at a time
 
 
-def _under(path: str, folders) -> bool:
-    return any(f == config.WHOLE or path == f or path.startswith(f + "/") for f in folders)
-
-
-def pdfs_in(tree: dict, roots: list[str], exclude: list[str] = ()) -> int:
+def pdfs_in(tree: dict, folders: list[str], exclude: list[str] = ()) -> int:
     """PDFs in the chosen folders, from a survey's tree (as the page counts them)."""
-    if _under(tree["path"] or config.WHOLE, roots) and not _under(tree["path"], exclude):
+    path = tree["path"]
+    if any(config.inside(path or config.WHOLE, f) for f in folders) and not any(config.inside(path, f) for f in exclude):
         return tree["pdfs"]
-    return sum(pdfs_in(child, roots, exclude) for child in tree["children"])
+    return sum(pdfs_in(child, folders, exclude) for child in tree["children"])

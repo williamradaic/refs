@@ -1,6 +1,6 @@
-"""The only module that touches files under the Dropbox root.
+"""The only module that touches the files in the library.
 
-Everything else works with Dropbox-relative paths ("Research/.../x.pdf").
+Everything else works with stored paths ("Research/.../x.pdf", see config.py).
 Keeping file access in one place is what would let a hosted version swap the
 local folder for the Dropbox API later without rewriting the rest.
 """
@@ -34,7 +34,7 @@ BUNDLES = (".app", ".photoslibrary", ".bundle")
 class DiskFile:
     """One PDF found on disk, with the facts needed to detect changes cheaply."""
 
-    rel: str        # Dropbox-relative path, forward slashes, NFC-normalised
+    rel: str        # its stored path, forward slashes, NFC-normalised
     inode: int      # the file's ID on this disk: survives rename and move
     mtime: float    # last-modified time
     size: int
@@ -59,8 +59,6 @@ def walk_pdfs(cfg: Config, blocked: list[dict] | None = None) -> Iterator[DiskFi
     # are checked.
     skipped = {str(cfg.absolute(rel)) for rel in [cfg.state_dir, *cfg.exclude_paths]}
     ignore_dirs = cfg.ignore_dirs
-    root_prefix = str(cfg.dropbox_root).rstrip(os.sep) + os.sep
-    prefix_len = len(root_prefix)
     need_sep_replace = os.sep != "/"
 
     for root in cfg.watched:
@@ -68,6 +66,9 @@ def walk_pdfs(cfg: Config, blocked: list[dict] | None = None) -> Iterator[DiskFi
         if not os.path.isdir(top):
             _refused(cfg, str(top), access.check(top, root), blocked)
             continue
+        # A file's stored path is the folder's, and what comes after it on disk.
+        start = "" if root == WHOLE else root + "/"
+        prefix_len = len(str(top).rstrip(os.sep)) + 1
         # Iterative os.scandir with follow_symlinks=False: avoids discarding
         # DirEntry objects (like os.walk does) and avoids per-file os.path.relpath.
         stack = [str(top)]
@@ -85,7 +86,7 @@ def walk_pdfs(cfg: Config, blocked: list[dict] | None = None) -> Iterator[DiskFi
                             continue                   # vanished mid-scan
                         mode = st.st_mode
                         if stat.S_ISDIR(mode):
-                            # With the whole library folder watched: what syncing apps
+                            # With the whole base folder watched: what syncing apps
                             # and the Mac keep there is not yours.
                             if root == WHOLE and (name.startswith(".") or name.endswith(BUNDLES)):
                                 continue
@@ -98,8 +99,7 @@ def walk_pdfs(cfg: Config, blocked: list[dict] | None = None) -> Iterator[DiskFi
                             continue
                         if full in skipped:            # a single excluded file
                             continue
-                        rel = full[prefix_len:] if full.startswith(root_prefix) \
-                            else os.path.relpath(full, cfg.dropbox_root)
+                        rel = start + full[prefix_len:]
                         if need_sep_replace:
                             rel = rel.replace(os.sep, "/")
                         yield DiskFile(
@@ -120,9 +120,9 @@ def walk_pdfs(cfg: Config, blocked: list[dict] | None = None) -> Iterator[DiskFi
 
 
 def _refused(cfg: Config, folder: str, found: dict | None, blocked: list[dict] | None) -> None:
-    """Note a folder that could not be read, by its library-relative path."""
+    """Note a folder that could not be read, by its stored path."""
     if found is not None and blocked is not None:
-        blocked.append({**found, "path": _normalise(os.path.relpath(folder, cfg.dropbox_root))})
+        blocked.append({**found, "path": cfg.relative(folder)})
 
 
 def sha256(cfg: Config, rel: str) -> str:

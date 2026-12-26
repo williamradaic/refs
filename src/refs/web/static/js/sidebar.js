@@ -70,7 +70,7 @@ function sorter(mode, field = "order") {
 export function drawSidebar() {
   const data = state.sidebar;
   if (!data) return;
-  state.dump = data.dump || state.dump;
+  state.library = data.library || state.library;
   // Each collection's details, for the reading-list headings (groupOf) and the menus.
   state.collectionInfo = Object.fromEntries((data.collections ?? []).map((c) => [c.name, c]));
   state.proxy = data.proxy ?? "";     // the library proxy (settings), "" = none
@@ -112,9 +112,9 @@ export function drawSidebar() {
 
   add("project", "Projects", projectSection(data.collections ?? []));
 
-  // PDFs loose in a watched folder, in no project's folder. The quick-add
-  // folder is the library itself, so it is not listed.
-  html = data.contexts.filter((c) => !c.collection && c.key !== "dump")
+  // PDFs loose in a watched folder, in no project's folder. The library
+  // folder itself is not listed.
+  html = data.contexts.filter((c) => !c.collection && c.key !== "library")
     .map(({ key, count }) => nav(key, count, `data-context="${esc(key)}"`)).join("");
   add("other", "Loose files", html);
   add("fields", "Fields", data.fields.map(([tag, count]) => nav(tag, count, `data-tag="${esc(tag)}"`)).join(""));

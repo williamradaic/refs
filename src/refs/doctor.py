@@ -58,14 +58,14 @@ def checks(online: bool = True) -> list[Check]:
     if problem := config.not_set_up(cfg):
         out.append(Check(BAD, "library", problem, "run `refs init`, or open the page"))
     else:
-        missing = [r for r in cfg.roots if not cfg.absolute(r).is_dir() and r != cfg.dump]
+        missing = [r for r in cfg.other_folders if not cfg.absolute(r).is_dir()]
         out.append(Check(BAD if missing else OK, "library",
-                         f"{_home(cfg.dropbox_root)}, watching {', '.join(cfg.watched_names())}"
+                         ", ".join(cfg.watched_names())
                          + (f"; missing: {', '.join(missing)}" if missing else ""),
-                         "fix the watched folders on the settings page" if missing else ""))
+                         "fix the other folders on the settings page" if missing else ""))
         # Can they be read? macOS answers per program: this command (run from your
         # terminal) and the background service can get different answers.
-        blocked = [b for r in cfg.roots if (b := access.check(cfg.absolute(r), r))]
+        blocked = [b for r in cfg.watched if (b := access.check(cfg.absolute(r), r))]
         if blocked:
             out.append(Check(BAD, "folder access", f"this terminal cannot read {', '.join(b['path'] for b in blocked)} "
                                                    f"({blocked[0]['why']})",

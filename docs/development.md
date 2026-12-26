@@ -162,7 +162,7 @@ is already a work by itself is left there, and the page offers to attach it.
 | Index (rebuildable cache), the text of the PDFs (about 120 MB per 1,000 papers), search vectors, AI answers, reading ledger | `~/Library/Application Support/refs/index.db` |
 | Daily copies of the records, messages about them | `~/Library/Application Support/refs/copies/<library>/` |
 | Search model (about 130 MB, downloaded once), registry cache | `~/Library/Caches/refs/` |
-| Works, read records, rename journal, `review.json`, `collections.json`, `notices.json`, `library.bib`, annotation backups (synced) | `<library>/<state_dir>/`, `.refs/` by default |
+| Works, read records, rename journal, `review.json`, `collections.json`, `notices.json`, `library.bib`, annotation backups (synced) | `.refs/` in the library folder, or `state_dir` |
 | Reading notes | `<notes_folder>/<citekey>.md` (`obsidian_vault` and `obsidian_folder` in older settings files are still read) |
 | AI service keys (one each), OpenAlex key (optional) | macOS Keychain, item `refs` |
 | Login service, log | `~/Library/LaunchAgents/com.williamradaic.refs.plist`, `~/Library/Logs/refs.log` |
@@ -222,7 +222,7 @@ project or a course with a term; `collection.load` reads a course as a project.
 pokes it after every pass (the first one, at start, fills the index), the page after any edit, and it
 compares a fingerprint of the work files once a minute for changes from the
 command line or another Mac. The `file` field is JabRef's `:path:PDF` with a
-path relative to the .bib; the PDF is the copy in the quick-add (library)
+path relative to the .bib; the PDF is the copy in the library
 folder when there is one.
 
 The same thread keeps the projects' own `.bib` files that ask for it
@@ -230,12 +230,19 @@ The same thread keeps the projects' own `.bib` files that ask for it
 each is in `live-bib.json`, next to the index: digests of each entry's last
 texts. An entry whose text is not one of them was edited, and is left alone.
 
-### Watched folders, the library folder
+### The library folder, the other folders, stored paths
 
-`cfg.watched` is what is indexed: `roots` plus the folders of shared
+`cfg.watched` is what is indexed: `library`, `other_folders` and the folders of shared
 collections (read from `collections.json` when the settings load; the server
-reloads them when the registry changes them). The library folder is `dump`;
-`index.search` puts its copy first in every result's locations.
+reloads them when the registry changes them).
+`index.search` puts the library folder's copy first in every result's locations.
+
+The index and the records name a file by its path from `cfg.base`, the folder that
+holds the library folder, or as `~/...` or in full when it is elsewhere. Always go
+through `cfg.absolute` and `cfg.relative`. `state_dir` and `base_folder` are written
+to the settings file only when they are not the usual ones: for a library whose
+records are beside the library folder instead of in it (older ones), so that
+nothing has to move. `config._new_names` reads the settings of that time.
 
 Per file the index also keeps `marks_by` (everyone's marks by author) and
 `marks_latest`; files counted before those columns existed are counted again

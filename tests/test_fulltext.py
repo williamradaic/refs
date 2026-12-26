@@ -27,7 +27,7 @@ def paper(title, *pages):
 @pytest.fixture
 def lib(tmp_path, monkeypatch):
     root = tmp_path / "Dropbox"
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     files = {
         CREAM: paper("Split Apart", FILL + "Flavors are chosen to soften price competition. " + FILL,

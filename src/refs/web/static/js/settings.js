@@ -20,9 +20,9 @@ const LISTS = new Set(["folders", "globs", "authors", "tags"]);
 // Short choices are shown side by side; the others are a pop-up menu.
 const SIDE_BY_SIDE = new Set(["mode", "cite_style", "auto_process", "read_effort", "ask", "ask_effort"]);
 // A thin line goes above these.
-const RULED = new Set(["dump", "cite_style", "auto_process", "embedding_model", "library_proxy"]);
+const RULED = new Set(["downloads_folder", "cite_style", "auto_process", "embedding_model", "library_proxy"]);
 // The folder dialog each kind opens (/api/settings/folder).
-const DIALOG = { library: "library", folders: "folders", folder: "folder", notes: "notes", local: "local" };
+const DIALOG = { library: "library", folders: "folders", notes: "notes", local: "local" };
 
 const st = {
   data: null,          // what /api/settings said
@@ -171,7 +171,7 @@ function draw() {
       <button class="set-esc" data-set="close" aria-label="Close settings">esc</button>
       <header class="set-head"><h1>${esc(section.title)}</h1><p>${esc(section.intro)}</p></header>
       <div class="set-body" id="set-body" tabindex="-1" data-section="${section.id}">
-        ${data.not_set_up && section.id === "folders" ? `<p class="set-warn">${APP} is not set up yet: choose the folders that hold your papers.</p>` : ""}
+        ${data.not_set_up && section.id === "folders" ? `<p class="set-warn">${APP} is not set up yet: choose your library folder.</p>` : ""}
         ${section.id === "subjects" ? subjectRow() : ""}${section.id === "sources" ? openalexRow() : ""}${rows}
       </div>
       <div class="set-foot" id="set-foot" hidden></div>
@@ -465,13 +465,12 @@ const ACTIONS = {
 };
 
 async function chooseFolder(f) {
-  const answer = await post("/api/settings/folder", { prompt: `${f.label}:`, kind: DIALOG[f.kind],
-    ...(f.key !== "dropbox_root" && "dropbox_root" in st.draft ? { library: st.draft.dropbox_root } : {}) })
+  const answer = await post("/api/settings/folder", { prompt: `${f.label}:`, kind: DIALOG[f.kind] })
     .catch(() => ({ error: `${APP} is not answering.` }));
   if (answer.error) st.error = { key: f.key, message: answer.error };
   else if (!answer.path) return;                                    // cancelled
-  else if (f.kind === "folders") put(f.key, [...value(f.key).filter((v) => v !== answer.path), answer.path]);
-  else put(f.key, answer.short ?? answer.path);
+  else if (f.kind === "folders") put(f.key, [...value(f.key).filter((v) => v !== answer.short), answer.short]);
+  else put(f.key, answer.short);
   draw();
 }
 

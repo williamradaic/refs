@@ -107,7 +107,7 @@ def pull(cfg: Config, conn: sqlite3.Connection, work_id: str, source: str, *, in
     "backup" (the library copy as it was, under refs' folder) or None}.
     Refused when there is no library copy, when the two are different
     versions (their pages do not line up), or when either changed in the last
-    few minutes (Dropbox may still be syncing: a write now could make a
+    few minutes (a syncing app may still be syncing: a write now could make a
     conflicted copy)."""
     import time
 
@@ -125,7 +125,7 @@ def pull(cfg: Config, conn: sqlite3.Connection, work_id: str, source: str, *, in
     for rel in (source, target):
         if now - cfg.absolute(rel).stat().st_mtime < QUIET_SECONDS:
             raise Refused(f"{PurePosixPath(rel).name} changed in the last few minutes; try again once "
-                          "Dropbox has finished syncing it")
+                          "it has finished syncing")
     source_abs, target_abs = cfg.absolute(source), cfg.absolute(target)
     try:
         with pdf.open(source_abs) as src, pdf.open(target_abs) as dst:

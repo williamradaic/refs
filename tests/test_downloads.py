@@ -61,7 +61,7 @@ def home(tmp_path, monkeypatch):
     dl = tmp_path / "home" / "Downloads"
     dl.mkdir(parents=True)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "none.toml"))
     make_pdf(root / PROJECT / "blp.pdf", PAPER)                 # already in the library
@@ -252,7 +252,7 @@ def test_the_setting_must_be_a_folder_outside_the_library(home, tmp_path):
     assert settings.save({"downloads_folder": str(other)}).downloads_folder == other.resolve()
     with pytest.raises(settings.SettingError, match="not a folder"):
         settings.save({"downloads_folder": str(tmp_path / "nope")})
-    with pytest.raises(settings.SettingError, match="inside the library"):
+    with pytest.raises(settings.SettingError, match="watches that folder already"):
         settings.save({"downloads_folder": str(home.root / "papers-dump")})
     assert settings.save({"downloads_folder": ""}).downloads_folder is None
 

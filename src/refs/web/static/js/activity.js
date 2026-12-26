@@ -65,7 +65,7 @@ function drawChip() {
     : refused ? [`${count(blocked, "folder")} blocked`, "macOS is not letting it be read", true]
     : blocked ? ["waiting for macOS", "macOS is asking whether a folder may be read"]
     : s.pending ? ["changes seen", "Waiting for the folders to settle before reading them"]
-    : ["watching", `Following ${(s.roots ?? []).join(", ")}`];
+    : ["watching", `Following ${(s.watched ?? []).join(", ")}`];
   chip.textContent = text;
   chip.title = `${title}\nFolder activity (w)`;
   chip.classList.toggle("bad", Boolean(bad));
@@ -133,9 +133,9 @@ function drawPanel() {
   }
   put("recent", !s?.watching ? "" : `<h3 class="heading">Recent</h3>${s.recent?.length
     ? `<ul>${s.recent.map(recentRow).join("")}</ul>` : `<p class="dim">Nothing yet since ${APP} started.</p>`}`);
-  const roots = s?.roots ?? [], named = roots.length > 1 ? `${roots.slice(0, -1).join(", ")} and ${roots.at(-1)}` : roots[0];
+  const folders = s?.watched ?? [], named = folders.length > 1 ? `${folders.slice(0, -1).join(", ")} and ${folders.at(-1)}` : folders[0];
   put("foot", !s?.watching || !named ? "" : `Watching ${esc(named)}. ${{ all: "Every new PDF is read.",
-    dump: `New PDFs in ${esc(state.dump)} are read.`, none: "Nothing is read on its own." }[s.auto_process] ?? ""}`);
+    library: `New PDFs in ${esc(state.library)} are read.`, none: "Nothing is read on its own." }[s.auto_process] ?? ""}`);
 }
 
 export function toggleActivity(open = $("watchpanel").hidden) {

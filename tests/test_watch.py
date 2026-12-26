@@ -8,7 +8,7 @@ import os
 
 import pytest
 
-from refs import config, index, ingest, llm, pipeline, records, rename
+from refs import config, index, ingest, library, llm, pipeline, records, rename
 from refs.watch import Watcher
 
 COMPLETE = b"%PDF-1.4\n...pages...\n%%EOF\n"
@@ -21,7 +21,7 @@ def lib(tmp_path, monkeypatch):
     root = tmp_path / "Dropbox"
     (root / "phd").mkdir(parents=True)
     (root / "papers-dump").mkdir()
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "none.toml"))
 
@@ -90,8 +90,8 @@ def test_auto_process_setting(lib):
     lib.write("phd/research/bets/readings/a.pdf", COMPLETE + b"a")
     lib.write("papers-dump/b.pdf", COMPLETE + b"b")
     assert [i.processed_now for i in lib.watcher(auto_process="none").run_pass()] == []
-    done = lib.watcher(auto_process="dump").run_pass()
-    assert [i.file_hash for i in done] and all(ingest.in_dump(config.load(), i.rel) for i in done)
+    done = lib.watcher(auto_process="library").run_pass()
+    assert [i.file_hash for i in done] and all(library.holds(config.load(), i.rel) for i in done)
     assert lib.calls == ["papers-dump/b.pdf"]
 
 
@@ -138,7 +138,7 @@ def test_only_one_watcher_per_mac(lib):
 def test_free_name_keeps_an_existing_wp_suffix(tmp_path, monkeypatch):
     root = tmp_path / "Dropbox"
     (root / "papers-dump").mkdir(parents=True)
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "none.toml"))
     cfg = config.load()

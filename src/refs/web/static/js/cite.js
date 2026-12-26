@@ -10,10 +10,10 @@ export function preferredCitekey(item) {
   const colBib = state.collection && state.collectionInfo?.[state.collection]?.bib_file;
   const bibKeys = item.bib_keys ?? state.currentWork?.bib_keys ?? {};
   if (colBib) {
-    const clean = colBib.replace(/^(~|Dropbox)\//, "");
+    const clean = colBib.replace(/^~\//, "");
     const base = clean.split("/").pop();
     for (const [k, file] of Object.entries(bibKeys)) {
-      const f = String(file).replace(/^(~|Dropbox)\//, "");
+      const f = String(file).replace(/^~\//, "");
       if (f === clean || f.endsWith("/" + clean) || (base && f.endsWith("/" + base))) {
         return { key: k, alias: true, file: f };
       }

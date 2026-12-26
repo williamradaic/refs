@@ -1,13 +1,13 @@
-"""Bring PDFs that are already in Dropbox fully into the library.
+"""Bring PDFs that are already in the watched folders fully into the library.
 
 "Fully" means: read and looked up (the pipeline), filed under a work, and,
-inside the dump, renamed to the house convention. `refs add` and the folder
+inside the library folder, renamed to the house convention. `refs add` and the folder
 watcher both end here, so a paper saved from the browser, dropped on the web
-page, or saved into papers-dump in Finder is treated the same way.
+page, or saved into the library folder in Finder is treated the same way.
 
 Only one ingest runs at a time on this Mac, across processes (the web server,
 its watcher, and any `refs add` started by hand). Without that, a file saved
-into the dump by `refs add` would also be picked up by the watcher a few
+into the library folder by `refs add` would also be picked up by the watcher a few
 seconds later, and the model would be paid twice to read it.
 """
 
@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Callable, Iterator
 
-from . import appendices, budget, providers, records, rename, storage, works
+from . import appendices, budget, library, providers, records, rename, storage, works
 from . import scan as scanner
 from .config import Config
 
@@ -61,14 +61,10 @@ def exclusive(cfg: Config) -> Iterator[None]:
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def in_dump(cfg: Config, rel: str) -> bool:
-    return rel.startswith(cfg.dump.rstrip("/") + "/")
-
-
 def looks_complete(cfg: Config, rel: str) -> bool:
     """True if the PDF seems fully written: it ends with the "%%EOF" marker.
 
-    A browser or Dropbox may still be writing a file when it first appears;
+    A browser or a syncing app may still be writing a file when it first appears;
     reading it then would cache a reading of half a document. A file that is
     not complete yet is skipped, and its next change triggers another look.
     """
@@ -86,25 +82,25 @@ def _existing_read_hashes(cfg: Config) -> set[str]:
         return set()
 
 
-def unread_files(cfg: Config, conn: sqlite3.Connection, *, dump_only: bool = False) -> list[tuple[str, str]]:
+def unread_files(cfg: Config, conn: sqlite3.Connection, *, library_only: bool = False) -> list[tuple[str, str]]:
     """Indexed files the pipeline has never seen, as (path, hash) pairs.
 
     PDFs filed under an imported reference (zotero.py) are included, unless
-    `dump_only`: they came with a record, but nobody has checked it.
+    `library_only`: they came with a record, but nobody has checked it.
     A file counts as seen if it, or the version it replaced (an annotated copy
     is a new hash), has a read record. Files whose reading failed are not
     retried here: `refs process` retries those on request, so a persistent
     failure is not paid for on every change.
     """
-    dump_prefix = cfg.dump.rstrip("/") + "/"
-    if dump_only:
+    prefix = cfg.library + "/"
+    if library_only:
         rows = conn.execute(
             "SELECT p.path, p.hash, f.supersedes FROM paths p JOIN files f USING(hash) "
             "WHERE f.status IS NULL AND p.path LIKE ? ORDER BY p.path",
-            (dump_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",),
+            (prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",),
         ).fetchall()
         # Filter strictly by prefix (avoiding any LIKE edge cases with special chars).
-        rows = [r for r in rows if r["path"].startswith(dump_prefix)]
+        rows = [r for r in rows if r["path"].startswith(prefix)]
     else:
         rows = conn.execute(
             "SELECT p.path, p.hash, f.supersedes FROM paths p JOIN files f USING(hash) "
@@ -121,9 +117,9 @@ def unread_files(cfg: Config, conn: sqlite3.Connection, *, dump_only: bool = Fal
         sup = row["supersedes"]
         if sup and sup in seen_reads and records.load_read(cfg, sup) is not None:
             continue
-        # One file in several places is read once; a copy in the dump is
+        # One file in several places is read once; one in the library folder is
         # preferred, because only there does the app rename it.
-        if file_hash not in chosen or (rel.startswith(dump_prefix) and not chosen[file_hash].startswith(dump_prefix)):
+        if file_hash not in chosen or (rel.startswith(prefix) and not chosen[file_hash].startswith(prefix)):
             chosen[file_hash] = rel
     return sorted((rel, h) for h, rel in chosen.items())
 
@@ -213,7 +209,7 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
            progress: Callable[[int, int, str], None] | None = None,
            on_result: Callable[[Ingested], None] | None = None,
            budget_left: float | None = None) -> list[Ingested]:
-    """Process, file and (inside the dump) rename the given (path, hash) pairs.
+    """Process, file and (inside the library folder) rename the given (path, hash) pairs.
 
     The caller holds `exclusive(cfg)` and has scanned, so every path is indexed.
     Files that already have a read record are not read again (no cost).
@@ -293,9 +289,9 @@ def ingest(cfg: Config, conn: sqlite3.Connection, files: list[tuple[str, str]], 
             records.write_json(works.works_dir(cfg) / f"{mutable['id']}.json", mutable)
             item.work = mutable
 
-    # 3. Inside the dump, a verified paper gets its proper name straight away.
+    # 3. Inside the library folder, a verified paper gets its proper name straight away.
     for item in results:
-        if item.work is None or not in_dump(cfg, item.rel):
+        if item.work is None or not library.holds(cfg, item.rel):
             continue
         current = PurePosixPath(item.rel).name
         downloaded = current.startswith("added-")      # the app's own temporary name
@@ -349,7 +345,7 @@ def add_appendix(cfg: Config, conn: sqlite3.Connection, rel: str, file_hash: str
     read, so it costs nothing. In the library folder it takes the paper's name
     plus "-appendix". Returns its path. The caller holds `exclusive(cfg)`."""
     work = appendices.link(cfg, conn, work_id, file_hash, label=label)["work"]
-    if in_dump(cfg, rel):
+    if library.holds(cfg, rel):
         current = PurePosixPath(rel).name
         name = rename.proposed_name(work, current, appendix=True, allow_unverified=current.startswith("added-"))
         name = rename.free_name(cfg, rel, name, False) if name else None

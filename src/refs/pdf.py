@@ -239,7 +239,7 @@ class Document:
 @contextmanager
 def open(path: Path) -> Iterator[Document]:             # noqa: A001 (read as pdf.open)
     """Open a PDF for reading. PdfError when it is damaged or needs a password."""
-    # macOS may ask you about a folder, or Dropbox may have to download the
+    # macOS may ask you about a folder, or a syncing app may have to download the
     # file. Both happen here, before the lock, so other PDFs do not wait.
     with Path(path).open("rb") as handle:
         handle.read(1)

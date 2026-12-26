@@ -30,16 +30,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import contexts, looks, records
+from . import config, contexts, looks, records
 
 if TYPE_CHECKING:
     import sqlite3
 
     from .config import Config
 
-# Folder-derived collections are not made for these areas: the quick-add folder
+# Folder-derived collections are not made for these areas: the library folder
 # is the library itself, and "other" is whatever no rule recognised.
-NO_COLLECTION_AREAS = {"dump", "other"}
+NO_COLLECTION_AREAS = {"other"}
 # One part of a name: lowercase letters, digits, dot, underscore, hyphen.
 _PART = r"[a-z0-9][a-z0-9._-]*"
 NAME_RE = re.compile(rf"^{_PART}(/{_PART})*$")
@@ -174,7 +174,7 @@ def register(cfg: Config, name: str, *, folder: str | None = None, shared: bool 
     """Add a collection to the registry, or update the details given for one.
 
     Returns its entry. A detail left as None stays as it was. `folder` is
-    relative to the library (Dropbox) root. `bib_live`: keep
+    a stored path (config.py). `bib_live`: keep
     that .bib file up to date (livebib.py). `order` and `label` place a part
     in its project's reading list (3, "Demand estimation II"); for a project,
     `order` is its place in the sidebar. `icon` and `color` are looks.py's names; "" goes back to the
@@ -185,9 +185,9 @@ def register(cfg: Config, name: str, *, folder: str | None = None, shared: bool 
     name = clean_name(name)
     if folder:
         folder = folder.strip()
-        if folder.startswith(("~", "/")) or ".." in folder.split("/"):
-            raise Invalid("the folder is given relative to the library folder, e.g. Research/bets")
-        folder = folder.strip("/")
+        if ".." in folder.split("/"):
+            raise Invalid("give the folder in full, e.g. ~/Dropbox/bets")
+        folder = config.stored(folder, cfg.base)
     try:
         looks.check(icon, color)
     except looks.Invalid as error:
@@ -226,7 +226,7 @@ def _new_entry() -> dict:
 
 def bib_path(cfg: Config, entry: dict) -> Path | None:
     """A collection's .bib file as a path on this Mac: "~/..." or "/..." as
-    given, anything else inside the library (Dropbox) folder."""
+    given, anything else from the base folder (config.py)."""
     text = (entry or {}).get("bib_file")
     if not text:
         return None

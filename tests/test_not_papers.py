@@ -16,11 +16,11 @@ from test_works import write_read
 def lib(tmp_path, monkeypatch):
     root = tmp_path / "Dropbox"
     (root / "Papers").mkdir(parents=True)
-    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_BASE_FOLDER", str(root))
     monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
     monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
     (tmp_path / "config.toml").write_text(
-        'roots = ["Papers"]\ndump = "Papers"\nmaterial_dirs = ["canvas-sync"]\n')     # a setting that is gone
+        'library = "Papers"\nmaterial_dirs = ["canvas-sync"]\n')     # a setting that is gone
     cfg = config.load()
 
     def add(name, **about):
@@ -65,7 +65,7 @@ def test_find_lists_them_only_when_asked(lib, capsys):
 
 def test_nothing_saved_is_lost(lib):
     cfg, slides = lib
-    assert (cfg.dropbox_root / "Papers/b.pdf").is_file()
+    assert (cfg.base / "Papers/b.pdf").is_file()
     assert pipeline.load_read(cfg, slides)["reading"]["kind"] == "slides"
     # Looking it up again still works with a kind the model no longer gives.
     old = pipeline.load_read(cfg, slides)

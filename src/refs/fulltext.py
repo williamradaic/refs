@@ -404,7 +404,7 @@ def of_paper(conn: sqlite3.Connection, terms: list[str], unit: str, *, economics
                           "AND hash IN (SELECT hash FROM paths)", (unit, unit)).fetchall()
     appendix = {h: bool(extra) for h, extra in hashes}
     found = _pages(conn, _words(query.phrases(terms)[0], economics), appendix) if appendix else []
-    library = {h for (h,) in conn.execute("SELECT hash FROM paths WHERE area='dump'")} if found else set()
+    library = {h for (h,) in conn.execute("SELECT hash FROM paths WHERE area='library'")} if found else set()
     paper = max((p for p in found if not appendix[p[2]]), key=lambda p: (p[0], p[2] in library), default=None)
     found = [p for p in found if appendix[p[2]] or p[2] == paper[2]]
     best = sorted(found, key=lambda p: (-p[0], p[3]))[:limit]
@@ -417,7 +417,7 @@ def _passage(conn: sqlite3.Connection, words: list[_Word], found: tuple, *, lead
     _, row, file_hash, page = found
     body = conn.execute("SELECT body FROM texts WHERE id=?", (row,)).fetchone()
     where = conn.execute("SELECT p.path, f.appendix FROM paths p JOIN files f ON f.hash = p.hash WHERE p.hash=? "
-                         "ORDER BY p.area <> 'dump', p.path", (file_hash,)).fetchone()
+                         "ORDER BY p.area <> 'library', p.path", (file_hash,)).fetchone()
     return {"page": page, "path": where["path"] if where else None, "appendix": where["appendix"] if where else None,
             "parts": passage(_unpack(body["body"]), words, lead=lead) if body else []}
 
