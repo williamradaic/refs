@@ -112,7 +112,7 @@ Search starts instant and free, escalating to the AI only when needed:
 | **Meaning (local)** | On-device embedding model matches descriptions against titles, tags, summaries, notes, and highlights — so *"frozen desserts"* finds an ice-cream demand paper. | Free |
 | **AI rerank** | Ranks ~40 local candidates and explains *why* each fits. Triggered only when you press Enter on a natural-language description and local results look unsure, or explicitly via `?` / `refs ask`. | ~$0.0005 (capped at \$1/mo) |
 
-Put words in quotes to find them exactly as they stand (`"selective labels"`). Combine free text with structured filters: `#project` (or `project:`), `area:`, `in:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`, `has:retraction`, `has:correction`.
+Put words in quotes to find them exactly as they stand (`"selective labels"`). Combine free text with structured filters: `#project` (or `project:`), `area:`, `in:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`, `has:retraction`, `has:correction`. Years take ranges: `year:2010-2015`, `year:2010-`, `year:>2015`. A minus leaves something out: `-survey`, `-"field experiment"`, `-author:smith`, `-#thesis` (it looks at a paper's details, not inside its PDF). If a search finds nothing because of a slip of the keyboard, refs suggests what you probably meant.
 
 ### Reading status, reading log, queue & searchable PDF highlights
 - **4-state reading cycle** (`r`): `unread` (`○`) → `skimmed` (`◔`) → `reading` (`◐`) → `read` (`●`). Manual choices always win; otherwise `refs` detects reading progress automatically from your own PDF highlights, underlines, notes, and ink (marks on ≥30% of pages and ≥5 pages → *read*; ≥2 pages → *reading*; books >150 pages cap at *reading*). Configure your annotation author names under Settings (*"find names in my PDFs"*) so an instructor's or coauthor's markup never counts as yours.
@@ -210,8 +210,8 @@ Everything can be changed later under **Settings** (`,`). Run `refs doctor` anyt
 | `/` | Focus search (`Esc` clears) | `q` / `Q` | Toggle queue / queue with a 1-line reason |
 | `⏎` / `o` | Open PDF in browser tab (`p` Preview, `f` Finder, `A` its appendix) | `n` | Edit reading note |
 | `a` | Add a paper: a link, DOI, title, ISBN, PubMed number (`Shift+Enter` also queues) | `y` / `b` / `c` | Copy citekey (project key first) / BibTeX / finished citation |
-| `#` | Add paper or selection to a project | `x` / `⌘A` | Multi-select rows (selection persists across searches) |
-| `u` | Undo copying in papers from coauthors | `.` | Context menu for paper or selection |
+| `#` / `T` | Add paper or selection to a project / tag it | `x` / `⌘A` | Multi-select rows (selection persists across searches) |
+| `u` / `⌘Z` | Undo what you did last: reading status, queue, tags, edits, projects, renames, papers taken from coauthors | `.` | Context menu for paper or selection |
 | `[` / `]` | Hide or show the library sidebar / the details | `F10` | The menu bar, from the keyboard |
 | `,` / `w` / `R` | Settings / watcher status / rescan | `?` | Every shortcut and search filter (`t` toggles light/dark) |
 

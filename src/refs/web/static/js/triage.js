@@ -9,12 +9,12 @@ import { authorsShort, barHtml, listToken, search, select } from "./list.js";
 import { changeWork, showEditor } from "./record.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
+import { lastUndo, undoable } from "./undo.js";
 
 // Renames and filings, the last ones first.
-export async function undoBatch(count) {
+export async function undoFiles(count) {
   const result = await post("/api/undo", { count });
-  state.lastBatch = 0;
-  state.lastFiled = 0;
+  if (result.restored === undefined) { sayBad(result.detail ?? result.error ?? "The files could not be put back."); return; }
   if (result.problem) say(`Undone: ${result.restored} of ${count}. ${result.problem}`, 15000, { tone: "warn" });
   else say(`Undone: ${result.restored} of ${count}.`);
   loadSidebar(); search();
@@ -92,11 +92,12 @@ const row = (r, tick, attrs = "", end = `<span class="pr" title="${esc(r.prop)}"
     r.tkind === "review" ? "needs review" : r.tkind}</span><span class="su" title="${esc(r.sub)}">${esc(r.sub)}</span>${end}</div>`;
 
 function drawTriageList() {
+  const renamed = lastUndo()?.renames;
   const rows = state.items, t = state.triage, of = (kind) => rows.filter((r) => r.tkind === kind).length;
   const safe = safeCopies().length, renames = of("rename"), ticked = triageTicks.size;
-  $("count").textContent = [ticked && `${ticked} ticked`, state.lastBatch && "u undoes"].filter(Boolean).join(" · ") || `${rows.length} to decide`;
+  $("count").textContent = [ticked && `${ticked} ticked`, renamed && "u undoes"].filter(Boolean).join(" · ") || `${rows.length} to decide`;
   let html = `<div class="listtop">${barHtml(`<h1>${t.only ? TRIAGE_KINDS[t.only] : "Triage"}</h1>`, `${rows.length} to decide`,
-    (state.lastBatch ? `<button class="btn" data-undo="${state.lastBatch}">Undo${state.lastBatch > 1 ? ` all ${state.lastBatch}` : ""} <kbd>u</kbd></button>` : "")
+    (renamed ? `<button class="btn" data-undo="1">Undo${renamed > 1 ? ` all ${renamed}` : ""} <kbd>u</kbd></button>` : "")
     + (renames ? `<button class="btn" data-tri-rename-all="1">Rename all ${renames}</button>` : "")
     + (safe ? `<button class="btn" data-apply-safe="1" title="Trash the extra copies where nothing is lost">Clear ${count(safe, "safe copy", "safe copies")}</button>` : "")
     + (ticked ? `<button class="btn main" data-tri-accept="1">Accept ${ticked} ticked <kbd>A</kbd></button>` : ""))}</div>`;
@@ -135,7 +136,7 @@ function triageOptions(r) {
   if (r.tkind === "rename") return [["Rename it", () => triageRename([r])]];
   const path = r.locations?.[0]?.path;
   return [
-    ["Accept the record as it is", () => changeWork("confirm", {}, "Accepted as is")],
+    ["Accept the record as it is", () => changeWork("confirm", {}, "Accepted as is", `accepting the record of ${r.citekey}`, r.work_id)],
     path && ["Read the PDF again", () => rereadPdfs({ workIds: [r.work_id], label: r.citekey ?? fileOf(path), keepId: r.id })],
   ].filter(Boolean);
 }
@@ -203,9 +204,10 @@ export async function triageRename(rows) {
   if (!rows.length) return;
   say(`Renaming ${rows.length} …`, 0);
   const result = await post("/api/renames/apply", { paths: rows.map((r) => r.path) });
-  state.lastBatch = result.done ?? 0;
+  const n = result.done ?? 0;
   rows.forEach((r) => triageTicks.delete(triKey(r)));
-  say(`Renamed ${result.done} file${result.done === 1 ? "" : "s"}. Press u to undo.`);
+  say(`Renamed ${count(n, "file")}.`, 9000,
+    { actions: n ? undoable(`renaming ${count(n, "file")}`, () => undoFiles(n), { renames: n }) : [] });
   loadSidebar(); search();
 }
 async function triageCopies(rows) {
@@ -241,7 +243,6 @@ export function triageKey(event) {
     drawTriageList(); select(state.selected + 1); return true;
   }
   if (key === "A") { triageAcceptTicked(); return true; }
-  if (key === "u" && state.lastBatch) { undoBatch(state.lastBatch); return true; }
   if (key === "e" && r.tkind === "review") { showTab(4); showEditor(); return true; }
   if (key === "Escape" && triageTicks.size) { triageTicks.clear(); drawTriageList(); select(state.selected, false); return true; }
   return false;

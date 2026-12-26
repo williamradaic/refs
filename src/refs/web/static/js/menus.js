@@ -13,7 +13,7 @@ import { act, identify, rereadPdfs, setRead } from "./actions.js";
 import { $, copyBibtex, copyText, get, post, saveRis, saveText, say, sayBad } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks, renameAppendix } from "./appendices.js";
 import { APP } from "./brand.js";
-import { batchAct, clearMarks, markRow, paintMarks } from "./batch.js";
+import { batchAct, clearMarks, markRow, markSelected, paintMarks } from "./batch.js";
 import { CITE_STYLES, citeStyle, copyCitations, keptBib, preferredCitekey, retractedNote } from "./cite.js";
 import { openCollectionPlace } from "./collections.js";
 import {
@@ -40,7 +40,10 @@ import {
   pinCollections, saveSide, sectionTitle, sectionTops, stepIn, tucked,
 } from "./sidebar.js";
 import { state } from "./state.js";
+import { openTag, untag, yourTags } from "./tags.js";
+import { lastUndo, undo } from "./undo.js";
 import { modCtx } from "./views.js";
+import { short } from "./words.js";
 import { handleWorkspaceAction } from "./workspace.js";
 
 const papers = (n) => `${n.toLocaleString()} ${n === 1 ? "paper" : "papers"}`;
@@ -100,12 +103,13 @@ export function paperMenu(row) {
       { label: "Save RIS file…", run: () => saveRis({ work_ids: [w] }) }] },
     SEP,
     w && { label: "Add to a project…", key: "#", run: () => openAddTo([w]) },
+    w && { label: "Add a tag…", key: "T", run: () => openTag([w]) },
     here && { label: `Take out of ${state.collection}`, run: () => collect([w], state.collection, false) },
     SEP,
     w && { label: "Write a note", key: "n", run: inDetails(focusNote) },
     w && { label: "Edit the record…", run: inDetails(showEditor) },
     w && ["needs-review", "extracted", "imported"].includes(item.status)
-      && { label: "Accept the record as it is", run: async () => { await ready; changeWork("confirm", {}, "accepted as it is"); } },
+      && { label: "Accept the record as it is", run: async () => { await ready; changeWork("confirm", {}, "accepted as it is", `accepting the record of ${item.citekey}`); } },
     has && (w || item.status) && { label: "Read the PDF again…", run: async () => {
       await ready;
       const edits = state.currentWork?.id === w ? state.currentWork.user?.overrides : null;
@@ -126,15 +130,6 @@ export function paperMenu(row) {
   ] };
 }
 
-async function markSelected(status) {
-  const items = [...state.marked.values()].filter((i) => i.work_id);
-  for (const item of items) {
-    const done = await post(`/api/work/${item.work_id}/read`, { status, context: state.collection });
-    if (!done.detail) Object.assign(item, done);
-  }
-  say(`Marked ${papers(items.length)} ${status}.`);
-  loadSidebar(); search(state.items[state.selected]?.id ?? null);
-}
 export const selectedKeys = () => [...state.marked.values()].filter((i) => i.citekey).map((i) => preferredCitekey(i).key);
 export const selectedWorks = () => [...state.marked.values()].map((i) => i.work_id).filter(Boolean);
 export const copyKeys = (keys) => copyText(keys.join(", "), `Copied ${keys.length === 1 ? keys[0] : `${keys.length} keys`}.`);
@@ -145,7 +140,7 @@ export function selectionMenu() {
   const noPdf = !items.some((i) => i.locations?.length) && "none of them has a PDF yet";
   const none = !ids.length && "none of them has a record yet";
   const statuses = new Set(items.map((i) => i.read_status ?? "unread"));
-  const project = state.collectionInfo?.[state.collection];
+  const project = state.collectionInfo?.[state.collection], yours = yourTags(items);
   const bib = !project?.bib_live && project?.bib_file;       // one kept up to date has them already
   return { title: `${papers(items.length)} selected`, items: [
     { label: "Put on the queue", off: none, run: () => batchAct("queue") },
@@ -160,6 +155,9 @@ export function selectionMenu() {
     SEP,
     { label: "Add to a project…", key: "#", off: none, run: () => batchAct("collect") },
     state.collection && { label: `Take out of ${state.collection}`, run: () => batchAct("uncollect") },
+    { label: "Add a tag…", key: "T", off: none, run: () => batchAct("tag") },
+    { label: "Take off a tag", off: none || (!yours.length && "none of them has a tag of yours"),
+      sub: yours.map((tag) => ({ label: tag, run: () => untag(ids, tag) })) },
     bib && { label: `Add to ${bib.split("/").pop()}`, off: none, run: () => batchAct("append-bib") },
     SEP,
     { label: "Read the PDFs again…", off: noPdf, run: () => batchAct("reread") },
@@ -405,7 +403,7 @@ const BAR = {
     { label: "Settings…", key: ",", run: press(",") },
   ],
   Edit: () => [
-    { label: "Undo the last copies", key: "u", off: !state.lastFiled && "nothing to undo", run: press("u") },
+    { label: lastUndo() ? `Undo ${short(lastUndo().what, 40)}` : "Undo", key: "u", off: !lastUndo() && "nothing to undo", run: () => undo() },
     SEP,
     { label: "Find", key: "/", run: press("/") },
     SEP,

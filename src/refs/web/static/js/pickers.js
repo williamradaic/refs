@@ -11,6 +11,7 @@ import { say, sayBad } from "./messages.js";
 import { projectIcon } from "./projects.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
+import { undoable } from "./undo.js";
 import { count, fileName } from "./words.js";
 
 const selectedId = () => state.items[state.selected]?.id ?? null;
@@ -85,7 +86,7 @@ export async function openAddTo(ids) {
 
 // Put papers into a project, or take them out, and update their rows
 // where they are, so the list keeps its place. Returns what went wrong, if anything did.
-export async function collect(ids, name, add = true) {
+export async function collect(ids, name, add = true, undoing = false) {
   if (!ids.length || !name) return null;
   const answer = await post("/api/collections/change", { work_ids: ids, name, add });
   if (answer.detail) { if (!add) sayBad(answer.detail); return answer.detail; }
@@ -97,7 +98,8 @@ export async function collect(ids, name, add = true) {
   const copied = answer.copied?.length ? ` ${count(answer.copied.length, "PDF")} copied to the shared folder.` : "";
   const missed = answer.not_copied?.length ? ` ${count(answer.not_copied.length, "PDF")} not copied: ${answer.not_copied[0].why}.` : "";
   const stays = !add && n < ids.length ? " A paper whose PDF is in its folder stays in it." : "";
-  const undo = n ? [{ label: "Undo", run: () => collect(answer.changed, project, !add) }] : [];
+  const undo = n && !undoing ? undoable(add ? `adding ${papers} to ${project}` : `taking ${papers} out of ${project}`,
+    () => collect(answer.changed, project, !add, true)) : [];
   if (add) {
     say((n ? `Added ${papers} to ${project}.` : `Already in ${project}.`) + copied + missed, 9000, {
       tone: missed ? "warn" : "ok",

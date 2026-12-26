@@ -10,8 +10,7 @@ export const SHORTCUTS = [
   ["Open", [["⏎", "the PDF"], ["p", "in Preview"], ["f", "in Finder"], ["A", "its appendix"]]],
   ["Read", [["q", "queue"], ["Q", "queue, with a reason"], ["r", "next reading status"], ["n", "write a note"], ["1–4", "the tabs"]]],
   ["Copy", [["c", "citation"], ["b", "BibTeX"], ["y", "key"]]],
-  ["Organize", [["#", "add to a project"], 
-    ["u", "undo the last move"]]],
+  ["Organize", [["#", "add to a project"], ["T", "add a tag"], ["u ⌘Z", "undo what you did last"]]],
   ["Select", [["x", "this paper"], ["⌘A", "every paper"], ["⌘", "with a click: one more"], ["⇧", "with a click: a range"]]],
   ["Window", [["[ ]", "the library, the details"], ["a", "add a paper"], [".", "the paper’s menu"], ["F10", "the menu bar"],
     ["w", "folder activity"], [",", "settings"], ["t", "light or dark"],
@@ -20,12 +19,15 @@ export const SHORTCUTS = [
 
 // The everyday filters, shown with the keys; then the rest, in their own window.
 export const FILTERS = [
-  ["#bets", "a project"], ["author:smith", "an author"], ["year:2019", "a year"],
+  ["#bets", "a project"], ["author:smith", "an author"], ["year:2010-2015", "a year or years"],
   ["tag:theory", "a field or method"], ["read:unread", "a reading status"], ["queued:yes", "on the queue"],
   ["status:needs-review", "to check"], ["has:retraction", "retracted"],
+  ["-survey", "without a word"],
 ];
 export const MORE_FILTERS = [
   ["#thesis/lit", "one part of a project"], ["project:lit", "every project or part with that name"],
+  ["year:>2015", "after a year"], ["-author:smith", "leaves out what a filter finds"],
+  ["-\"field experiment\"", "without these words in a row"],
   ["kind:book", "books only"], ["kind:other", "PDFs that are not papers"], ["has:appendix", "with an online appendix"], ["has:correction", "corrected since"],
 ];
 

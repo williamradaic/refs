@@ -19,7 +19,9 @@ import { openSettings } from "./settings.js";
 import { openShortcuts, shortcutsOpen } from "./shortcuts.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
-import { TRIAGE_VIEWS, triageKey, undoBatch } from "./triage.js";
+import { openTag } from "./tags.js";
+import { TRIAGE_VIEWS, triageKey } from "./triage.js";
+import { undo } from "./undo.js";
 import { REVIEW_VIEWS } from "./views.js";
 import { count } from "./words.js";
 
@@ -31,7 +33,7 @@ import { count } from "./words.js";
 const KEYSETS = {
   list:  [["j k", "move"], ["⏎", "open"], ["q", "queue"], ["r", "status"], ["n", "note"], ["c b y", "copy"], ["1–4", "tabs"],
           [".", "menu"], ["[ ]", "sidebars"], ["?", "all keys"]],
-  marked: [["x", "select"], ["⌘A", "all"], ["#", "add to"], ["c b y", "copy"], ["esc", "clear"],
+  marked: [["x", "select"], ["⌘A", "all"], ["#", "add to"], ["T", "tag"], ["c b y", "copy"], ["esc", "clear"],
            [".", "menu"], ["?", "all keys"]],
   note:  [["esc", "save and leave"], ["⌘S", "save"]],
   triage: [["j k", "move"], ["⏎", "accept"], ["1–3", "choose"], ["s", "skip"], ["x", "tick"], ["A", "accept ticked"],
@@ -83,6 +85,7 @@ document.addEventListener("keydown", async (event) => {
     paintMarks();
     return;
   }
+  if ((event.metaKey || event.ctrlKey) && event.key === "z" && !event.altKey) { event.preventDefault(); undo(); return; }
   const key = event.key;
   // [ and ] need Alt on some keyboards (German, Portuguese, …).
   if ((key === "[" || key === "]") && !event.metaKey) { event.preventDefault(); togglePanel(key === "[" ? "side" : "detail"); return; }
@@ -105,12 +108,18 @@ document.addEventListener("keydown", async (event) => {
     const id = state.items[state.selected]?.work_id;
     if (id) openAddTo([id]);
   }
+  else if (key === "T") {
+    event.preventDefault();
+    if (state.marked.size) { batchAct("tag"); return; }
+    const id = state.items[state.selected]?.work_id;
+    if (id) openTag([id]);
+  }
   else if (key === "x" && state.items.length) {
     markRow(state.selected);
     select(state.selected + 1);              // also redraws the detail pane
     paintMarks();
   }
-  else if (key === "u" && state.lastFiled) undoBatch(state.lastFiled);
+  else if (key === "u") undo();
   else if (key === "Escape" && closeOver()) event.preventDefault();
   else if (key === "Escape" && !$("watchpanel").hidden) toggleActivity(false);
   else if (key === "Escape" && state.marked.size) clearMarks();

@@ -48,15 +48,12 @@ export async function search(keepId = null, ask = "off") {
     pushHash(state, null);
     return REVIEW_VIEWS[state.view](token);
   }
-  // The sidebar selection becomes ordinary filters in front of the typed query.
+  // The sidebar selection becomes ordinary filters, beside the typed query.
   const parts = [];
   if (state.collection) parts.push(`#${state.collection}`);
   if (state.context) parts.push(state.context === "library" ? "area:library" : `in:${state.context}`);
   if (state.tag) parts.push(`tag:${state.tag.replace(/\s+/g, "-")}`);
-  if (state.query) parts.push(state.query);
-  // The typed query goes first, so a leading "?" (always ask the AI) stays leading.
-  if (state.query) parts.unshift(parts.pop());
-  const url = `/api/search?q=${encodeURIComponent(parts.join(" "))}&view=${state.view}` +
+  const url = `/api/search?q=${encodeURIComponent(state.query)}&within=${encodeURIComponent(parts.join(" "))}&view=${state.view}` +
     `&ask=${ask}&inside=1`;
   const controller = new AbortController();
   searchAbort = controller;
@@ -85,6 +82,7 @@ export async function search(keepId = null, ask = "off") {
   state.asked = Boolean(data.asked);      // the AI chose this order: keep it unsorted
   state.insideTotal = data.inside ?? 0;   // papers with the words only inside their PDF
   state.searchError = data.error ?? "";
+  state.better = data.better ?? null;     // a slip of the keyboard, and what was probably meant
   if (data.error) sayBad(data.error);
   else if (data.message) say(sentence(data.message), 9000);
   else if (ask !== "off") say("");
@@ -209,11 +207,13 @@ const papers = (n) => `${n.toLocaleString()} ${n === 1 ? "paper" : "papers"}`;
 export const citeAllHtml = `<span class="btn-split"><button class="btn" data-ws="cite-all">Cite all</button><button class="btn"
   data-popup="cite" aria-label="Choose a citation style" aria-haspopup="menu">${ICONS.down}</button></span>`;
 
+// The words a mistyped search probably meant, to show.
+export const meant = () => state.better.words.join(" ");
+
 // Rows ticked, a search, or a project each have a bar; the plain list has none.
 function topBar() {
   if (state.marked.size) {
-    return barHtml(`<strong>${state.marked.size} selected</strong>`, "", `<button class="btn" data-batch="move">Move to… <kbd>F</kbd></button>
-      <button class="btn" data-batch="copy">Copy to… <kbd>C</kbd></button><button class="btn" data-batch="collect">Add to… <kbd>#</kbd></button>
+    return barHtml(`<strong>${state.marked.size} selected</strong>`, "", `<button class="btn" data-batch="collect">Add to… <kbd>#</kbd></button><button class="btn" data-batch="tag">Tag… <kbd>T</kbd></button>
       <button class="btn" data-batch="queue">Queue</button><button class="btn" data-batch="read">Mark read</button>
       <button class="btn" data-batch="clear">Clear <kbd>esc</kbd></button>`);
   }
@@ -224,9 +224,10 @@ function topBar() {
       : words && meaning ? `${words} with the words, ${meaning} on the subject` : meaning ? "on the subject, without the words" : "";
     const inside = by(["text"]), main = listed().length - inside;
     const also = inside && (main ? `${state.insideTotal.toLocaleString()} more inside the PDFs` : "with the words inside the PDF");
+    const better = state.better && main ? `<button class="btn" data-ws="better">Did you mean ${esc(meant())}?</button>` : "";
     return barHtml(`<strong>${papers(main || state.insideTotal)}</strong>`,
       [state.collection && `in ${esc(state.collection)}`, how, also].filter(Boolean).join(", "),
-      (state.items.length ? citeAllHtml : "") + `<button class="btn" data-ws="clear-search">Clear <kbd>esc</kbd></button>`);
+      better + (state.items.length ? citeAllHtml : "") + `<button class="btn" data-ws="clear-search">Clear <kbd>esc</kbd></button>`);
   }
   return state.collection ? renderCollectionBar(state) : "";
 }

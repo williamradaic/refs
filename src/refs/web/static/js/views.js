@@ -15,8 +15,9 @@ import { pushHash } from "./router.js";
 import { loadSidebar, markSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import {
-  safeCopies, showTriage, triageAcceptTicked, triageChoose, triageRename, triageRows, triageSkip, undoBatch,
+  safeCopies, showTriage, triageAcceptTicked, triageChoose, triageRename, triageRows, triageSkip,
 } from "./triage.js";
+import { undo } from "./undo.js";
 import { handleUpdatesClick, showUpdates } from "./updates.js";
 import { sentence } from "./words.js";
 import { filterCollectionItems, handleWorkspaceAction } from "./workspace.js";
@@ -97,7 +98,7 @@ async function reviewClick(event) {
   else if (el.dataset.dlOthers) { state.dlOthers = !state.dlOthers; search(); return; }
   else if (el.dataset.inboxHad) { state.inboxHad = !state.inboxHad; search(); return; }
   else if (el.dataset.dlTrash) { event.preventDefault(); await trashDownloads(el.dataset.dlTrash); return; }
-  else if (el.dataset.undo) await undoBatch(Number(el.dataset.undo));
+  else if (el.dataset.undo) await undo();
   else if (el.dataset.reveal) post("/api/open", { path: el.dataset.reveal, reveal: true });
   else if (el.dataset.keep) {
     await post("/api/copies/keep", { hash: el.dataset.keep });

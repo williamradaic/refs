@@ -36,7 +36,7 @@ Spacing is 4, 8, 12, 16 or 24px. Rows are 24px, buttons 26px, fields 28px. Shado
 
 `js/forms.js`: `openForm({ title, … })`, a dialog that is filled in (fields, chips, a list to pick from, an error under the field). `js/ask.js`: `ask({ title, body, ok, danger })` resolves to yes or no, `askText()` to a line of text. Use these, never the browser's `confirm`, `prompt` or `alert`; a test looks for them. The questions before something is removed, renamed or read again are all in `js/questions.js`.
 
-`js/messages.js`: `say("Copied the key.")` for what just happened, `sayBad(answer.detail)` for what went wrong, `sayBusy()` while something runs, `notice()` for what waits until it is dealt with. Whole sentences, with a capital and a full stop; projects without `#`. Give `say` an Undo when there is one.
+`js/messages.js`: `say("Copied the key.")` for what just happened, `sayBad(answer.detail)` for what went wrong, `sayBusy()` while something runs, `notice()` for what waits until it is dealt with. Something that can be undone gives `say` the actions of `undoable(what, run)` (`js/undo.js`; `undoableChange` for a change to a paper, with the token the server answered with), so that the button, `u`, `⌘Z` and the Edit menu all undo it. Whole sentences, with a capital and a full stop; projects without `#`. Give `say` an Undo when there is one.
 
 `js/empty.js`: `screen({ title, text, buttons, says })` for a place with nothing in it.
 
@@ -74,7 +74,7 @@ A new key goes in `js/keys.js` and in `SHORTCUTS` in `js/shortcuts.js`; a test c
 
 | Part | Files |
 |---|---|
-| Window, sidebar, list, details | `sidebar.js`, `list.js`, `columns.js`, `detail.js`, `detail_extras.js`, `notes.js`, `record.js`, `cite.js`, `collections.js`, `searchbar.js`, `appendices.js`, `batch.js`, `keys.js`, `workspace.js`, `css/window.css`, `sidebar.css`, `list.css`, `detail.css` |
+| Window, sidebar, list, details | `sidebar.js`, `list.js`, `columns.js`, `detail.js`, `detail_extras.js`, `notes.js`, `record.js`, `cite.js`, `collections.js`, `searchbar.js`, `appendices.js`, `batch.js`, `keys.js`, `workspace.js`, `undo.js`, `tags.js`, `tag_rows.js`, `css/window.css`, `sidebar.css`, `list.css`, `detail.css` |
 | Triage, Downloads, From coauthors, Import a folder | `triage.js`, `downloads.js`, `inbox.js`, `folder_import.js`, `updates.js`, `css/triage.css` |
 | Menus, shortcuts, hidden sidebars, narrow windows | `menu.js`, `menus.js`, `shortcuts.js`, `panels.js`, `css/menus.css`, `shortcuts.css`, `panels.css` |
 | Settings | `settings.js`, `prefs.js`, `css/settings.css` |

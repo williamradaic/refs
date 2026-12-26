@@ -752,6 +752,28 @@ def edit_tags(cfg: Config, work_id: str, *, add_user: list[str] = (),
     work = load_one(cfg, work_id)
     if work is None:
         raise ValueError(f"no work {work_id}")
+    change_tags(cfg, work, add_user=add_user, remove_user=remove_user, hide_auto=hide_auto, restore_auto=restore_auto)
+    records.write_json(works_dir(cfg) / f"{work_id}.json", work)
+    return work
+
+
+def shown_tags(work: dict) -> list[str]:
+    """A work's tags as you see them: the model's you have not hidden, then yours."""
+    user = work.get("user") or {}
+    hidden = {t.lower() for t in user.get("hidden_tags") or []}
+    return list(dict.fromkeys([*(t for t in work.get("tags") or [] if t.lower() not in hidden),
+                               *(user.get("tags") or [])]))
+
+
+def same_tag(tag: str) -> str:
+    """A tag as it is compared: "Machine-Learning" and "machine learning" are one."""
+    return _WS_RE.sub(" ", tag.lower().replace("-", " ").strip())
+
+
+def change_tags(cfg: Config, work: dict, *, add_user: list[str] = (),
+                remove_user: list[str] = (), hide_auto: list[str] = (),
+                restore_auto: bool = False) -> None:
+    """What edit_tags does, to a work already loaded; the caller saves it."""
     user = work.setdefault("user", {})
     mine = list(user.get("tags") or [])
     mine_lower = {t.lower() for t in mine}
@@ -791,9 +813,6 @@ def edit_tags(cfg: Config, work_id: str, *, add_user: list[str] = (),
                             *reading_rec.get("topics", [])]
     else:
         work["tags"] = [t for t in (work.get("tags") or []) if t.lower() not in hidden_lower]
-
-    records.write_json(works_dir(cfg) / f"{work_id}.json", work)
-    return work
 
 
 def merge(cfg: Config, keep_id: str, drop_id: str, *, twins: bool = False) -> dict:
