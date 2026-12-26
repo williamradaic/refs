@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from refs import chatapps, cli, collection, config, doctor, fulltext, index, mcp_server, records, scan, works
+from refs import chatapps, cite, cli, collection, config, doctor, fulltext, index, mcp_server, records, scan, works
 from refs.web.app import create_app
 
 import pdfs
@@ -159,6 +159,8 @@ def test_references(lib):
     said = mcp_server.cite(["sullivan2000split", "berry2000automobile"])
     assert "@article{sullivan2000split," in said and "@berry2000automobile: its details were not confirmed" in said
     assert mcp_server.cite(["sullivan2000split"], "apa").startswith("Sullivan, A. (2000).")
+    for style in cite.STYLES:
+        assert "ullivan" in mcp_server.cite(["sullivan2000split"], style)
 
 
 # --- What it must never give --------------------------------------------------------------

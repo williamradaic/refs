@@ -309,10 +309,11 @@ def search_in_paper(id: str, words: str) -> str:
                                          f"{'page' if found['pages'] == 1 else 'pages'}, the best {len(lines)}")
 
 
-def cite(ids: list[str], style: Literal["bibtex", "apa", "chicago", "aer"] = "bibtex") -> str:
+def cite(ids: list[str], style: Literal["bibtex", *citing.STYLES] = "bibtex") -> str:
     """Ready references for papers in the library, made from their checked details: BibTeX entries (for biblatex), or a finished
-    list in APA, Chicago or AER style. Use these as they are rather than writing a reference from memory. `ids` are
-    the ones search_library gives.
+    references in APA, Chicago (author-date, bibliography or footnote), AER, MLA, Vancouver or IEEE style. Use these as
+    they are rather than writing a reference from memory. Vancouver and IEEE lists come without numbers, and a Chicago
+    footnote without the page cited. `ids` are the ones search_library gives.
     """
     if not ids:
         raise ToolError("Say which papers.")
