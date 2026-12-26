@@ -308,6 +308,7 @@ def test_pipeline_looks_up_the_paper_not_the_supplement(cfg, monkeypatch):
 
 def test_an_index_from_before_appendices_is_upgraded_in_place(cfg, paper_and_appendix):
     conn, *_ = paper_and_appendix
+    conn.execute("DROP INDEX IF EXISTS files_appendix")
     conn.execute("ALTER TABLE files DROP COLUMN appendix")
     conn.commit()
     conn.close()

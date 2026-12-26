@@ -18,7 +18,8 @@ overrides one you set (marking a detected paper unread keeps it unread).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import pdf
@@ -51,15 +52,37 @@ def count_marks(path: Path, authors: set[str]) -> tuple[int, int, int]:
     return found["pages"], found["marked_pages"], found["marks"]
 
 
+_PDF_DATE_RE = re.compile(
+    r"^(?:D:)?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?"
+    r"(?:([Zz])|([+-])(\d{2})'?(\d{2})?'?)?"
+)
+
+
 def pdf_date(text: str | None) -> str | None:
-    """A PDF date ("D:20261112093000-08'00'") as an ISO day-and-time, or None."""
-    digits = "".join(ch for ch in (text or "").removeprefix("D:")[:14] if ch.isdigit())
-    if len(digits) < 8:
+    """A PDF date ("D:20261112093000-08'00'") as an ISO day-and-time (UTC when zoned), or None."""
+    raw = (text or "").strip()
+    if not raw:
         return None
-    digits = digits.ljust(14, "0")
+    m = _PDF_DATE_RE.match(raw)
+    if not m or not m.group(2) or not m.group(3):
+        return None
+    year, month, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    hour = int(m.group(4) or 0)
+    minute = int(m.group(5) or 0)
+    second = int(m.group(6) or 0)
     try:
-        return datetime(int(digits[:4]), int(digits[4:6]), int(digits[6:8]), int(digits[8:10]),
-                        int(digits[10:12]), int(digits[12:14])).isoformat(timespec="seconds")
+        if m.group(7):
+            return datetime(year, month, day, hour, minute, second).isoformat(timespec="seconds")
+        if m.group(8):
+            tz_h, tz_m = int(m.group(9)), int(m.group(10) or 0)
+            if tz_h > 23 or tz_m > 59:
+                return None
+            sign = 1 if m.group(8) == "+" else -1
+            tz = timezone(timedelta(hours=sign * tz_h, minutes=sign * tz_m))
+            return datetime(year, month, day, hour, minute, second, tzinfo=tz).astimezone(
+                timezone.utc
+            ).replace(tzinfo=None).isoformat(timespec="seconds")
+        return datetime(year, month, day, hour, minute, second).isoformat(timespec="seconds")
     except ValueError:
         return None
 
@@ -146,9 +169,11 @@ def apply_detection(work: dict, evidence: tuple[int, int, int] | None) -> bool:
     stricter rule does not un-read a paper). Returns True when the paper just
     became "read" by detection and so left the queue.
     """
+    if evidence is None:
+        return False
     before = work.get("read_auto") or {}
     old = before.get("status")
-    status = detect(evidence[0], evidence[1]) if evidence else None
+    status = detect(evidence[0], evidence[1])
     if status is None:
         return False
     if old and (RANK[status] < RANK[old]
@@ -162,7 +187,8 @@ def apply_detection(work: dict, evidence: tuple[int, int, int] | None) -> bool:
     finished = (status == "read" and old != "read"
                 and user.get("queued") and not user.get("read_set"))
     if finished:
-        user.pop("queued", None)
+        for k in ("queued", "queue_note", "queue_for", "queue_priority"):
+            user.pop(k, None)
     return bool(finished)
 
 

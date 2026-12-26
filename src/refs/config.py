@@ -260,7 +260,9 @@ class Config:
         if not self.no_llm:
             return False
         exact, prefixes = self._no_llm_match
-        return rel in exact or rel.startswith(prefixes)
+        rel = rel.rstrip("/")
+        return rel in exact or rel.startswith(prefixes) \
+            or (WHOLE in exact and bool(rel) and not rel.startswith(OUTSIDE))
 
 
 # --- Stored paths -----------------------------------------------------------

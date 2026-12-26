@@ -21,6 +21,7 @@ counts as refs' own; any other counts as yours.
 
 from __future__ import annotations
 
+import copy
 import difflib
 import hashlib
 import json
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
 # The last texts of an entry that are remembered: a git checkout can bring an older one back.
 REMEMBERED = 10
 _CONFLICT_RE = re.compile(r"^(<{7}|>{7})( |\r?$)", re.MULTILINE)
+_BRACE_OR_AT = re.compile(r"[{}]|\n@")
 
 
 class CannotWrite(ValueError):
@@ -76,7 +78,8 @@ def members(conn: sqlite3.Connection, name: str, all_works: dict[str, dict]) -> 
     """The papers of a project, its parts included, by citekey."""
     ids = {wid for wid, work in all_works.items() if any(collection.matches(n, name) for n in collection.explicit(work))}
     for row in conn.execute("SELECT DISTINCT work_id, collections FROM files "
-                            "WHERE work_id IS NOT NULL AND collections IS NOT NULL AND collections != '[]'"):
+                            "WHERE work_id IS NOT NULL AND collections IS NOT NULL AND collections != '[]' "
+                            "AND (hash IN (SELECT hash FROM paths) OR hash LIKE 'work:%')"):
         if any(collection.matches(n, name) for n in collection.cleaned(json.loads(row["collections"]))):
             ids.add(row["work_id"])
     found = [all_works[i] for i in ids if "meta" in all_works.get(i, {}) and all_works[i].get("citekey")]
@@ -89,14 +92,20 @@ def _spans(text: str) -> dict[str, tuple[int, int]]:
     spans: dict[str, tuple[int, int]] = {}
     for match in bib._ENTRY.finditer(text):
         depth = 0
-        for at in range(text.index("{", match.start()), len(text)):
-            depth += {"{": 1, "}": -1}.get(text[at], 0)
-            if not depth:
-                spans.setdefault(match.group(2), (match.start(), at + 1))
-                break
-            # An entry that is never closed ends where the next one starts.
-            if text[at] == "@" and text[at - 1] == "\n" and bib._ENTRY.match(text, at):
-                break
+        start_brace = text.index("{", match.start())
+        for token in _BRACE_OR_AT.finditer(text, start_brace):
+            ch = token.group(0)
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if not depth:
+                    spans.setdefault(match.group(2), (match.start(), token.end()))
+                    break
+            else:
+                # An entry that is never closed ends where the next one starts.
+                if bib._ENTRY.match(text, token.start() + 1):
+                    break
     return spans
 
 
@@ -128,6 +137,7 @@ def revise(text: str, papers: list[dict], known: dict[str, dict]) -> tuple[str, 
 
     done: dict[str, list[str]] = {"added": [], "updated": [], "clashes": []}
     replaced: list[tuple[int, int, str]] = []
+    replaced_keys: set[str] = set()
     new: list[str] = []
     for work in papers:
         meta, citekey = work["meta"], work["citekey"]
@@ -150,7 +160,7 @@ def revise(text: str, papers: list[dict], known: dict[str, dict]) -> tuple[str, 
                 by_title.setdefault(title, citekey)
             done["added"].append(citekey)
             continue
-        if key not in spans:                                  # just added for another record of it, or broken
+        if key not in spans or key in replaced_keys:          # just added/replaced for another record of it, or broken
             continue
         start, end = spans[key]
         now, wanted = text[start:end].replace("\r\n", "\n"), bib.entry({**work, "citekey": key})
@@ -158,6 +168,7 @@ def revise(text: str, papers: list[dict], known: dict[str, dict]) -> tuple[str, 
         if now != wanted:
             if _digest(now) not in digests:                   # written or edited by someone
                 continue
+            replaced_keys.add(key)
             replaced.append((start, end, wanted))
             done["updated"].append(key)
         digest = _digest(wanted)
@@ -179,8 +190,10 @@ def update(cfg: Config, conn: sqlite3.Connection, name: str) -> dict:
         state = records.read_json(state_path(cfg)) or {}
         files = state.setdefault("files", {})
         about = files.setdefault(str(target), {}) if target else {}
+        entries = copy.deepcopy(about.get("entries") or {})
         try:
-            done = _update(cfg, conn, name, target, about.setdefault("entries", {}))
+            done = _update(cfg, conn, name, target, entries)
+            about["entries"] = entries
             about.pop("problem", None)
             if done["clashes"]:
                 keys = ", ".join(done["clashes"])

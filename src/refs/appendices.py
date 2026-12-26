@@ -21,7 +21,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 
-from . import naming, records
+from . import records
 from .config import Config
 
 DEFAULT_LABEL = "Online appendix"
@@ -88,7 +88,9 @@ def detect(read: dict | None) -> dict | None:
     """What a read record says about being an appendix: {"label", "title" (the
     paper's, None if not printed), "sure" (the pages say so, not only the file
     name)}, or None for anything else."""
-    reading = (read or {}).get("reading") or {}
+    if read is None:
+        return None
+    reading = read.get("reading") or {}
     kind = reading.get("kind")
     if kind != "appendix" and kind not in _MISTAKEN:
         return None
@@ -160,7 +162,7 @@ def suggestion(cfg: Config, work: dict, all_works: dict[str, dict]) -> dict | No
     said_no = set((work.get("user") or {}).get("not_appendices") or ())
     for file_hash in work["files"]:
         read = records.load_read(cfg, file_hash)
-        if file_hash in said_no or not (found := detect(read)) or not found["title"]:
+        if read is None or file_hash in said_no or not (found := detect(read)) or not found["title"]:
             continue
         as_paper = paper_read(read, found)
         others = {wid: w for wid, w in all_works.items() if wid != work["id"]}
@@ -258,7 +260,7 @@ def link(cfg: Config, conn: sqlite3.Connection, work_id: str, file_hash: str, *,
     for h in moved:
         held[h] = dict(new)
     _save(cfg, target)
-    if absorbed:                                       # archived last: never lost if a write fails
+    if absorbed and source is not None:                # archived last: never lost if a write fails
         archive = _archive(cfg, source["id"])
         archive.parent.mkdir(parents=True, exist_ok=True)
         (works.works_dir(cfg) / f"{source['id']}.json").replace(archive)
@@ -269,20 +271,48 @@ def link_work(cfg: Config, conn: sqlite3.Connection, work_id: str, other_id: str
               label: str | None = None) -> dict:
     """Make a paper that is really an appendix (`other_id`) one of `work_id`:
     every PDF it has goes over, as `link` does."""
-    from . import works
+    from . import collection, works
 
     if work_id == other_id:
         raise Refused("a paper cannot be its own appendix")
-    other = works.load_one(cfg, other_id)
+    all_works = works.load_all(cfg)
+    target = all_works.get(work_id)
+    if target is None:
+        raise Refused("that paper is no longer in the library")
+    other = all_works.get(other_id)
     if other is None or not other.get("files"):
         raise Refused("that paper is no longer in the library" if other is None else "that one has no PDF to attach")
     if other.get("appendices"):
         raise Refused(f"@{other['citekey']} has appendices of its own; take those off first")
-    result = {}
+
+    all_chains: list[str] = []
     for file_hash in other["files"]:
-        done = link(cfg, conn, work_id, file_hash, label=label)
-        result = {"work": done["work"], "absorbed": done["absorbed"] or result.get("absorbed")}
-    return result
+        for h in _versions(conn, file_hash):
+            if h not in all_chains:
+                all_chains.append(h)
+    if label is None:
+        found = detect(next((r for h in all_chains if (r := records.load_read(cfg, h))), None))
+        label = (found or {}).get("label")
+    absorbed = other["citekey"]
+    new = {**entry(label, "you"), "was": {"id": other["id"], "citekey": absorbed}}
+
+    target["aliases"] = list(dict.fromkeys([*target.get("aliases", []), absorbed]))
+    mine, theirs = target.setdefault("user", {}), other.get("user") or {}
+    if cols := collection.cleaned([*collection.explicit(target), *collection.explicit(other)]):
+        mine["collections"] = cols
+    mine["tags"] = list(dict.fromkeys([*(mine.get("tags") or []), *(theirs.get("tags") or [])]))
+    said_no = [h for h in mine.get("not_appendices") or [] if h not in all_chains]
+    mine.pop("not_appendices", None)
+    if said_no:
+        mine["not_appendices"] = said_no
+    held = target.setdefault("appendices", {})
+    for file_hash in other["files"]:
+        held[file_hash] = dict(new)
+    _save(cfg, target)
+    archive = _archive(cfg, other["id"])
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    (works.works_dir(cfg) / f"{other['id']}.json").replace(archive)
+    return {"work": target, "absorbed": absorbed}
 
 
 def _archive(cfg: Config, work_id: str):
@@ -304,18 +334,39 @@ def unlink(cfg: Config, conn: sqlite3.Connection, work_id: str, file_hash: str) 
     if not chain:
         raise Refused("that file is not one of this paper's appendices")
     was = held[chain[0]].get("was")
+    removed = list(chain)
     for h in chain:
         held.pop(h)
+    restored = None
+    archive = _archive(cfg, was["id"]) if was else None
+    if was and archive is not None and archive.exists():
+        target = works.works_dir(cfg) / f"{was['id']}.json"
+        if not target.exists():
+            archived = records.read_json(archive)
+            if archived is not None:
+                # Any other files from the same absorbed work go back with it.
+                for h in [k for k, v in held.items() if (v.get("was") or {}).get("id") == was["id"]]:
+                    held.pop(h)
+                    if h not in removed:
+                        removed.append(h)
+                existing_works = works.load_all_readonly(cfg)
+                taken = {k for w in existing_works.values() if w.get("citekey")
+                         for k in (w["citekey"], w["citekey"].lower())}
+                ck = archived.get("citekey") or ""
+                if ck and ck.lower() in taken:
+                    meta = archived.get("meta") or {}
+                    surnames = [a["family"] for a in meta.get("authors") or [] if a.get("family")]
+                    archived["citekey"] = works.make_citekey(surnames, meta.get("year"), meta.get("title") or "", taken)
+                    records.write_json(target, archived, new=True)
+                    archive.unlink(missing_ok=True)
+                else:
+                    archive.replace(target)
+                restored = archived.get("citekey") or was["citekey"]
+                work["aliases"] = [a for a in work.get("aliases", []) if a != was["citekey"]]
     if not held:
         work.pop("appendices", None)
     user = work.setdefault("user", {})
-    user["not_appendices"] = list(dict.fromkeys([*(user.get("not_appendices") or []), *chain]))
-    restored = None
-    if was and _archive(cfg, was["id"]).exists():
-        restored = was["citekey"]
-        target = works.works_dir(cfg) / f"{was['id']}.json"
-        _archive(cfg, was["id"]).replace(target)
-        work["aliases"] = [a for a in work.get("aliases", []) if a != restored]
+    user["not_appendices"] = list(dict.fromkeys([*(user.get("not_appendices") or []), *removed]))
     _save(cfg, work)
     return {"work": work, "restored": restored}
 
@@ -328,7 +379,7 @@ def relabel(cfg: Config, conn: sqlite3.Connection, work_id: str, file_hash: str,
     held = (work or {}).get("appendices") or {}
     chain = [h for h in _versions(conn, file_hash) if h in held]
     label = " ".join(label.split())[:60]
-    if not chain or not label:
+    if work is None or not chain or not label:
         raise Refused("that file is not one of this paper's appendices" if label else "a label needs some text")
     for h in chain:
         held[h]["label"] = label

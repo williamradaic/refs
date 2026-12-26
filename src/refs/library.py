@@ -15,7 +15,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import PurePosixPath
 
-from . import rename
+from . import config, rename
 from .appendices import is_one
 from .config import Config
 
@@ -27,6 +27,8 @@ def folder(cfg: Config) -> str:
 def holds(cfg: Config, rel: str) -> bool:
     """Is this stored path inside the library folder?"""
     root = folder(cfg)
+    if root == config.WHOLE:
+        return bool(rel) and not rel.startswith(config.OUTSIDE)
     return rel == root or rel.startswith(root + "/")
 
 
@@ -79,7 +81,8 @@ def place(cfg: Config, conn: sqlite3.Connection, rel: str, work: dict | None, *,
     target = target_dir / name
     if target.exists():                                  # never overwrite
         raise Refused(f"the library already has a file called {name}")
-    new_rel = f"{folder(cfg)}/{name}"
+    root = folder(cfg)
+    new_rel = name if root == config.WHOLE else f"{root}/{name}"
     rename.relocate(cfg, rel, new_rel, file_hash, mode)
     if mode == "copy" and file_hash:
         # The original stays on purpose (a managed or shared folder): not a

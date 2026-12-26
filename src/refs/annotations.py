@@ -40,7 +40,7 @@ def copies(cfg: Config, conn: sqlite3.Connection, work_id: str) -> list[dict]:
         total = sum(by.values())
         # A mark with no date of its own: the file's own time stands in.
         latest = row["marks_latest"] or (
-            datetime.fromtimestamp(row["mtime"], timezone.utc).isoformat(timespec="seconds")
+            datetime.fromtimestamp(row["mtime"], timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
             if total and row["mtime"] else None)
         in_shared = shared.collection_at(cfg, row["path"], shared_map)
         found.append({
@@ -154,10 +154,11 @@ def pull(cfg: Config, conn: sqlite3.Connection, work_id: str, source: str, *, in
         if not added:
             return {"added": 0, "skipped": skipped, "backup": None}
         # Keep the library copy as it was, then write it in place.
-        from . import works
+        from . import notes, works
         work = works.load_one(cfg, work_id) or {}
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        backup = f"{cfg.state_dir}/annotation-backups/{work.get('citekey') or work_id}-{stamp}.pdf"
+        safe_name = notes.stem(work.get("citekey") or work_id)
+        backup = f"{cfg.state_dir}/annotation-backups/{safe_name}-{stamp}.pdf"
         cfg.absolute(backup).parent.mkdir(parents=True, exist_ok=True)
         storage.copy_file(target_abs, cfg.absolute(backup))
         writer.save()

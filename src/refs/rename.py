@@ -50,7 +50,7 @@ def proposed_name(work: dict, current_name: str, *, allow_unverified: bool = Fal
 
 
 def disambiguate(name: str, taken: set[str] | dict[str, str], is_working_paper: bool,
-                 *, free: str | None = None) -> str:
+                 *, free: str | None = None, case_insensitive: bool = False, _lowered: bool = False) -> str:
     """Pick a free name when two different PDFs of one paper sit in the same folder.
 
     The first file to claim a name keeps it (callers offer published versions
@@ -59,28 +59,54 @@ def disambiguate(name: str, taken: set[str] | dict[str, str], is_working_paper: 
     `free`, if given, is a name treated as available even if present in `taken`
     (the file's own current name, which renaming frees).
     """
-    if name not in taken or name == free:
+    if case_insensitive:
+        taken_keys = taken if _lowered else {k.lower() for k in taken}
+        free_key = free.lower() if free is not None else None
+
+        def available(cand: str) -> bool:
+            key = cand.lower()
+            return key not in taken_keys or key == free_key
+    else:
+        def available(cand: str) -> bool:
+            return cand not in taken or cand == free
+
+    if available(name):
         return name
     stem = name.removesuffix(".pdf")
     if is_working_paper:
         wp = f"{stem}-wp.pdf"
-        if wp not in taken or wp == free:
+        if available(wp):
             return wp
     number = 2
     while True:
         cand = f"{stem}-{number}.pdf"
-        if cand not in taken or cand == free:
+        if available(cand):
             return cand
         number += 1
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 def disambiguate_dir(name: str, folder: Path, is_working_paper: bool,
                      *, free: str | None = None, extra_taken: set[str] | frozenset[str] = frozenset()) -> str:
     """Pick a free name in `folder` using O(1) existence checks instead of globbing the folder."""
+    extra_lower = {t.lower() for t in extra_taken}
+    free_path = (folder / free) if free else None
+
     def available(cand: str) -> bool:
+        if cand in extra_taken or cand.lower() in extra_lower:
+            return False
         if cand == free:
-            return cand not in extra_taken
-        return cand not in extra_taken and not (folder / cand).exists()
+            return True
+        cand_path = folder / cand
+        if not cand_path.exists():
+            return True
+        return free_path is not None and _same_file(cand_path, free_path)
 
     if available(name):
         return name
@@ -157,7 +183,7 @@ def apply(cfg: Config, rel: str, new_name: str, file_hash: str | None = None, *,
     new = old.with_name(new_name)
     if old.name == new_name or (not _checked and blocked_reason(cfg, rel)) or not old.exists():
         return None
-    if new.exists():                      # never overwrite: another file has that name
+    if new.exists() and not _same_file(old, new):  # never overwrite: another file has that name
         return None
     new_rel = str(PurePosixPath(rel).with_name(new_name))
     relocate(cfg, rel, new_rel, file_hash)
@@ -196,6 +222,7 @@ def relocate(cfg: Config, rel: str, new_rel: str, file_hash: str | None, action:
 def to_trash(source: Path) -> Path:
     """Move a file to the macOS Trash under its own name. Returns where it went."""
     trash_dir = Path.home() / ".Trash"
+    trash_dir.mkdir(parents=True, exist_ok=True)
     target = trash_dir / source.name
     number = 2
     while target.exists():                         # never overwrite something in the Trash
@@ -224,7 +251,7 @@ def _why_not(entry: dict, current: Path, original: Path) -> str | None:
     if not current.exists():
         return f"{was} is already back" if original.exists() else \
             f"{now} has been renamed, moved or removed since"
-    if original.exists():
+    if original.exists() and not _same_file(current, original):
         return f"there is another file at {was} now"
     return None if original.parent.is_dir() else f"its folder, {PurePosixPath(was).parent}, is no longer there"
 
@@ -334,7 +361,8 @@ def plan(cfg: Config, conn: sqlite3.Connection, items: list[dict],
             candidates.append((rel, new_name, file_hash, is_wp, work["id"]))
 
     proposals, copies = [], []
-    taken: dict[str, dict[str, str]] = {}          # folder -> {name: hash that owns it}
+    taken: dict[str, dict[str, str]] = {}          # folder -> {name.lower(): hash that owns it}
+    raw_counts: dict[str, dict[str, int]] = {}     # folder -> {name.lower(): count on disk}
     for rel, new_name, file_hash, is_wp, work_id in sorted(candidates, key=lambda c: (c[3], c[0])):
         folder, sep, current = rel.rpartition("/")
         if not sep:
@@ -342,24 +370,31 @@ def plan(cfg: Config, conn: sqlite3.Connection, items: list[dict],
         names = taken.get(folder)
         if names is None:
             names = {}
+            counts: dict[str, int] = {}
             try:
                 with os.scandir(cfg.absolute(folder)) as entries:
                     for entry in entries:
                         if entry.name.lower().endswith(".pdf"):
-                            names[entry.name] = ""
+                            low = entry.name.lower()
+                            names[low] = ""
+                            counts[low] = counts.get(low, 0) + 1
             except OSError:
                 pass
             taken[folder] = names
-        if names.get(new_name) == file_hash:
+            raw_counts[folder] = counts
+        else:
+            counts = raw_counts[folder]
+        if names.get(new_name.lower()) == file_hash:
             copies.append(rel)                     # same content as a file already planned
             continue
         # The file's own current name is not "taken": renaming frees it. (Counting
         # it turned "x-wp.pdf", next to the published "x.pdf", into "x-2.pdf".)
-        own_free = current if names.get(current) in ("", file_hash) else None
-        final = disambiguate(new_name, names, is_wp, free=own_free)
+        cur_low = current.lower()
+        own_free = current if (names.get(cur_low) in ("", file_hash) and counts.get(cur_low, 0) <= 1) else None
+        final = disambiguate(new_name, names, is_wp, free=own_free, case_insensitive=True, _lowered=True)
         if final == current:
             continue                               # already has the right name
-        names[final] = file_hash
+        names[final.lower()] = file_hash
         proposals.append(Proposal(rel, final, file_hash, work_id))
     return proposals, copies, protected
 

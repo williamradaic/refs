@@ -247,6 +247,7 @@ def test_an_index_missing_a_column_is_still_upgraded(lib):
     """The read-only shortcut must not skip a needed change."""
     cfg = config.load()
     conn = index.connect(cfg)
+    conn.execute("DROP INDEX IF EXISTS files_queued")
     conn.execute("ALTER TABLE files DROP COLUMN queued")
     conn.commit()
     conn.close()

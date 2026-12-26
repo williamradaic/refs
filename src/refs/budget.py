@@ -37,21 +37,33 @@ CREATE INDEX IF NOT EXISTS spending_kind_created ON spending(kind, created);
 """
 
 
+_STATEMENTS = (
+    """CREATE TABLE IF NOT EXISTS spending (
+        created TEXT NOT NULL,          -- UTC, ISO format
+        kind    TEXT NOT NULL,          -- "read" (asking has its own table, ask.py)
+        cost    REAL NOT NULL           -- dollars, at list price
+    )""",
+    "CREATE INDEX IF NOT EXISTS spending_kind_created ON spending(kind, created)",
+)
+
+
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    conn.executescript(SCHEMA)
+    for stmt in _STATEMENTS:
+        conn.execute(stmt)
 
 
 def record(conn: sqlite3.Connection, cost: float, kind: str = "read", *, commit: bool = True) -> None:
     """Enter one reading's cost in the ledger."""
     if cost <= 0:
         return
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
-        conn.execute("INSERT INTO spending VALUES (?, ?, ?)",
-                     (datetime.now(timezone.utc).isoformat(timespec="seconds"), kind, cost))
-    except sqlite3.OperationalError:
+        conn.execute("INSERT INTO spending VALUES (?, ?, ?)", (stamp, kind, cost))
+    except sqlite3.OperationalError as error:
+        if "no such table" not in str(error).lower():
+            raise
         ensure_schema(conn)
-        conn.execute("INSERT INTO spending VALUES (?, ?, ?)",
-                     (datetime.now(timezone.utc).isoformat(timespec="seconds"), kind, cost))
+        conn.execute("INSERT INTO spending VALUES (?, ?, ?)", (stamp, kind, cost))
     if commit:
         conn.commit()
 
@@ -61,7 +73,9 @@ def spent_this_month(conn: sqlite3.Connection, kind: str = "read") -> float:
     try:
         row = conn.execute("SELECT COALESCE(SUM(cost), 0) FROM spending WHERE kind = ? AND created >= ?",
                            (kind, month_start)).fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as error:
+        if "no such table" not in str(error).lower():
+            raise
         return 0.0
     return float(row[0])
 

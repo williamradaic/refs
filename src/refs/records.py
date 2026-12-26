@@ -153,7 +153,7 @@ def turn(folder: Path) -> Iterator[None]:
     changing records in `folder`. The lock is on the folder itself, so nothing
     is left in it, and it is released if the program dies."""
     held: dict[str, int] = _held.__dict__.setdefault("folders", {})
-    key = str(folder)
+    key = os.path.realpath(folder)
     if key in held:                                              # already ours
         held[key] += 1
         try:
@@ -235,10 +235,19 @@ def write_json(path: Path, data: dict, *, new: bool = False, durable: bool = Tru
     with turn(path.parent):
         existing = read_json(path)
         if existing is None and (found := state(path)) != "missing":
-            if found in {"unreadable", "arriving"}:
+            if found == "ok":
+                existing = read_json(path)
+                if existing is None:
+                    raise Unreadable(f"{path.name} cannot be read now (is it still being synced?), "
+                                     "so it was not changed. Try again in a moment.")
+            elif found in {"unreadable", "arriving"}:
                 raise Unreadable(f"{path.name} cannot be read now (is it still being synced?), "
                                  "so it was not changed. Try again in a moment.")
-            set_aside(path, "damaged")
+            elif found == "damaged":
+                set_aside(path, "damaged")
+            else:
+                raise Unreadable(f"{path.name} cannot be read now ({found}), "
+                                 "so it was not changed. Try again in a moment.")
         if existing is not None:
             if int(existing.get("schema", 0)) > SCHEMA:
                 raise NewerData(f"{path.name} was written by a newer version (data version "
@@ -248,15 +257,15 @@ def write_json(path: Path, data: dict, *, new: bool = False, durable: bool = Tru
             merged = None
             if new:
                 merged = merge({}, dict(existing), data)
-            elif source is not None and source[0] == str(path) and source[1] != existing.source[1]:
+            elif source is not None and source[0] == str(path) and existing.source is not None and source[1] != existing.source[1]:
                 merged = merge(json.loads(source[1]), data, dict(existing))
             if merged is not None and merged is not data:
                 data.clear()
                 data.update(merged)
         text = json.dumps({**data, "schema": SCHEMA}, indent=1, ensure_ascii=False)
-        if isinstance(data, Loaded):
-            data.source = (str(path), text)
-        if existing is not None and existing.source[1] == text:
+        if existing is not None and existing.source is not None and existing.source[1] == text:
+            if isinstance(data, Loaded):
+                data.source = (str(path), text)
             return                                               # nothing changed: keep the sync quiet
         temporary = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
@@ -269,6 +278,8 @@ def write_json(path: Path, data: dict, *, new: bool = False, durable: bool = Tru
         except BaseException:
             temporary.unlink(missing_ok=True)
             raise
+        if isinstance(data, Loaded):
+            data.source = (str(path), text)
         try:
             st = path.stat()
             with _json_cache_lock:

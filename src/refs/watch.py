@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Callable
 
-from . import access, budget, fulltext, index, ingest, library, librarybib, livebib, notes, notices, providers, safety, works, zotero
+from . import access, budget, fulltext, index, ingest, library, librarybib, livebib, notes, notices, safety, works, zotero
 from . import scan as scanner
 from .brand import APP
 from .config import Config
@@ -111,6 +111,7 @@ class Watcher:
         self._halt = threading.Event()
         self._first_event = self._last_event = 0.0
         self._observer = None
+        self._thread: threading.Thread | None = None
         self._lock_file = None
         self._warned_no_key = False
         # Read by the web page to know when to reload the list.
@@ -155,6 +156,10 @@ class Watcher:
         # by every pass, so watching them would loop) and excluded paths.
         skip = [str(cfg.absolute(rel)) for rel in [cfg.state_dir, *cfg.exclude_paths]]
         skip_prefixes = tuple((s, s + os.sep) for s in skip)
+        watched_roots = sorted(
+            (str(cfg.absolute(root)).rstrip(os.sep) for root in cfg.watched),
+            key=len, reverse=True,
+        )
         # Reading notes (usually outside the watched folders): an edited note
         # changes what search finds, so it too starts a pass.
         # None when notes are off: then no note path is relevant.
@@ -165,6 +170,7 @@ class Watcher:
             self.cfg = cfg
             self._skip = skip
             self._skip_prefixes = skip_prefixes
+            self._watched_roots = watched_roots
             self._notes = notes_str
             self._notes_prefix = notes_prefix
         if getattr(self, "exporter", None) is not None:
@@ -174,38 +180,44 @@ class Watcher:
         if getattr(self, "texts", None) is not None:
             self.texts.cfg = cfg
 
-    def _schedule(self) -> None:
+    def _schedule(self) -> bool:
         """Ask FSEvents for changes in the watched folders and the notes folder."""
-        self._observer.unschedule_all()
-        handler = _make_handler(self)
         with self._lock:
+            observer = self._observer
+            if observer is None:
+                return False
             cfg = self.cfg
             notes_dir = self._notes
-        for root in cfg.watched:
-            top = cfg.absolute(root)
-            if top.is_dir():
-                self._observer.schedule(handler, str(top), recursive=True)
-        if notes_dir and os.path.isdir(notes_dir):
-            self._observer.schedule(handler, notes_dir, recursive=False)
+            observer.unschedule_all()
+            handler = _make_handler(self)
+            for root in cfg.watched:
+                top = cfg.absolute(root)
+                if top.is_dir():
+                    observer.schedule(handler, str(top), recursive=True)
+            if notes_dir and os.path.isdir(notes_dir):
+                observer.schedule(handler, notes_dir, recursive=False)
+            return True
 
     def approve(self) -> None:
         """You said yes to the batch the page showed: read it in the next pass."""
-        self._approved = True
+        with self._lock:
+            self._approved = True
         self.poke()
 
     def identify_all(self) -> None:
         """The page's "identify them": every PDF not identified yet, wherever it
         is and whatever auto_process says, in the next pass."""
-        self._everything = True
-        self.approve()
+        with self._lock:
+            self._everything = True
+            self._approved = True
+        self.poke()
 
     def reconfigure(self, cfg: Config) -> None:
         """Settings changed (the settings page): watch what they now say, and
         run a pass soon. The pass in progress, if any, finishes first: passes
         run one at a time on the watcher's own thread."""
         self._use(cfg)
-        if self._observer is not None:
-            self._schedule()
+        if self._schedule():
             _log(f"settings changed: watching {', '.join(cfg.watched_names())} (reading new PDFs: {cfg.auto_process})")
             self.poke()
 
@@ -214,15 +226,17 @@ class Watcher:
     def relevant(self, path: str, is_directory: bool) -> bool:
         """Could a change at this path change the index?"""
         with self._lock:
+            cfg = self.cfg
             notes_prefix = self._notes_prefix
             skip_prefixes = self._skip_prefixes
-            ignore_dirs = self.cfg.ignore_dirs
+            watched_roots = self._watched_roots
+            ignore_dirs = cfg.ignore_dirs
         if notes_prefix and path.startswith(notes_prefix):
             name = os.path.basename(path)
             if not is_directory and name.endswith(".md"):
                 return not name.startswith(".")
             # Anything else counts only if the notes share a folder with PDFs.
-            if not self.cfg.is_watched(self.cfg.relative(path)):
+            if not cfg.is_watched(cfg.relative(path)):
                 return False
         if not is_directory:
             name = os.path.basename(path)
@@ -230,17 +244,28 @@ class Watcher:
                 return False
         if any(path == skip or path.startswith(prefix) for skip, prefix in skip_prefixes):
             return False
-        if any(part.lower() in ignore_dirs for part in path.split(os.sep) if part):
+        rel_parts: list[str] | None = None
+        for root in watched_roots:
+            if path == root:
+                rel_parts = []
+                break
+            if path.startswith(root + os.sep):
+                rel_parts = path[len(root) + 1:].split(os.sep)
+                break
+        if rel_parts is None:
+            rel_parts = path.split(os.sep)
+        if any(part.lower() in ignore_dirs for part in rel_parts if part):
             return False
         return True
 
     def poke(self) -> None:
         """Note a change; a pass follows once things are quiet."""
         now = time.monotonic()
-        if not self._wake.is_set():
-            self._first_event = now
-        self._last_event = now
-        self._wake.set()
+        with self._lock:
+            if not self._wake.is_set():
+                self._first_event = now
+            self._last_event = now
+            self._wake.set()
 
     def look_up_soon(self) -> None:
         """Try the lookups that were put off in a pass now (a new OpenAlex key)."""
@@ -265,21 +290,26 @@ class Watcher:
 
         try:
             from watchdog.observers import Observer
-            self._observer = Observer()
+            observer = Observer()
+            observer.daemon = True
+            with self._lock:
+                self._observer = observer
             self._schedule()
-            self._observer.daemon = True
-            self._observer.start()
+            observer.start()
         except Exception:
-            if self._observer is not None:
-                self._observer.stop()
+            with self._lock:
+                observer = self._observer
                 self._observer = None
+            if observer is not None:
+                observer.stop()
             self._lock_file.close()
             self._lock_file = None
             raise
         _log(f"watching {', '.join(self.cfg.watched_names())} (reading new PDFs: {self.cfg.auto_process})")
 
         self._wake.set()                     # first pass now: catch up on changes made while off
-        threading.Thread(target=self._loop, name="refs-watch", daemon=True).start()
+        self._thread = threading.Thread(target=self._loop, name="refs-watch", daemon=True)
+        self._thread.start()
         self.exporter = librarybib.Exporter(self.cfg, log=_log, on_change=self._bib_changed)
         self.exporter.start()
         self.checker = notices.Checker(self.cfg, on_change=self._noticed, log=_log)
@@ -297,22 +327,32 @@ class Watcher:
             self.checker.stop()
         if self.texts is not None:
             self.texts.stop()
-        if self._observer is not None:
-            self._observer.stop()
-            self._observer.join(timeout=2.0)
+        with self._lock:
+            observer = self._observer
             self._observer = None
+        if observer is not None:
+            observer.stop()
+            observer.join(timeout=2.0)
+        if self._thread is not None:
+            self._thread.join(timeout=5.0)
+            self._thread = None
         if self._lock_file is not None:
             self._lock_file.close()          # closing releases the lock
             self._lock_file = None
 
-    def _settle(self) -> None:
+    def _settle(self) -> float:
         """Wait until no change has arrived for `quiet` seconds (or MAX_WAIT has passed)."""
         while not self._halt.is_set():
             now = time.monotonic()
-            quiet_for, waited = now - self._last_event, now - self._first_event
+            with self._lock:
+                last_event = self._last_event
+                first_event = self._first_event
+            quiet_for, waited = now - last_event, now - first_event
             if quiet_for >= self.quiet or waited >= MAX_WAIT_SECONDS:
-                return
+                return last_event
             self._halt.wait(min(self.quiet - quiet_for, 1.0) + 0.05)
+        with self._lock:
+            return self._last_event
 
     def _loop(self) -> None:
         while not self._halt.is_set():
@@ -328,12 +368,14 @@ class Watcher:
                 elif there and self._put_off and time.monotonic() - since >= RETRY_SECONDS:
                     self.poke()                       # a registry was out of reach: ask it again
                 self._missing = not there
-            self._settle()
+            settled_at = self._settle()
             if self._halt.is_set():
                 return
-            # Clear before the pass: a change that arrives during it sets the
-            # flag again and so gets a pass of its own afterwards.
-            self._wake.clear()
+            # Clear before the pass only if no newer event arrived after settling:
+            # a change arriving during or right before the pass keeps `_wake` set.
+            with self._lock:
+                if self._last_event == settled_at:
+                    self._wake.clear()
             try:
                 self.run_pass()
             except Exception:
@@ -368,8 +410,9 @@ class Watcher:
                     self._stage("indexing", 0, 0)
                     scanner.scan(cfg, conn)
                     self.generation += 1
-                scope = "all" if self._everything else cfg.auto_process
-                self._everything = False
+                with self._lock:
+                    everything, self._everything = self._everything, False
+                scope = "all" if everything else cfg.auto_process
                 pending = ([] if scope == "none" else
                            ingest.unread_files(cfg, conn, library_only=scope == "library"))
                 if scope == "library" and pending:
@@ -380,20 +423,27 @@ class Watcher:
                 if free:
                     tried = ingest.looked_up(conn)
                     pending = [p for p in pending if p[1] not in tried]
-                    self._approved = False      # an OK was for this, not for paid reading later
+                    with self._lock:
+                        self._approved = False      # an OK was for this, not for paid reading later
                 if pending:
                     self.reader = "identifiers" if free else "ai"
                 # Papers in the library folder (you added them) are read; a large
                 # batch anywhere else waits for your OK on the page (budget.py).
                 added = [p for p in pending if library.holds(cfg, p[0])]
                 others = [p for p in pending if not library.holds(cfg, p[0])]
-                if len(others) > budget.BULK and not self._approved and not free:
-                    self.held = {"pdfs": len(others), "dollars": budget.estimate(cfg, len(others))}
-                    others = []
+                if len(others) > budget.BULK and not free:
+                    with self._lock:
+                        approved, self._approved = self._approved, False
+                    if not approved:
+                        self.held = {"pdfs": len(others), "dollars": budget.estimate(cfg, len(others))}
+                        others = []
+                    else:
+                        self.held = None
                 else:
                     self.held = None
                     if others:
-                        self._approved = False          # an OK covers one batch
+                        with self._lock:
+                            self._approved = False          # an OK covers one batch
                 pending = added + others
                 # Reading on its own stops at the monthly limit.
                 left = budget.left_this_month(cfg, conn)
@@ -568,10 +618,12 @@ class Watcher:
 
     def status(self) -> dict:
         with self._lock:
+            cfg = self.cfg
+            watching = self._observer is not None
             recent = list(reversed(self.recent))
-            watched = self.cfg.watched_names()
-            auto_process = self.cfg.auto_process
-        return {"watching": self._observer is not None, "generation": self.generation,
+            watched = cfg.watched_names()
+            auto_process = cfg.auto_process
+        return {"watching": watching, "generation": self.generation,
                 "last_pass": self.last_pass, "last_pass_seconds": self.last_pass_seconds,
                 "message": self.last_message,
                 "progress": self.progress, "pass_started": self.pass_started,
@@ -580,7 +632,7 @@ class Watcher:
                 "recent": recent,          # newest first
                 "reader": self.reader, "blocked": self.blocked, "program": access.program(),
                 "held": self.held, "limit_reached": self.limit_reached,
-                "zotero": zotero.status(self.cfg),
+                "zotero": zotero.status(cfg),
                 "texts": self.texts.progress if self.texts is not None else None,
                 "library_bib": None if self.exporter is None else
                 {"written": self.exporter.last_written, "error": self.exporter.error}}

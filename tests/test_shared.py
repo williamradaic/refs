@@ -237,7 +237,7 @@ def test_survey_reads_dates_and_authors(tmp_path):
     path.write_bytes(pdf_bytes("x", [("Me", "D:20261101120000-08'00'"), ("", None)]))
     found = reading.survey(path, {"me"})
     assert found["by_author"] == {"Me": 1, "": 1} and found["marks"] == 1
-    assert found["latest"] == "2026-11-01T12:00:00"
+    assert found["latest"] == "2026-11-01T20:00:00"
     assert reading.pdf_date("garbage") is None
 
 

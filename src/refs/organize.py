@@ -47,7 +47,7 @@ def copies_split(cfg: Config, conn: sqlite3.Connection, *,
                  items: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
     """Return `(to_review, kept_on_purpose)` duplicate sets in a single pass."""
     from . import shared                                # shared.py uses this module
-    kept_hashes = set(_review(cfg)["kept_copies"])
+    kept_hashes = set(_review(cfg).get("kept_copies") or ())
     shared_folders = shared.folders(cfg)
     pool = index.search(conn, [], {}, limit=None) if items is None else items
     active: list[dict] = []
@@ -82,25 +82,30 @@ def keep_copies(cfg: Config, file_hash: str) -> None:
 def keep_copies_many(cfg: Config, file_hashes: list[str]) -> None:
     if not file_hashes:
         return
-    review = _review(cfg)
-    kept = review["kept_copies"]
-    kept_set = set(kept)
-    changed = False
-    for h in file_hashes:
-        if h and h not in kept_set:
-            kept.append(h)
-            kept_set.add(h)
-            changed = True
-    if changed:
-        records.write_json(_review_path(cfg), review)
+    rpath = _review_path(cfg)
+    with records.turn(rpath.parent):
+        review = _review(cfg)
+        kept = review.setdefault("kept_copies", [])
+        kept_set = set(kept)
+        changed = False
+        for h in file_hashes:
+            if h and h not in kept_set:
+                kept.append(h)
+                kept_set.add(h)
+                changed = True
+        if changed:
+            records.write_json(rpath, review, new=not isinstance(review, records.Loaded))
 
 
 def unkeep_copies(cfg: Config, file_hash: str) -> None:
     """Undo `keep_copies`: the set comes back to the Review queue."""
-    review = _review(cfg)
-    if file_hash in review["kept_copies"]:
-        review["kept_copies"].remove(file_hash)
-        records.write_json(_review_path(cfg), review)
+    rpath = _review_path(cfg)
+    with records.turn(rpath.parent):
+        review = _review(cfg)
+        kept = review.setdefault("kept_copies", [])
+        if file_hash in kept:
+            kept.remove(file_hash)
+            records.write_json(rpath, review, new=not isinstance(review, records.Loaded))
 
 
 def trash(cfg: Config, conn: sqlite3.Connection, rel: str, *, other_version_ok: bool = False) -> Path:
@@ -113,19 +118,33 @@ def trash(cfg: Config, conn: sqlite3.Connection, rel: str, *, other_version_ok: 
     file keeps its name in the Trash, so it can be dragged back.
     """
     file_hash = _hash_of(conn, rel)
-    others = conn.execute("SELECT COUNT(*) FROM paths WHERE hash=? AND path<>?",
-                          (file_hash, rel)).fetchone()[0]
-    if others == 0 and other_version_ok:
-        others = conn.execute(
-            "SELECT COUNT(*) FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path<>? AND f.work_id = "
+    rows = conn.execute(
+        "SELECT path FROM paths WHERE hash=? AND path<>?", (file_hash, rel)
+    ).fetchall()
+    has_other = any(cfg.absolute(p).exists() for (p,) in rows)
+    if not has_other and other_version_ok:
+        rows = conn.execute(
+            "SELECT p.path FROM paths p JOIN files f ON f.hash = p.hash WHERE p.path<>? AND f.work_id = "
             "(SELECT work_id FROM files WHERE hash=? AND work_id IS NOT NULL) "
             # An appendix is not another version of the paper, nor the other way round.
-            "AND (f.appendix IS NULL) = (SELECT appendix IS NULL FROM files WHERE hash=?)", (rel, file_hash, file_hash)).fetchone()[0]
-    if others == 0:
+            "AND (f.appendix IS NULL) = (SELECT appendix IS NULL FROM files WHERE hash=?)",
+            (rel, file_hash, file_hash),
+        ).fetchall()
+        has_other = any(cfg.absolute(p).exists() for (p,) in rows)
+    if not has_other:
         raise Refused("this is the only copy, and the last one is never trashed")
     if reason := rename.blocked_reason(cfg, rel):
         raise Refused(f"this file is left alone: {reason}")
-    return rename.to_trash(cfg.absolute(rel))
+    source = cfg.absolute(rel)
+    if not source.exists():
+        raise Refused("that file is no longer on disk")
+    trashed = rename.to_trash(source)
+    try:
+        conn.execute("DELETE FROM paths WHERE path=?", (rel,))
+        conn.commit()
+    except sqlite3.Error:
+        pass
+    return trashed
 
 
 # --- Folders ------------------------------------------------------------------------------
@@ -195,11 +214,14 @@ def copy_many(cfg: Config, conn: sqlite3.Connection, paths: list[str],
     if dest_err is not None:
         return [], [(rel, dest_err) for rel in unique_paths]
 
-    # Batch-fetch hashes for all paths in one query.
-    placeholders = ",".join("?" * len(unique_paths))
-    hash_by_path = dict(conn.execute(
-        f"SELECT path, hash FROM paths WHERE path IN ({placeholders})", unique_paths
-    ).fetchall())
+    # Batch-fetch hashes for all paths in chunked queries.
+    hash_by_path: dict[str, str] = {}
+    for start in range(0, len(unique_paths), 500):
+        chunk = unique_paths[start:start + 500]
+        placeholders = ",".join("?" * len(chunk))
+        hash_by_path.update(conn.execute(
+            f"SELECT path, hash FROM paths WHERE path IN ({placeholders})", chunk
+        ).fetchall())
     kept_hashes: list[str] = []
     done, refused = [], []
 
