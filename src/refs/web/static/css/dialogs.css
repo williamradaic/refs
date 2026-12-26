@@ -16,7 +16,7 @@
 .inline { display: flex; align-items: center; gap: 8px; }
 .inline > .field { flex: 1; }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-.hint { text-wrap: pretty; }
+p.hint { text-wrap: pretty; }      /* the p matters: a hint in a row of the list must stay on its line */
 .asking .hint { margin: 0; color: var(--dim); }
 .form-bad { color: var(--bad); }
 .asking [hidden] { display: none; }
