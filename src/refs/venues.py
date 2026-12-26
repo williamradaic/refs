@@ -70,6 +70,26 @@ _ABBREVIATIONS = {
 }
 
 
+# What a work that is not published in a journal or a book is. "Working paper" is for
+# the numbered series of an institution (NBER, SSRN, a department's).
+WORKING, PREPRINT, WEBSITE, ARCHIVE = "working paper", "preprint", "website", "archive document"
+_WORKING_RE = re.compile(r"working paper|discussion paper|\bnber\b|\bcepr\b|ssrn", re.I)
+_SERVER_RE = re.compile(r"\b(arxiv|\w+rxiv|osf preprints|research square|preprints?(\.org)?)\b", re.I)
+_SERVER_DOIS = ("10.48550/arxiv", "10.1101/", "10.31234/", "10.31235/", "10.21203/", "10.20944/", "10.26434/", "10.36227/")
+
+
+def nature(meta: dict) -> str:
+    """What an unpublished work is: one of the four names above."""
+    record_type, doi, venue = meta.get("type") or "", (meta.get("doi") or "").lower(), meta.get("venue") or ""
+    if record_type == "webpage":
+        return WEBSITE
+    if record_type == "archive":
+        return ARCHIVE
+    if doi.startswith(("10.3386/", "10.2139/ssrn", "10.1920/wp")) or _WORKING_RE.search(venue):
+        return WORKING
+    return PREPRINT if record_type == "preprint" or doi.startswith(_SERVER_DOIS) or _SERVER_RE.search(venue) else WORKING
+
+
 @lru_cache(maxsize=1024)
 def _norm(name: str) -> str:
     name = html.unescape(name).lower().replace("&", " and ")
@@ -107,6 +127,8 @@ def label(meta: dict) -> str:
     if (meta.get("doi") or "").startswith("10.3386/"):
         return "NBER working paper"
     record_type = meta.get("type") or ""
+    if record_type in {"webpage", "archive"} or (record_type != "journal-article" and nature(meta) == PREPRINT):
+        return nature(meta)
     if venue and record_type not in {"report", "posted-content", "preprint"}:
         return venue
     if meta.get("is_working_paper") or record_type in {"report", "posted-content", "preprint"}:

@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from . import latex
+from . import latex, venues
 
 _SPECIAL = str.maketrans({"&": r"\&", "%": r"\%", "#": r"\#", "_": r"\_"})
 
@@ -64,6 +64,9 @@ def _protect_title(title: str) -> str:
     return "".join(out)
 
 
+_ARXIV_DOI_RE = re.compile(r"10\.48550/arxiv\.(\S+)", re.I)
+
+
 def _entry_type(meta: dict) -> str:
     kind, record_type = meta.get("kind"), meta.get("type") or ""
     if kind == "book":
@@ -86,7 +89,7 @@ def _entry_type(meta: dict) -> str:
     # (OpenAlex calls some journal articles just that; with no journal it is a draft.)
     if record_type == "journal-article" or (record_type in {"article", "review", "letter"} and meta.get("venue")):
         return "article"
-    return "unpublished"
+    return "unpublished" if venues.nature(meta) == venues.WORKING else "misc"
 
 
 def _person(author: dict) -> str:
@@ -100,6 +103,20 @@ def _person(author: dict) -> str:
     if " and " in f" {given} ".lower():
         given = f"{{{given}}}"
     return f"{family}, {given}" if given else family
+
+
+def _misc_fields(work: dict) -> list[tuple[str, str]]:
+    """What a preprint, a website or an archive document needs to be found."""
+    meta = work["meta"]
+    what, venue = venues.nature(meta), meta.get("venue") or ""
+    url = (work.get("user") or {}).get("source_url") or ""
+    if what == venues.PREPRINT:
+        if m := _ARXIV_DOI_RE.match(meta.get("doi") or ""):
+            return [("howpublished", f"arXiv preprint arXiv:{m[1]}"), ("eprint", m[1]), ("archiveprefix", "arXiv")]
+        return [("howpublished", ", ".join(p for p in ("Preprint", _tex(venue)) if p))]
+    if what == venues.WEBSITE:
+        return [("howpublished", _tex(venue) or "Website"), ("url", url)]
+    return [("howpublished", _tex(venue)), ("note", "Archive document")]
 
 
 def entry(work: dict, extra: list[tuple[str, str]] | None = None) -> str:
@@ -130,11 +147,13 @@ def entry(work: dict, extra: list[tuple[str, str]] | None = None) -> str:
         # NBER registers working paper NNNNN as DOI 10.3386/wNNNNN.
         fields += [("institution", "National Bureau of Economic Research"),
                    ("type", "Working Paper"), ("number", doi.rsplit("/w", 1)[-1])]
+    elif kind == "misc":
+        fields += _misc_fields(work)
     elif kind == "unpublished":
         fields.append(("note", _tex(meta.get("venue") or "Working paper")))
 
     for name, key in (("volume", "volume"), ("number", "issue"), ("publisher", "publisher")):
-        if meta.get(key) and kind not in {"techreport", "unpublished", "phdthesis"} \
+        if meta.get(key) and kind not in {"techreport", "unpublished", "misc", "phdthesis"} \
                 and not (name == "publisher" and kind == "article"):
             fields.append((name, _tex(meta[key])))
     if meta.get("pages") and kind in {"article", "incollection", "inproceedings"}:

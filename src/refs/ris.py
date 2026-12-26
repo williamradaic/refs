@@ -14,7 +14,7 @@ import html
 import re
 import unicodedata
 
-from . import bib
+from . import bib, venues
 
 # --- Reading ----------------------------------------------------------------------------
 
@@ -43,6 +43,8 @@ _TYPES = {
     **dict.fromkeys(("CONF", "CPAPER"), "proceedings-article"),
     **dict.fromkeys(("RPRT", "GOVDOC"), "report"),
     "THES": "dissertation",
+    **dict.fromkeys(("ELEC", "WEB", "ICOMM"), "webpage"),
+    "MANSCPT": "archive",
 }
 
 
@@ -159,6 +161,7 @@ def parse(text: str) -> list[dict]:
             "publisher": publisher,
             "abstract": said("AB", "N2"),
             "type": record_type,
+            "typed": ris_type in _TYPES,
             "ids": ids,
             "url": links[0] if links else None,
             "topic": None,
@@ -169,7 +172,8 @@ def parse(text: str) -> list[dict]:
 # --- Writing ----------------------------------------------------------------------------
 
 _WRITTEN = {"article": "JOUR", "book": "BOOK", "incollection": "CHAP", "inproceedings": "CONF",
-            "phdthesis": "THES", "techreport": "RPRT", "unpublished": "UNPB"}
+            "phdthesis": "THES", "techreport": "RPRT", "unpublished": "UNPB",
+            venues.PREPRINT: "UNPB", venues.WEBSITE: "ELEC", venues.ARCHIVE: "MANSCPT"}
 _NBER = re.compile(r"10\.3386/w(\d+)", re.IGNORECASE)
 
 
@@ -179,7 +183,7 @@ def entry(work: dict) -> str:
     meta = work["meta"]
     kind = bib._entry_type(meta)
     venue, publisher, number, doi = (meta.get(k) for k in ("venue", "publisher", "issue", "doi"))
-    lines: list[tuple[str, object]] = [("TY", _WRITTEN[kind]), ("TI", meta.get("title"))]
+    lines: list[tuple[str, object]] = [("TY", _WRITTEN[venues.nature(meta) if kind == "misc" else kind]), ("TI", meta.get("title"))]
     for author in meta.get("authors") or []:
         if author.get("family"):
             lines.append(("AU", ", ".join(p for p in (author["family"], author.get("given")) if p)))
@@ -197,6 +201,8 @@ def entry(work: dict) -> str:
         lines += [("SP", first), ("EP", last[0])] if len(last) == 1 else [("SP", meta.get("pages"))]
     if kind != "article":
         lines.append(("PB", publisher))
+    if kind == "misc" and not doi:
+        lines.append(("UR", (work.get("user") or {}).get("source_url")))
     lines += [("DO", doi), ("ID", work["citekey"])]
     text = [f"{tag}  - {value}" for tag, raw in lines if (value := _WS.sub(" ", str(raw or "")).strip())]
     return "\n".join([*text, "ER  - "]) + "\n"

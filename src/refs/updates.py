@@ -26,7 +26,7 @@ def _is_candidate(work: dict) -> bool:
     meta = work.get("meta") or {}
     if not meta or meta.get("kind") != "paper":
         return False
-    if not meta.get("title"):
+    if not meta.get("title") or meta.get("type") in {"webpage", "archive"}:
         return False
     if meta.get("is_working_paper"):
         return True
