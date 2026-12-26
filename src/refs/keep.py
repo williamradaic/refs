@@ -59,7 +59,7 @@ class Copy:
     size: int
     mtime: float
     library: bool
-    managed: str | None        # why refs may not touch it (canvas-sync, Git), if so
+    managed: str | None        # why refs may not touch it (Git), if so
     version: str               # "published", "working paper" or "unknown"
     tidy: bool                 # has the name refs would give it
     suffixed: bool             # "-2", " (1)", " copy"

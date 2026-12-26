@@ -111,7 +111,7 @@ DEFAULTS: dict = {
     # Your library's proxy, for paywalled papers (the bookmarklet sends a
     # paywalled page through it, signed in as you in the browser). The
     # address goes after it, URL-encoded when it ends in "qurl=" (EZproxy).
-    # UC Berkeley: "https://libproxy.berkeley.edu/login?qurl=". "" = none.
+    # For example "https://libproxy.example.edu/login?qurl=". "" = none.
     "library_proxy": "",
     # Where your browser saves downloads, a folder on this Mac ("~/..."), not
     # in the library. The page lists the PDFs in it that look like papers, to

@@ -1,9 +1,9 @@
 """Renaming files to the house convention, with a journal so it can be undone.
 
-Rules (from the plan):
+Rules:
   * only verified works are renamed: the name is built from registry metadata;
   * in place only: a rename never moves a file to another folder;
-  * never inside folders other tools manage (canvas-sync, overleaf) or a Git repo;
+  * never inside folders other tools manage (overleaf) or a Git repo;
   * every rename is appended to <state>/journal.jsonl and can be reversed.
 
 `plan()` decides what a set of files should be called; the command line

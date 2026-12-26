@@ -6,7 +6,6 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-# Phase 1 (scanner, index, command line) uses only the Python standard library.
 # Later phases add: pypdfium2, pypdf, watchdog, fastapi, uvicorn, jinja2, httpx, anthropic,
 # rapidfuzz, bibtexparser.
 dependencies = [

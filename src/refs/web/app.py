@@ -862,7 +862,7 @@ def create_app(watch: bool = False) -> FastAPI:
         with db() as conn:
             known = {c["name"] for c in collection.listing(cfg, conn)}
         if name not in known:
-            raise collection.Invalid(f"there is no collection #{name}")
+            raise collection.Invalid(f"there is no project #{name}")
         return name
 
     @app.post("/api/collections/delete")
@@ -897,13 +897,13 @@ def create_app(watch: bool = False) -> FastAPI:
         # None leaves the folder as it is; "" (the edit form, emptied) clears it.
         folder = folder.strip() if folder is not None else None
         if shared and not folder:
-            raise HTTPException(400, "a shared collection needs its shared folder")
+            raise HTTPException(400, "a shared project needs its shared folder")
         if make_folder and not folder:
             raise HTTPException(400, "say which folder to make")
         try:
             name = collection.clean_name(name)
             if make_folder:
-                # The same checks as a new folder from "file to…": inside the
+                # Only inside the
                 # watched folders, a place refs may write. Made before the
                 # collection is saved, so a refused folder saves nothing.
                 folder = organize.make_folder(cfg, folder, anywhere=shared)
@@ -1007,7 +1007,7 @@ def create_app(watch: bool = False) -> FastAPI:
     def collections_rename(old: str = Body(embed=True), new: str = Body(embed=True),
                            order: int | None = Body(default=None, embed=True),
                            x_refs: str | None = Header(default=None)) -> dict:
-        """`refs collection rename` on the page: the collection, its parts and
+        """`refs project rename` on the page: the collection, its parts and
         every paper's membership. Papers in it by their folder stay as they are.
         A name in another project moves it there, to the place `order` if given."""
         guard(x_refs)
@@ -1042,7 +1042,7 @@ def create_app(watch: bool = False) -> FastAPI:
         entry = collection.load(cfg).get(name)
         target = collection.bib_path(cfg, entry) if entry else None
         if target is None:
-            raise HTTPException(404, f"#{name} has no .bib file set (edit collection details to add one)")
+            raise HTTPException(404, f"#{name} has no .bib file set (edit its details to add one)")
         all_works = works.load_all_readonly(cfg)
         if work_ids:
             chosen = [all_works[wid] for wid in dict.fromkeys(work_ids)
@@ -1131,7 +1131,7 @@ def create_app(watch: bool = False) -> FastAPI:
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
         if entry is None:
-            raise HTTPException(404, "that collection has no details saved")
+            raise HTTPException(404, "that project has no details saved")
         place = (cfg.absolute(entry["folder"]) if what == "folder" and entry.get("folder")
                  else collection.bib_path(cfg, entry) if what == "bib" else None)
         if place is None or not place.exists():
@@ -1462,60 +1462,6 @@ def create_app(watch: bool = False) -> FastAPI:
             scanner.scan(cfg, conn)
         return {"ok": True}
 
-    @app.get("/api/folders")
-    def folders() -> dict:
-        """Where a PDF can be filed (for the "file to…" picker)."""
-        with db() as conn:
-            found = organize.destinations(cfg, conn)
-            return {"folders": found, "pdfs": organize.pdfs_under(conn, found)}
-
-    @app.post("/api/move")
-    def move(path: str = Body(embed=True), folder: str = Body(embed=True),
-             x_refs: str | None = Header(default=None)) -> dict:
-        """File a PDF into another folder. Undo with the rename journal."""
-        guard(x_refs)
-        with ingest.exclusive(cfg), db() as conn:
-            try:
-                new_path = organize.move(cfg, conn, path, folder)
-            except organize.Refused as error:
-                raise refused(error)
-            scanner.scan(cfg, conn)
-        return {"path": new_path}
-
-    @app.post("/api/copy")
-    def copy(path: str = Body(embed=True), folder: str = Body(embed=True),
-             x_refs: str | None = Header(default=None)) -> dict:
-        """Copy a PDF into another folder; the original stays. Undo trashes the copy."""
-        guard(x_refs)
-        with ingest.exclusive(cfg), db() as conn:
-            try:
-                new_path = organize.copy(cfg, conn, path, folder)
-            except organize.Refused as error:
-                raise refused(error)
-            scanner.scan(cfg, conn)
-        return {"path": new_path}
-
-    @app.post("/api/file-many")
-    def file_many(paths: list[str] = Body(embed=True), folder: str = Body(embed=True),
-                  mode: str = Body(default="move", embed=True), create: bool = Body(default=False, embed=True),
-                  x_refs: str | None = Header(default=None)) -> dict:
-        """File (mode "move") or copy many PDFs into one folder, in one go;
-        `create` makes the folder first. One scan at the end, however many
-        files. `done` is also the number of undo steps that reverse it."""
-        guard(x_refs)
-        if mode not in {"move", "copy"}:
-            raise HTTPException(400, "mode is move or copy")
-        with ingest.exclusive(cfg), db() as conn:
-            try:
-                folder = organize.make_folder(cfg, folder) if create else folder.strip("/")
-            except organize.Refused as error:
-                raise refused(error)
-            done, failed = organize.file_many(cfg, conn, paths, folder, mode)
-            if done:
-                scanner.scan(cfg, conn)
-        return {"folder": folder, "done": [{"from": a, "to": b} for a, b in done],
-                "refused": [{"path": p, "why": why} for p, why in failed]}
-
     # --- PDFs in Downloads, outside the library (downloads.py) ---------------------------
 
     warming = threading.Lock()
@@ -1544,22 +1490,18 @@ def create_app(watch: bool = False) -> FastAPI:
                         "where": settings._home(found["folder"]) if found["folder"] else ""}
 
     @app.post("/api/downloads/take")
-    def downloads_take(names: list[str] = Body(embed=True), folder: str | None = Body(default=None, embed=True),
-                       mode: str = Body(default="move", embed=True), create: bool = Body(default=False, embed=True),
+    def downloads_take(names: list[str] = Body(embed=True), mode: str = Body(default="move", embed=True),
                        queue: bool = Body(default=False, embed=True),
                        collections: list[str] = Body(default=[], embed=True),
                        x_refs: str | None = Header(default=None)) -> dict:
-        """Move (or copy) PDFs from Downloads into the quick-add folder (no
-        `folder`) or into a library folder (`create` makes it first), then
+        """Move (or copy) PDFs from Downloads into the quick-add folder, then
         read them, as one job. PDFs refs has already are left in Downloads
         and reported in `known`. Names only: nothing outside Downloads, and
         nothing in its subfolders, can be named."""
         guard(x_refs)
         with ingest.exclusive(cfg), db() as conn:              # the watcher must not read them half-moved
             try:
-                if create and folder:
-                    folder = organize.make_folder(cfg, folder)
-                result = downloads.take(cfg, conn, names, folder, mode)
+                result = downloads.take(cfg, conn, names, mode)
             except organize.Refused as error:     # downloads.Refused is one too
                 raise refused(error)
         taken = result["taken"]

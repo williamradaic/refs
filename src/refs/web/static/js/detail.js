@@ -228,7 +228,7 @@ function noticeHtml(notice, seen) {
 // One of several PDFs of the paper: where it is, its marks, and what to do with it.
 function fileRow(loc, copy, several) {
   const place = copy?.where === "library" ? "Library copy" : copy?.shared ? `${copy.shared}, shared with coauthors`
-    : [loc.context, loc.topic ?? loc.section].filter(Boolean).join(", ");
+    : loc.context ?? "";
   return `<div class="loc filecard" data-path="${esc(loc.path)}"><p class="mono">${esc(loc.path.split("/").pop())}</p>
     <p class="dim">${[esc(place), several ? marksText(copy) : ""].filter(Boolean).join(" · ")}</p>
     ${several && copy?.flag ? `<p class="warn">${esc(sentence(copy.flag))}. <button class="link" data-pull="${esc(copy.path)}">Bring them into the library copy</button></p>` : ""}

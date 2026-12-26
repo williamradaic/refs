@@ -33,10 +33,10 @@
 .choice { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 2px 8px; border-radius: 5px; cursor: default; }
 .choice .name { flex: 1; min-width: 0; font: 12px/20px var(--mono); overflow-wrap: anywhere; }
 .choice .n { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; }
-.choice :is(.folder, .icon, .plus) { flex: none; width: 14px; text-align: center; color: var(--dim); }
+.choice :is(.icon, .plus) { flex: none; width: 14px; text-align: center; color: var(--dim); }
 .choice:hover { background: var(--soft); }
 .choice.at { background: var(--sel); color: var(--selfg); }
-.choice.at :is(.dim, .folder, .plus) { color: inherit; }
+.choice.at :is(.dim, .plus) { color: inherit; }
 .choices > .none { margin: 0; padding: 3px 8px; }
 .chips + .choices { margin-top: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 6px; }
 

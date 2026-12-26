@@ -7,7 +7,7 @@
 import { HELPER } from "./brand.js";
 import { esc } from "./api.js";
 
-export const MOODS = ["hello", "reading", "puzzled", "done", "asleep"];
+const MOODS = ["hello", "reading", "puzzled", "done", "asleep"];
 
 // --- the drawing -----------------------------------------------------------------------
 // The icon's lamp: its flame has the face, and the braces beside it are the arms.
