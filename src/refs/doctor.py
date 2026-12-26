@@ -18,7 +18,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import __version__, config
+from . import __version__, config, safety
 
 OK, WARN, BAD = "✓", "!", "✗"
 OPENALEX_KEY = "the OpenAlex key in the Keychain"
@@ -77,6 +77,7 @@ def checks(online: bool = True) -> list[Check]:
 
     # The index and what it holds.
     conn = None
+    pdfs = 0
     try:
         try:
             conn = index.connect(cfg)
@@ -110,6 +111,17 @@ def checks(online: bool = True) -> list[Check]:
         if newer:
             out.append(Check(BAD, "data", f"{newer} records were written by a newer refs",
                              "update: `uv tool upgrade refs`"))
+
+        # What was damaged or in conflict, and the daily copies (safety.py).
+        said = safety.messages(cfg)
+        if said:
+            # (Not what they say: that names papers, and this output may be shared.)
+            out.append(Check(WARN, "records", f"{len(said)} message{'s' if len(said) > 1 else ''} about damaged or "
+                                              "conflicting records", "open the page to read them"))
+        kept = safety.copies(cfg)
+        out.append(Check(OK if kept or not pdfs else WARN, "daily copies",
+                         f"{len(kept)} of the records, the newest from {kept[0].stem[:10]}" if kept else "none yet",
+                         "" if kept or not pdfs else "run `refs scan`"))
 
         # The AI service's key.
         choice = providers.of(cfg)
@@ -227,6 +239,7 @@ def leftovers(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[t
         items.append(("the index" if name.startswith(cfg.index_db.name) else "a lock file", support / name))
     items.append(("caches (search model, registry answers)", embed.CACHE_DIR.parent))
     items.append(("the log", service.LOG))
+    items.append(("the daily copies of your records (the records themselves stay in the library)", safety.copies_dir(cfg).parent))
     if not keep_settings:
         path = config.config_path()
         items += [("your settings", path), ("the settings backup", path.with_name(path.name + ".bak"))]
@@ -252,6 +265,8 @@ def uninstall(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[s
             service.uninstall()
         elif path == embed.CACHE_DIR.parent and path.name == "refs":
             shutil.rmtree(path)                     # ~/Library/Caches/refs, refs' own
+        elif path == safety.copies_dir(cfg).parent:
+            shutil.rmtree(path)
         else:
             path.unlink()
         done.append(f"{what}" + (f": {_home(path)}" if path is not None else ""))

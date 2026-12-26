@@ -33,7 +33,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Callable
 
-from . import access, budget, index, ingest, librarybib, notes, notices, providers, zotero
+from . import access, budget, index, ingest, librarybib, notes, notices, providers, safety, works, zotero
 from . import scan as scanner
 from .brand import APP
 from .config import Config
@@ -47,6 +47,8 @@ MAX_WAIT_SECONDS = 60.0
 # How many recent outcomes (a PDF read, skipped or failed; a scan's changes)
 # the page's activity list can show.
 RECENT = 50
+# While nothing changes, how often to see whether the library folder is (back) there.
+LIBRARY_EVERY = 20.0
 # Registry lookups that had to be put off are tried again at most this often.
 LOOK_UP_EVERY = 3600.0
 
@@ -133,6 +135,8 @@ class Watcher:
         self.blocked: list[dict] = []
         self._look_up_at = 0.0              # when lookups put off may be tried again
         self._told_blocked: set[str] = set()
+        self._records_late = False              # some work files could not be read last time
+        self._missing = False                   # the library folder was not there last time
         self._everything = False                # the page asked: identify all that is left
         # Keeps library.bib current; started with the watcher (one per Mac).
         self.exporter: librarybib.Exporter | None = None
@@ -301,7 +305,15 @@ class Watcher:
 
     def _loop(self) -> None:
         while not self._halt.is_set():
-            self._wake.wait()
+            # A library folder that went away tells nobody when it is back.
+            while not self._wake.wait(LIBRARY_EVERY):
+                there = self.cfg.dropbox_root.is_dir()
+                if there and self._missing:
+                    self._schedule()
+                    self.poke()
+                elif there and self._records_late:    # records were still arriving: look again
+                    self.poke()
+                self._missing = not there
             self._settle()
             if self._halt.is_set():
                 return
@@ -326,6 +338,11 @@ class Watcher:
                 report = scanner.scan(cfg, conn, progress=self._scanning)
                 self._remember_scan(report)
                 self.blocked = report.blocked
+                self._missing = safety.library_missing(cfg)
+                self._records_late = not self._missing and works.waiting(cfg)
+                if self._missing:                     # not there: nothing to read or file
+                    self._told_blocked.add("")
+                    return []
                 # Setup asked for a Zotero library: before anything is read, so
                 # its PDFs are filed under their references.
                 if zotero.waiting(cfg):

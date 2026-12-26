@@ -21,7 +21,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
-from . import library, pdf, pdfmarks, shared
+from . import library, pdf, pdfmarks, shared, storage
 from .config import Config
 
 
@@ -109,7 +109,6 @@ def pull(cfg: Config, conn: sqlite3.Connection, work_id: str, source: str, *, in
     versions (their pages do not line up), or when either changed in the last
     few minutes (Dropbox may still be syncing: a write now could make a
     conflicted copy)."""
-    import shutil
     import time
 
     from pypdf import PdfReader
@@ -160,7 +159,7 @@ def pull(cfg: Config, conn: sqlite3.Connection, work_id: str, source: str, *, in
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         backup = f"{cfg.state_dir}/annotation-backups/{work.get('citekey') or work_id}-{stamp}.pdf"
         cfg.absolute(backup).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(target_abs, cfg.absolute(backup))
+        storage.copy_file(target_abs, cfg.absolute(backup))
         writer.save()
         return {"added": added, "skipped": skipped, "backup": backup}
     except pdfmarks.Locked:

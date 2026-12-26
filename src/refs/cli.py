@@ -26,7 +26,7 @@ import sys
 from contextlib import closing
 from pathlib import PurePosixPath
 
-from . import __version__, config, index, providers, query
+from . import __version__, config, index, providers, query, records, storage
 from . import scan as scanner
 
 
@@ -781,7 +781,6 @@ def cmd_compare(args: argparse.Namespace) -> int:
 
 def cmd_add(args: argparse.Namespace) -> int:
     """Quick add: a link, identifier or local PDF goes into the dump and the library."""
-    import shutil
     from pathlib import Path
 
     from . import capture, ingest, resolve, works
@@ -802,7 +801,7 @@ def cmd_add(args: argparse.Namespace) -> int:
         if local.resolve().is_relative_to(cfg.dropbox_root):
             path = local.resolve()                       # already in Dropbox: use it where it is
         elif not path.exists():
-            shutil.copy2(local, path)
+            storage.copy_file(local, path)
     else:
         # Each candidate link in turn (the page's PDF link, arXiv, NBER), then
         # an open-access copy elsewhere if those are paywalled.
@@ -881,7 +880,6 @@ def _paper_for(cfg, conn, words: str) -> dict | None:
 def _add_appendix(cfg, args: argparse.Namespace) -> int:
     """`refs add <pdf or link> --appendix-of <paper>`: file a PDF with a paper
     you name. Nothing is read or looked up, so it is free."""
-    import shutil
     from pathlib import Path
 
     from . import appendices, capture, ingest
@@ -901,7 +899,7 @@ def _add_appendix(cfg, args: argparse.Namespace) -> int:
                 while path.exists():                       # never overwrite another file
                     path = dump / f"{local.stem}-{number}.pdf"
                     number += 1
-                shutil.copy2(local, path)
+                storage.copy_file(local, path)
         elif args.thing.lower().startswith(("http://", "https://")):
             # Only the link itself: the page around it leads to the paper's PDF.
             path = capture.download(args.thing, dump)
@@ -996,7 +994,7 @@ def _collect_on_add(cfg, conn, work: dict, names: list[str] | None) -> None:
 def _queue(cfg, work: dict, on: bool = True, *, note: str | None = None,
            for_collection: str | None = None, priority: str | None = None, conn=None) -> None:
     """Put a work on the reading queue (or take it off), in its file and the index."""
-    from . import reading, records, works
+    from . import reading, works
 
     reading.set_queued(work, on, note=note, for_collection=for_collection, priority=priority)
     records.write_json(works.works_dir(cfg) / f"{work['id']}.json", work)
@@ -1174,6 +1172,46 @@ def cmd_notices(args: argparse.Namespace) -> int:
     return trouble
 
 
+def cmd_backups(args: argparse.Namespace) -> int:
+    """List the daily copies of the records, make one now, or go back to one."""
+    from . import ingest, safety
+
+    cfg = config.load()
+    if args.action == "now":
+        from datetime import datetime
+        with ingest.exclusive(cfg):
+            made = safety.make_copy(cfg, f"{datetime.now():%Y-%m-%d-%H%M%S}")
+        print(f"Copied the records of {_plural(safety.holds(made), 'paper')} to {config.short_home(made)}" if made
+              else "There are no records to copy yet.")
+        return 0 if made else 1
+    kept = safety.copies(cfg)
+    if args.action == "restore":
+        chosen = next((p for p in kept if p.stem == args.name), None)
+        if chosen is None:
+            print(f"No copy called {args.name!r}. `refs backups` lists them." if args.name
+                  else "Say which one, e.g. `refs backups restore 2026-12-20`.", file=sys.stderr)
+            return 2
+        if not args.yes:
+            answer = input(f"Put tags, projects, corrections and reading history back as they were on {chosen.stem}? "
+                           "Papers added since stay. [y/N] ")
+            if answer.strip().lower() not in {"y", "yes"}:
+                return 1
+        with ingest.exclusive(cfg), closing(index.connect(cfg)) as conn:
+            count = safety.restore(cfg, chosen)
+            scanner.scan(cfg, conn)
+        print(f"Restored {_plural(count, 'paper')} from {chosen.stem}. "
+              "A copy from just before is kept too (`refs backups`).")
+        return 0
+    if not kept:
+        print("No copies yet. The first is made by the next scan.")
+        return 0
+    print(f"Copies of the records in {config.short_home(safety.copies_dir(cfg))}:")
+    for path in kept:
+        print(f"  {path.stem:<34} {_plural(safety.holds(path), 'paper')}")
+    print("Go back to one with `refs backups restore <name>`. PDFs and notes are not in them.")
+    return 0
+
+
 def cmd_rename(args: argparse.Namespace) -> int:
     """Propose (default) or apply canonical file names for the files a query selects."""
     from . import rename, works
@@ -1181,13 +1219,20 @@ def cmd_rename(args: argparse.Namespace) -> int:
     cfg = config.load()
     with closing(index.connect(cfg)) as conn:
         if args.undo:
-            for original, was, action in rename.undo(cfg, args.undo):
+            problem = None
+            try:
+                restored = rename.undo(cfg, args.undo)
+            except rename.CannotUndo as error:
+                restored, problem = error.restored, str(error)
+            for original, was, action in restored:
                 if action == "copy":
                     print(f"trashed copy  {was}  (original stays at {original})")
                 else:
                     print(f"restored  {was}  ->  {original}")
             scanner.scan(cfg, conn)
-            return 0
+            if problem:
+                print(problem, file=sys.stderr)
+            return 1 if problem else 0
 
         terms, filters = _split_query(args.query)
         if not terms and not filters:
@@ -1235,6 +1280,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     """Start the web interface on this computer only."""
     import uvicorn
 
+    from .web import peer
     from .web.app import create_app
 
     # Not set up yet: still serve (the page works, just empty), but say why.
@@ -1247,7 +1293,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     # Always 127.0.0.1: the server is reachable from this Mac only, never from
     # the network. (That is also why the address keeps its port number: without
     # admin rights, macOS only allows port 80 on all network interfaces.)
-    uvicorn.run(create_app(watch=not args.no_watch), host="127.0.0.1", port=args.port,
+    uvicorn.run(create_app(watch=not args.no_watch), host="127.0.0.1", port=args.port, http=peer.Protocol,
                 log_level="warning")
     return 0
 
@@ -1575,6 +1621,10 @@ def _collection_entry(args: argparse.Namespace) -> int:
     return cmd_collection(args)
 
 
+# Commands that work while the library folder is not there.
+_WITHOUT_LIBRARY = {"serve", "watch", "service", "setup-key", "doctor", "uninstall", "skill", "init"}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="refs", description="A folder-aware reference manager on top of Dropbox.")
@@ -1753,6 +1803,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--offline", action="store_true", help="skip the checks that use the network")
     p.set_defaults(run=cmd_doctor)
 
+    p = sub.add_parser("backups", help="the daily copies of tags, projects and other records: list, make, restore")
+    p.add_argument("action", nargs="?", choices=["list", "now", "restore"], default="list")
+    p.add_argument("name", nargs="?", help="with restore: which copy, e.g. 2026-12-20")
+    p.add_argument("--yes", action="store_true", help="do not ask before restoring")
+    p.set_defaults(run=cmd_backups)
+
     p = sub.add_parser("uninstall", help="remove refs' service, index, caches, settings and key from this Mac")
     p.add_argument("--keep-settings", action="store_true", help="keep ~/.config/refs/config.toml")
     p.add_argument("--keep-key", action="store_true", help="keep the API key in the Keychain")
@@ -1768,7 +1824,19 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(run=cmd_init)
 
     args = parser.parse_args(argv)
-    return args.run(args)
+    if args.command not in _WITHOUT_LIBRARY:
+        from . import safety
+        cfg = config.load()
+        if not config.not_set_up(cfg) and safety.library_missing(cfg):
+            print(f"The library folder is not there: {config.short_home(cfg.dropbox_root)}. If it is on a disk, connect it. "
+                  "If you moved or renamed it, choose where it is now (`refs init --again`, or the settings page). "
+                  "Nothing was changed.", file=sys.stderr)
+            return 1
+    try:
+        return args.run(args)
+    except records.Unreadable as error:
+        print(error, file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
