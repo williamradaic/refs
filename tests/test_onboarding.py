@@ -91,6 +91,24 @@ def test_init_in_the_terminal(library, monkeypatch, capsys):
     assert "already set up" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("loose, answer, roots", [
+    (True, "", ["."]), (False, "", ["papers-dump"]), (True, "0", ["papers-dump"]),
+])
+def test_init_without_folders_to_choose_from(tmp_path, monkeypatch, loose, answer, roots):
+    root = tmp_path / "Papers"
+    root.mkdir()
+    if loose:
+        (root / "a.pdf").write_bytes(b"%PDF-1.4 test\n%%EOF")
+    monkeypatch.setenv("REFS_DROPBOX_ROOT", str(root))
+    monkeypatch.setenv("REFS_INDEX_DB", str(tmp_path / "index.db"))
+    monkeypatch.setenv("REFS_CONFIG", str(tmp_path / "config.toml"))
+    answers = iter(["1", answer])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers, "none" if "all, dump" in prompt else ""))
+    monkeypatch.setattr("refs.settings.api_key_status", lambda cfg: "set")
+    assert cli.main(["init"]) == 0
+    assert config.load().roots == roots
+
+
 def test_init_suggests_a_folder_for_notes(library, monkeypatch):
     answers = iter(["1", "Research", "", "", "", "", "", "", "n"])      # Enter: the suggestion
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))

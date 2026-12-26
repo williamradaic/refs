@@ -47,6 +47,8 @@ MAX_WAIT_SECONDS = 60.0
 # How many recent outcomes (a PDF read, skipped or failed; a scan's changes)
 # the page's activity list can show.
 RECENT = 50
+# PDFs left because a registry could not be reached are tried again after this long.
+RETRY_SECONDS = 600
 # While nothing changes, how often to see whether the library folder is (back) there.
 LIBRARY_EVERY = 20.0
 # Registry lookups that had to be put off are tried again at most this often.
@@ -135,6 +137,7 @@ class Watcher:
         self.blocked: list[dict] = []
         self._look_up_at = 0.0              # when lookups put off may be tried again
         self._told_blocked: set[str] = set()
+        self._put_off = False               # the last pass left PDFs that a registry could not be asked about
         self._records_late = False              # some work files could not be read last time
         self._missing = False                   # the library folder was not there last time
         self._everything = False                # the page asked: identify all that is left
@@ -199,7 +202,7 @@ class Watcher:
         self._use(cfg)
         if self._observer is not None:
             self._schedule()
-            _log(f"settings changed: watching {', '.join(cfg.watched)} (reading new PDFs: {cfg.auto_process})")
+            _log(f"settings changed: watching {', '.join(cfg.watched_names())} (reading new PDFs: {cfg.auto_process})")
             self.poke()
 
     # --- events ----------------------------------------------------------------------
@@ -269,7 +272,7 @@ class Watcher:
             self._lock_file.close()
             self._lock_file = None
             raise
-        _log(f"watching {', '.join(self.cfg.watched)} (reading new PDFs: {self.cfg.auto_process})")
+        _log(f"watching {', '.join(self.cfg.watched_names())} (reading new PDFs: {self.cfg.auto_process})")
 
         self._wake.set()                     # first pass now: catch up on changes made while off
         threading.Thread(target=self._loop, name="refs-watch", daemon=True).start()
@@ -306,6 +309,7 @@ class Watcher:
     def _loop(self) -> None:
         while not self._halt.is_set():
             # A library folder that went away tells nobody when it is back.
+            since = time.monotonic()
             while not self._wake.wait(LIBRARY_EVERY):
                 there = self.cfg.dropbox_root.is_dir()
                 if there and self._missing:
@@ -313,6 +317,8 @@ class Watcher:
                     self.poke()
                 elif there and self._records_late:    # records were still arriving: look again
                     self.poke()
+                elif there and self._put_off and time.monotonic() - since >= RETRY_SECONDS:
+                    self.poke()                       # a registry was out of reach: ask it again
                 self._missing = not there
             self._settle()
             if self._halt.is_set():
@@ -386,6 +392,7 @@ class Watcher:
                 results = (ingest.ingest(cfg, conn, pending, progress=self._reading,
                                          on_result=self._remember, budget_left=left)
                            if pending else [])
+                self._put_off = any(r.put_off for r in results)
                 self.limit_reached = any(r.skipped and "reading limit" in r.skipped for r in results)
                 # Lookups put off earlier, tried again at most once an hour.
                 again = 0
@@ -544,7 +551,7 @@ class Watcher:
     def status(self) -> dict:
         with self._lock:
             recent = list(reversed(self.recent))
-            roots = list(self.cfg.watched)
+            roots = self.cfg.watched_names()
             auto_process = self.cfg.auto_process
         return {"watching": self._observer is not None, "generation": self.generation,
                 "last_pass": self.last_pass, "last_pass_seconds": self.last_pass_seconds,

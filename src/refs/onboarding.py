@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import access, config
+from . import access, config, storage
 
 # How deep the tree the page shows goes (counts still include everything below).
 TREE_DEPTH = 3
@@ -130,7 +130,7 @@ def survey(root: Path, ignore_dirs: frozenset[str] | None = None,
         depth = 0 if not rel else rel.count(os.sep) + 1
         # Prune in place: os.walk then never enters these.
         dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in ignore
-                   and not d.endswith((".app", ".photoslibrary", ".bundle"))]
+                   and not d.endswith(storage.BUNDLES)]
         for d in dirs:
             child_rel = f"{rel}/{d}" if rel else d
             if depth < TREE_DEPTH:
@@ -179,11 +179,11 @@ def estimate(pdfs: int, per_pdf: float) -> dict:
 
 
 def _under(path: str, folders) -> bool:
-    return any(path == f or path.startswith(f + "/") for f in folders)
+    return any(f == config.WHOLE or path == f or path.startswith(f + "/") for f in folders)
 
 
 def pdfs_in(tree: dict, roots: list[str], exclude: list[str] = ()) -> int:
     """PDFs in the chosen folders, from a survey's tree (as the page counts them)."""
-    if _under(tree["path"], roots) and tree["path"] and not _under(tree["path"], exclude):
+    if _under(tree["path"] or config.WHOLE, roots) and not _under(tree["path"], exclude):
         return tree["pdfs"]
     return sum(pdfs_in(child, roots, exclude) for child in tree["children"])

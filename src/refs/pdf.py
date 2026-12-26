@@ -127,6 +127,30 @@ class Document:
         text = bytes(buffer).decode("utf-16-le", "replace").split("\0", 1)[0]
         return text.replace("\r\n", "\n").replace("\ufffe", "-\n").replace("\x02", "-\n")
 
+    def largest(self, number: int, letters: int = 12, within: int = 3000) -> str:
+        """The words in the largest letters near the top of a page, usually its
+        title: a guess, for a person to correct. "" when there is no text."""
+        raw = _pdfium()
+        runs: list[tuple[int, list[str]]] = []          # (height of the letters, the letters)
+        with self._text_page(number) as text_page:
+            box = raw.FS_RECTF()
+            for i in range(min(raw.FPDFText_CountChars(text_page), within)):
+                code = raw.FPDFText_GetUnicode(text_page, i)
+                if code in _BREAK or code < 32 or chr(code).isspace():
+                    if runs and runs[-1][1][-1] != " ":
+                        runs[-1][1].append(" ")
+                    continue
+                if not raw.FPDFText_GetLooseCharBox(text_page, i, box):
+                    continue
+                height = round(max(abs(box.top - box.bottom), abs(box.right - box.left) if box.top == box.bottom else 0))
+                if runs and abs(runs[-1][0] - height) <= 1:
+                    runs[-1][1].append(chr(code))
+                else:
+                    runs.append((height, [chr(code)]))
+        texts = [(height, "".join(chars).strip()) for height, chars in runs]
+        texts = [(height, text) for height, text in texts if sum(c.isalpha() for c in text) >= letters]
+        return max(texts, key=lambda t: t[0])[1] if texts else ""
+
     def png(self, number: int, dpi: int) -> bytes:
         """A page as a PNG image."""
         raw = _pdfium()

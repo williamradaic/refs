@@ -56,7 +56,7 @@ def test_the_app_is_named_in_one_place():
     """Sentences take the name from brand.js. `refs service restart`, typed in
     Terminal, is not the app's name; nor are ids, keys and events like refs-pref."""
     for file, text in {**MODULES, "app.js": (STATIC / "app.js").read_text(encoding="utf-8")}.items():
-        text = re.sub(r"refs (service|process|init)\b", "", code(text))
+        text = re.sub(r"refs (service|process|init|doctor)\b", "", code(text))
         text = re.sub(r'(KEEP_SECTIONS = new Set\(\["library", |add\()"refs"', "", text)       # the section's id
         assert not re.search(r"(?<![\w/#.-])refs(?![\w:-])", text), f"{file}: use APP from brand.js"
 

@@ -32,8 +32,10 @@ if TYPE_CHECKING:
 USER_AGENT = "refs/0.1 (personal reference manager)"
 HEADERS = {"User-Agent": USER_AGENT}
 _ARXIV_URL_RE = re.compile(r"arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})", re.I)
-_ARXIV_BARE_RE = re.compile(r"(?:arxiv:)?(\d{4}\.\d{4,5})(?:v\d+)?", re.I)
+_ARXIV_BARE_RE = re.compile(r"(?:arxiv:\s*)?(\d{4}\.\d{4,5})(?:v\d+)?", re.I)
 _NBER_BARE_RE = re.compile(r"w(\d{4,5})", re.I)
+_PUBMED_RE = re.compile(r"(?:pubmed\.ncbi\.nlm\.nih\.gov/|ncbi\.nlm\.nih\.gov/pubmed/)(\d{4,9})\b", re.I)
+_PMID_BARE_RE = re.compile(r"(?:pmid:?\s*)(\d{4,9})", re.I)
 _PDF_URL_RE = re.compile(r"\.pdf($|[?#])", re.I)
 _META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.I)
 _META_ATTR_RE = re.compile(r'([\w:.-]+)\s*=\s*(["\'])(.*?)\2', re.S)
@@ -90,7 +92,7 @@ NBER_RE = re.compile(r"nber\.org/(?:papers|system/files/working_papers)/w(\d{3,5
 
 
 def parse(thing: str) -> Target:
-    """Recognise a DOI, arXiv id, NBER number or URL in what the user typed."""
+    """Recognise a DOI, arXiv id, NBER, PubMed or JSTOR number, or URL in what the user typed."""
     thing = thing.strip()
     target = Target()
     is_url = thing.lower().startswith(("http://", "https://"))
@@ -101,6 +103,10 @@ def parse(thing: str) -> Target:
         target.ids["nber"] = next(g for g in m.groups() if g)
     elif m := extract.DOI_RE.search(thing):
         target.ids["doi"] = extract.clean_doi(m.group(1))
+    elif m := _PUBMED_RE.search(thing) or _PMID_BARE_RE.fullmatch(thing):
+        target.ids["pmid"] = m.group(1)
+    elif m := extract.JSTOR_RE.search(thing):
+        target.ids["jstor"] = m.group(1)
 
     if is_url:
         if _PDF_URL_RE.search(thing):

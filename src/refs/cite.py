@@ -17,7 +17,7 @@ from __future__ import annotations
 import html
 import re
 
-from . import bib
+from . import bib, venues
 
 STYLES = {"apa": "APA", "chicago": "Chicago", "aer": "AER"}
 
@@ -301,6 +301,10 @@ def _reference(work: dict, style: str) -> str:
     if kind != "article" and _NBER.match(doi.lower()):
         kind = "techreport"
 
+    nature = venues.nature(meta)
+    if kind == "misc" and not link and nature == venues.WEBSITE:
+        link = (work.get("user") or {}).get("source_url") or ""
+
     if apa:
         who = _authors_apa(authors)
         if kind == "article":
@@ -314,6 +318,10 @@ def _reference(work: dict, style: str) -> str:
         elif kind == "phdthesis":
             school = venue or publisher
             body = [_stop(f"{_it(title)} [Doctoral dissertation{f', {school}' if school else ''}]")]
+        elif kind == "misc" and nature == venues.WEBSITE:
+            body = [_stop(_it(title)), _stop(venue)]
+        elif kind == "misc" and not arxiv:
+            body = [_stop(f"{_it(title)} [{nature.capitalize()}]"), _stop(venue)]
         elif arxiv:
             body = [_stop(f"{_it(title)} (arXiv:{arxiv[1]})"), "arXiv."]
         else:
@@ -349,6 +357,9 @@ def _reference(work: dict, style: str) -> str:
     elif kind == "phdthesis":
         school = venue or publisher
         body = [_quoted(title), _stop(f"PhD diss.{f', {school}' if school else ''}")]
+    elif kind == "misc" and not arxiv:
+        body = [_quoted(title), _stop(", ".join(p for p in ("Preprint" if nature == venues.PREPRINT else "", venue) if p))]
+        placed = nature == venues.ARCHIVE
     elif arxiv:
         body = [_quoted(title), "Preprint, arXiv."]
         placed = False

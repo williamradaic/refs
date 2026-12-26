@@ -183,16 +183,18 @@ refs service restart
 ```
 
 ### Onboarding wizard
-On first run, the page walks you through six steps, seven if Zotero is on this Mac (or run `refs init` in the terminal):
-1. **Library root**: Where your synced folders live (Dropbox, iCloud Drive, Google Drive, OneDrive, Box, Documents, or any custom folder).
-2. **Folders with papers**: A folder tree with PDF counts; tick the folders `refs` should watch. Each folder directly inside one becomes a project. If macOS does not let `refs` read a folder, the page says which one and how to allow it.
-3. **Quick-add / library folder**: Where newly added papers are stored and tidily named (created if new).
-4. **Zotero, once**: If you have a Zotero library, `refs` offers to bring in its references, collections (as projects), tags, notes, citation keys, PDFs, and the highlights and comments made in Zotero's own reader. PDFs that are only in Zotero can be copied into the quick-add folder, with your highlights drawn into the copies as ordinary annotations. PDFs already in your folders are not altered; `refs` lists their highlights with the paper. This is offered during setup only, and Zotero itself is never changed. Later, export a `.bib` file from Zotero and use *Import a list…*.
+On first run, the page asks one question at a time (or run `refs init` in the terminal):
+1. **What you use today**: Zotero, another app that exports a `.bib` or RIS file, or nothing.
+   - **Zotero**: `refs` offers to bring in its references, collections (as projects), tags, notes, citation keys, PDFs, and the highlights and comments made in Zotero's own reader. PDFs that are only in Zotero can be copied into the quick-add folder, with your highlights drawn into the copies as ordinary annotations. PDFs already in your folders are not altered; `refs` lists their highlights with the paper. This is offered during setup only, and Zotero itself is never changed. Later, export a `.bib` file from Zotero and use *Import a list…*.
+   - **A `.bib` or RIS file**: choose it, and when setup is done you see what is in it before anything is added.
+2. **Library root**: Where your papers live (Dropbox, iCloud Drive, Google Drive, OneDrive, Box, Documents, or any custom folder).
+3. **Folders with papers**: A folder tree with PDF counts; tick the folders `refs` should watch, or everything in the library folder when the PDFs lie loose in it. Each folder directly inside one becomes a project. With no PDFs yet, you start with an empty library. If macOS does not let `refs` read a folder, the page says which one and how to allow it.
+4. **Quick-add / library folder**: Where newly added papers are stored and tidily named (created if new).
 5. **Private folders**: Exclude personal paperwork completely (`visa`, `taxes`, …) or mark confidential folders (`referee`, …) to index locally without ever sending text to an AI service.
 6. **Notes**: The folder for your notes: one in your Obsidian vault if you have one, otherwise a new folder in the library, or any other. Or leave notes off.
 7. **Identifying your papers**: Optionally choose an AI service and store its API key (in the macOS Keychain), and choose whether to identify all existing PDFs now (with a cost estimate), only new papers added from now on, or none.
 
-PDFs that are not identified yet are listed by file name at the end of **All papers**, with a button to identify them.
+PDFs that are not identified yet are listed by file name at the end of **All papers**, with a button to identify them. Open one to see why, and choose *Say what it is…* to pick the right record from a search, or to type its details. A search only suggests: without an API key, `refs` files a PDF by itself only when a DOI, arXiv or NBER number printed in it is registered under the title and authors at the top of its first page. When several fit, it asks you.
 
 ![Without an API key: identified papers first, then the PDFs refs knows only by file name](docs/screenshots/first-run-library.png)
 
@@ -205,7 +207,7 @@ Everything can be changed later under **Settings** (`,`). Run `refs doctor` anyt
 | `j` / `k` | Move down / up (`g` / `G` top / bottom) | `r` | Cycle reading status (`unread → skimmed → reading → read`) |
 | `/` | Focus search (`Esc` clears) | `q` / `Q` | Toggle queue / queue with a 1-line reason |
 | `⏎` / `o` | Open PDF in browser tab (`p` Preview, `f` Finder, `A` its appendix) | `n` | Edit reading note |
-| `a` | Add a paper (`Shift+Enter` also queues) | `y` / `b` / `c` | Copy citekey (project key first) / BibTeX / finished citation |
+| `a` | Add a paper: a link, DOI, title, ISBN, PubMed number (`Shift+Enter` also queues) | `y` / `b` / `c` | Copy citekey (project key first) / BibTeX / finished citation |
 | `#` | Add paper or selection to a project | `x` / `⌘A` | Multi-select rows (selection persists across searches) |
 | `u` | Undo copying in papers from coauthors | `.` | Context menu for paper or selection |
 | `[` / `]` | Hide or show the library sidebar / the details | `F10` | The menu bar, from the keyboard |

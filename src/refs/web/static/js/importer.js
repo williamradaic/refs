@@ -23,7 +23,7 @@ export function openImport(project = "") {
 }
 
 // Not every program writes UTF-8: older exports are in the Windows character set.
-async function fileText(file) {
+export async function fileText(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const utf16 = { "255,254": "utf-16le", "254,255": "utf-16be" }[bytes.slice(0, 2).join()];
   if (utf16) return new TextDecoder(utf16).decode(bytes);
@@ -33,7 +33,10 @@ async function fileText(file) {
 
 // A .bib or .ris file dropped on the page: the window with its text in it.
 export async function openImportFile(file, project = "") {
-  list.text = await fileText(file);
+  return openImportText(await fileText(file), project);
+}
+export function openImportText(text, project = "") {
+  list.text = text;
   return openImport(project);
 }
 

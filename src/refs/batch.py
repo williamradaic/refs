@@ -58,12 +58,14 @@ _BIB_TYPES = {
     "incollection": "book-chapter", "inbook": "book-chapter", "inreference": "reference-entry",
     "inproceedings": "proceedings-article", "conference": "proceedings-article",
     "techreport": "report", "report": "report",
+    "online": "webpage", "electronic": "webpage", "www": "webpage", "webpage": "webpage",
     "phdthesis": "dissertation", "mastersthesis": "dissertation", "thesis": "dissertation",
 }
 _ARXIV_EPRINT_RE = re.compile(r"\d{4}\.\d{4,5}(?:v\d+)?")
 _ARXIV_VER_RE = re.compile(r"v\d+$")
 _YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
 _ET_AL_RE = re.compile(r"\bet\s+al\.?", re.I)
+_OTHERS_RE = re.compile(r"\band\s+others\s*$", re.I)
 _PLAIN_AUTHOR_SPLIT_RE = re.compile(r"\s*(?:,|&|\band\b)\s*")
 _BULLET_PREFIX_RE = re.compile(r"^[-*•\d.)]+\s+")
 
@@ -185,6 +187,26 @@ def _parse_bib_authors(raw: str) -> list[dict]:
     return out
 
 
+_ARCHIVE_RE = re.compile(r"archiv|\brecord office|\bmanuscript|\bpapers of\b|\bbox \d|\bfolder \d|\bfonds?\b|\bcollections?\b", re.I)
+
+
+def _unpublished_type(fields: dict[str, str]) -> str:
+    """What an entry that is neither a book, an article nor a report is. BibTeX has
+    one name (@misc) for preprints, websites and documents in an archive."""
+    where = " ".join(fields.get(k) or "" for k in ("howpublished", "note", "library", "institution", "journal", "publisher"))
+    server = " ".join(fields.get(k) or "" for k in ("archiveprefix", "eprinttype", "eprint")) + f" {where}"
+    if re.search(r"arxiv|\w+rxiv|preprint", server, re.I) or _ARXIV_EPRINT_RE.fullmatch(fields.get("eprint") or ""):
+        return "preprint"
+    if _ARCHIVE_RE.search(where):
+        return "archive"
+    return "webpage" if (fields.get("url") or re.search(r"https?://", where)) and not fields.get("doi") else "posted-content"
+
+
+def _place(text: str | None) -> str | None:
+    """Where a document is, unless the field only repeats its address."""
+    return None if not text or re.search(r"https?:|\\url", text) else text
+
+
 def parse_bibtex(text: str) -> list[dict]:
     """Parse BibTeX entries into raw import items."""
     from . import capture
@@ -229,19 +251,25 @@ def parse_bibtex(text: str) -> list[dict]:
                 ids.setdefault(k, v)
         year_str = said("year", "date") or ""
         record_type = _BIB_TYPES.get(entry_type, "posted-content")
+        if entry_type in {"misc", "unpublished"}:
+            record_type = _unpublished_type(fields)
+        people = fields.get("author") or fields.get("editor") or ""
         year = int(m_yr.group(0)) if (m_yr := _YEAR_RE.search(year_str)) else None
         items.append({
             "raw": match.group(2),
             "key": match.group(2),
             "title": said("title") or "",
-            "authors": _parse_bib_authors(fields.get("author") or fields.get("editor") or ""),
+            "authors": _parse_bib_authors(people),
+            "others": bool(_OTHERS_RE.search(people)),        # the list of authors is cut short
             "year": year,
-            "venue": said("journal", "journaltitle", "booktitle", "institution", "school"),
+            "venue": said("journal", "journaltitle", "booktitle", "institution", "school")
+            or (_place(said("howpublished", "library", "organization")) if record_type in {"webpage", "archive"} else None),
             "volume": said("volume"),
             "issue": said("number", "issue"),
             "pages": re.sub(r"\s*[-–—]+\s*", "-", said("pages") or "") or None,
             "publisher": said("publisher"),
             "type": record_type,
+            "typed": entry_type in _BIB_TYPES,                # (@misc says nothing about what it is)
             "ids": ids,
             "url": url or None,
             "topic": None,
@@ -355,6 +383,7 @@ def parse_input(text: str, *, use_llm: Config | None = None) -> list[dict]:
                 "raw": line,
                 "title": title,
                 "authors": _parse_plain_authors(m.group("authors")),
+                "others": bool(_ET_AL_RE.search(m.group("authors"))),
                 "year": int(m.group("year")),
                 "venue": None,
                 "ids": {},
@@ -406,6 +435,57 @@ def _match_existing(record: dict, by_doi: dict, by_title_author: dict, by_title:
         if wid := by_title_author.get(f"{title}|{naming.slugify(surnames[0])}"):
             return wid
     return by_title.get(title)
+
+
+_NOT_ITS_DOI = "its DOI or link belongs to another paper"
+_REGISTRY = {"crossref": "Crossref", "openalex": "OpenAlex", "arxiv": "arXiv"}
+
+
+def _kind_of(entry: dict) -> str | None:
+    return "book" if entry.get("typed") and _KINDS.get(entry["type"]) == "a book" else None
+
+
+# What kind of thing a registry's type is. An entry of one kind is not a record of another.
+_KINDS = {**dict.fromkeys(("book", "monograph", "edited-book", "reference-book"), "a book"),
+          **dict.fromkeys(("book-chapter", "reference-entry"), "a chapter"),
+          **dict.fromkeys(("journal-article", "proceedings-article", "article", "review", "letter"), "an article"),
+          "book-review": "a book review", "dissertation": "a dissertation",
+          **dict.fromkeys(("report", "posted-content", "preprint"), "a working paper"),
+          "webpage": "a website", "archive": "an archive document"}
+
+
+def _differences(entry: dict, record) -> list[str]:
+    """Where a registry's record and the entry you gave disagree on what the work
+    is: its kind, year or authors. Empty when they describe the same thing."""
+    from . import resolve
+
+    out = []
+    kind = _KINDS.get(record.type or "")
+    if entry.get("typed") and kind and kind != _KINDS.get(entry["type"]):
+        out.append(kind)
+    if entry.get("year") and record.year and abs(entry["year"] - record.year) > 1:
+        out.append(f"from {record.year}")
+    mine = [a["family"] for a in entry.get("authors") or [] if a.get("family")]
+    theirs = record.surnames
+    if mine and theirs:
+        extra = [s for s in theirs if not resolve.surname_overlap([s], mine)]
+        if extra and not entry.get("others"):
+            out.append(f"also by {', '.join(extra[:3])}")
+        elif resolve.surname_overlap(mine, theirs) < 1:
+            out.append(f"by {', '.join(theirs[:3])}")
+    return out
+
+
+def _with_yours(record: dict, raw: dict) -> dict:
+    """A registry's record of the entry, with what only your file says: its year,
+    the end of a page range, and whatever the registry leaves blank."""
+    for key in ("authors", "venue", "volume", "issue", "pages", "publisher", "abstract"):
+        record[key] = record.get(key) or raw[key]
+    if raw["year"]:
+        record["year"] = raw["year"]
+    if raw["pages"] and str(raw["pages"]).startswith(f"{record['pages']}-"):
+        record["pages"] = raw["pages"]
+    return record
 
 
 def _existing_item(idx: int, wid: str, work: dict, fallback_title: str | None,
@@ -512,7 +592,7 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
                 cached_rec, cached_urls, note, incomplete = resolved_cache[cache_key]
                 resolved_rec = dict(cached_rec) if cached_rec is not None else None
                 pdf_urls = list(cached_urls)
-                if note:                        # (its DOI turned out to be another paper's)
+                if note and note.startswith(_NOT_ITS_DOI):
                     raw_rec["doi"] = None
             else:
                 try:
@@ -534,11 +614,13 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
                     # A DOI copied from another entry must not turn this paper into that one.
                     if rec_obj is not None and raw_rec["title"] and resolve_mod.check(
                             rec_obj, raw_rec["title"], surnames, raw_rec["year"]).title_similarity < ID_TITLE_FLOOR:
-                        note = f"its DOI or link belongs to another paper: {rec_obj.title}"
+                        note = f"{_NOT_ITS_DOI}: {rec_obj.title}"
                         rec_obj, raw_rec["doi"], pdf_urls = None, None, []
-                    if rec_obj is None and raw_rec["title"]:
+                    # (No registry has websites or documents: a match would be another work.)
+                    if rec_obj is None and raw_rec["title"] and raw_rec["type"] not in {"webpage", "archive"}:
                         match, skipped = resolve_mod.best_match(raw_rec["title"], surnames, raw_rec["year"],
-                                                                venue=raw_rec["venue"])
+                                                                venue=raw_rec["venue"],
+                                                                kind=_kind_of(entry))
                         if match is not None:
                             rec_obj = match.record
                         elif skipped:
@@ -546,10 +628,14 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
                     if rec_obj is None and reasons:
                         incomplete = True
                         trouble.update(dict.fromkeys(reasons))
+                    if rec_obj is not None and raw_rec["title"] and (differs := _differences(entry, rec_obj)):
+                        # Your file knows what you cite: a reprint or a review is another thing.
+                        note = f"kept as in your file: {_REGISTRY[rec_obj.source]} has it as " + ", ".join(differs)
+                        rec_obj = None
                     if rec_obj is not None:
                         resolved_rec = rec_obj.to_dict()
                         resolved_rec["venue"] = venues.clean(resolved_rec.get("venue"))
-                        resolved_rec["abstract"] = resolved_rec.get("abstract") or raw_rec["abstract"]
+                        resolved_rec = _with_yours(resolved_rec, raw_rec)
                         if resolved_rec.get("doi") and not pdf_urls:
                             pdf_urls = capture_mod.open_copies(resolved_rec["doi"])
                 except Exception as error:  # noqa: BLE001 (keep batch resilient)

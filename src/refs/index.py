@@ -108,6 +108,12 @@ CREATE TABLE IF NOT EXISTS lookups (
     why     TEXT NOT NULL           --   opened again on every pass (ingest.py)
 );
 
+CREATE TABLE IF NOT EXISTS put_off (
+    hash    TEXT PRIMARY KEY,       -- a PDF left for later at the last try
+    created TEXT NOT NULL,
+    why     TEXT NOT NULL           -- (ingest.py; the page says it)
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
     hash UNINDEXED, title, authors, aliases, filename, context, venue, tags, description, notes,
     tokenize = 'unicode61 remove_diacritics 2'
@@ -242,7 +248,7 @@ ADDED_PATH_COLUMNS = [("birthtime", "REAL")]
 
 # What connect() creates, so it can tell, by reading only, that there is nothing to do.
 _TABLES = {"meta", "files", "paths", "events", "search", "vectors",
-           "highlights", "highlights_done", "asks", "spending", "lookups"}
+           "highlights", "highlights_done", "asks", "spending", "lookups", "put_off"}
 _INDEXES = {"paths_hash", "paths_context", "files_work_id", "files_status",
             "asks_created", "spending_kind_created"}
 
