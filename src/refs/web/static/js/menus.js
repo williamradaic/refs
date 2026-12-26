@@ -10,11 +10,11 @@
 
 import { openAbout } from "./about.js";
 import { act, identify, rereadPdfs, setRead } from "./actions.js";
-import { $, copyBibtex, copyText, get, post, saveRis, saveText, say } from "./api.js";
+import { $, copyBibtex, copyText, get, post, saveRis, saveText, say, sayBad } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks, renameAppendix } from "./appendices.js";
 import { APP } from "./brand.js";
 import { batchAct, clearMarks, markRow, paintMarks } from "./batch.js";
-import { CITE_STYLES, citeStyle, copyCitations, preferredCitekey, retractedNote } from "./cite.js";
+import { CITE_STYLES, citeStyle, copyCitations, keptBib, preferredCitekey, retractedNote } from "./cite.js";
 import { openCollectionPlace } from "./collections.js";
 import {
   applyLayout, layout, resetColumns, saveLayout, setSort, showColumn,
@@ -23,6 +23,7 @@ import { detailDone, detailTab, focusNote, showTab } from "./detail.js";
 import { READ_ORDER, openAppendixPicker } from "./detail_extras.js";
 import { chooseImportFolder } from "./folder_import.js";
 import { MARKS } from "./icons.js";
+import { openIdentify } from "./identifying.js";
 import { openImport } from "./importer.js";
 import { mainItems, search, select } from "./list.js";
 import { SEP, closeMenu, dragFrom, menuOpen, menuOwner, openMenu, toggleMenu } from "./menu.js";
@@ -86,6 +87,7 @@ export function paperMenu(row) {
     has && { label: "Open in Preview", key: "p", run: () => act("preview") },
     has && { label: "Show in Finder", key: "f", run: () => act("reveal") },
     has && !item.status && { label: "Identify it now", run: () => identify(path) },
+    has && !item.work_id && { label: "Say what it is…", run: () => openIdentify(path) },
     SEP,
     w && { label: item.queued ? "Take off the queue" : "Put on the queue", key: "q", run: () => act("queue") },
     w && { label: "Mark as", sub: READ_ORDER.map((status) => ({ label: capital(status), radio: true,
@@ -143,7 +145,8 @@ export function selectionMenu() {
   const noPdf = !items.some((i) => i.locations?.length) && "none of them has a PDF yet";
   const none = !ids.length && "none of them has a record yet";
   const statuses = new Set(items.map((i) => i.read_status ?? "unread"));
-  const bib = state.collectionInfo?.[state.collection]?.bib_file;
+  const project = state.collectionInfo?.[state.collection];
+  const bib = !project?.bib_live && project?.bib_file;       // one kept up to date has them already
   return { title: `${papers(items.length)} selected`, items: [
     { label: "Put on the queue", off: none, run: () => batchAct("queue") },
     { label: "Mark as", off: none, sub: READ_ORDER.map((status) => ({ label: capital(status), radio: true,
@@ -169,6 +172,13 @@ export function selectionMenu() {
 
 const collectionBibtex = (name) => get(`/api/collections/bibtex?name=${encodeURIComponent(name)}`).then((d) => d.bibtex ?? "");
 const copyCollectionBibtex = (name, n) => copyText(collectionBibtex(name), `Copied BibTeX for ${papers(n)} in ${name}.`);
+async function keepBib({ name, bib_file }, on) {
+  const answer = await post("/api/collections/live-bib", { name, on });
+  if (answer.detail) { sayBad(answer.detail); return; }
+  if (on) say(keptBib(answer.bib, bib_file), 9000);
+  else say(`${bib_file} is no longer updated. Its entries stay.`, 7000);
+  loadSidebar();
+}
 const fileSafe = (name) => name.replace(/[^\w.-]+/g, "-");
 
 function collectionMenu(el) {
@@ -362,7 +372,9 @@ const POPUPS = {
         saveText(await collectionBibtex(name), `${fileSafe(name)}.bib`, "application/x-bibtex", n) },
       { label: "Save RIS file…", off: none, run: () => saveRis({ name }) },
       SEP,
-      c.bib_file && { label: `Add to ${c.bib_file.split("/").pop()}`, off: none, run: () => handleWorkspaceAction("append-bib", state, modCtx) },
+      c.bib_file && !c.bib_live && { label: `Add to ${c.bib_file.split("/").pop()}`, off: none, run: () => handleWorkspaceAction("append-bib", state, modCtx) },
+      c.bib_file && { label: `Keep ${c.bib_file.split("/").pop()} up to date`, on: c.bib_live, run: () => keepBib(c, !c.bib_live) },
+      c.bib_problem && { label: "Why it is not up to date…", run: () => openProject({ name, edit: true }) },
       c.folder && { label: "Show folder in Finder", run: () => openCollectionPlace(name, "folder") },
       c.bib_file && { label: "Show .bib in Finder", run: () => openCollectionPlace(name, "bib") },
     ] };

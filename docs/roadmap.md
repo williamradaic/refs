@@ -10,6 +10,31 @@ Release refs as a signed Mac app, a Windows app and a Linux app. Today it is ins
 
 Improve `refs find`, the search in the terminal.
 
+## Check a draft's bibliography
+
+Before you submit a paper, point refs at its `.tex` and `.bib` files. It would list:
+
+- keys that are cited but are not in the `.bib` file;
+- entries that no registry confirms;
+- working papers that have been published since;
+- papers that have been retracted or corrected;
+- papers you cite but never marked as read.
+
+refs knows most of this already for the papers in the library (`updates.py`, `notices.py`, the reading status, `bibkeys.py`). An entry it cannot confirm is "not found", never "fake": checkers like this often flag real references, above all books and old papers.
+
+## Library access for chat apps
+
+Let chat apps such as Claude Desktop search the library, through an MCP server. Coding agents already can, with the skill and the `refs` command, but a chat app cannot run commands. It would offer what the skill does, and keep its rules: folders marked *never sent to the AI* stay out.
+
+## A small free AI allowance, maybe
+
+A potential idea, not decided. New users could try the AI without a key of their own, up to about $1 each, paid by the app's author. The key cannot ship inside the app, where anyone could take it out, so requests would go through a small web service that holds it. What that involves:
+
+- Each installation gets an anonymous ID, and the service adds up what it spends. Someone can reset the ID, so the real protection is a monthly cap on the whole key.
+- The service accepts only the requests refs makes, so it cannot be used as free AI for anything else.
+- Text from people's papers would pass through it. It must store none, and refs must say so before the first use.
+- When the allowance or the cap is used up, refs asks for the person's own key.
+
 ## Renaming projects
 
 Renaming works today from a project's right-click menu, and with `refs project rename OLD NEW` in the terminal. Still missing: renaming a project that comes from a folder. refs says to rename the folder instead.

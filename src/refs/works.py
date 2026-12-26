@@ -688,7 +688,7 @@ class Importer:
                 "keys": [], "files": [],
                 "meta": {**{k: record.get(k) for k in EDITABLE}, "source": record.get("source"),
                          "status": "imported",
-                         "is_working_paper": record.get("type") in {"report", "posted-content"}},
+                         "is_working_paper": record.get("type") in {"report", "posted-content", "preprint"}},
                 "description": record.get("abstract"), "tags": [],
                 "user": {"read_status": "unread", "tags": [], "notes": ""},
             }

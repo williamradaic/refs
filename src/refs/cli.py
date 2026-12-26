@@ -500,7 +500,7 @@ def _after_collect(cfg, conn, work_ids: list[str], name: str, adding: bool, chan
 def _new_collection(cfg, args: argparse.Namespace) -> int:
     """`refs project new`: register a project, and
     with --make-folder create its folder."""
-    from . import collection, organize
+    from . import collection, livebib, organize
 
     try:
         name = collection.clean_name(args.name)
@@ -516,7 +516,10 @@ def _new_collection(cfg, args: argparse.Namespace) -> int:
               file=sys.stderr)
         return 2
     try:
-        existed = name in collection.load(cfg)
+        old = collection.load(cfg).get(name)
+        existed = old is not None
+        if args.update_bib:
+            livebib.check(cfg, collection.bib_path(cfg, {"bib_file": args.bib or (old or {}).get("bib_file")}))
         if args.make_folder:
             # Inside the watched folders, never a managed one; made first, so a
             # refused folder saves nothing.
@@ -525,17 +528,26 @@ def _new_collection(cfg, args: argparse.Namespace) -> int:
             collection.settle_looks(cfg, conn)
         entry = collection.register(cfg, name, folder=folder,
                                     shared=True if args.shared else None, bib_file=args.bib,
+                                    bib_live=args.update_bib,
                                     icon=args.icon, color=args.color)
-    except (collection.Invalid, organize.Refused) as error:
+    except (collection.Invalid, livebib.CannotWrite, organize.Refused) as error:
         print(f"refs: {error}.", file=sys.stderr)
         return 2
     print(f"{'Updated' if existed else 'New'} project {name}")
     if entry["folder"]:
         made = " (made)" if args.make_folder else ""
         print(f"  folder  {entry['folder']}{made}" + ("  · shared with coauthors" if entry["shared"] else ""))
-        if not any(entry["folder"] == r or entry["folder"].startswith(r.rstrip("/") + "/") for r in cfg.roots):
+        if not cfg.is_watched(entry["folder"]):
             print("  (refs does not watch this folder: it is outside the watched folders)")
-    if entry["bib_file"]:
+    if entry.get("bib_live"):
+        try:
+            with closing(index.connect(cfg)) as conn:
+                done = livebib.update(cfg, conn, name)
+            print(f"  bib     {entry['bib_file']}  (kept up to date: {len(done['added'])} added, "
+                  f"{len(done['updated'])} updated)")
+        except (livebib.CannotWrite, OSError) as error:
+            print(f"  bib     {entry['bib_file']}  (not updated: {error})")
+    elif entry["bib_file"]:
         print(f"  bib     {entry['bib_file']}  (`refs bib '#{name}' --append` adds to it)")
     print(f"Add papers with `refs project add {name} <search>`, or on the page.")
     return 0
@@ -659,7 +671,7 @@ def cmd_process(args: argparse.Namespace) -> int:
             if old is None or args.redo:
                 return True
             # Identified without a key, by its DOI alone: the model adds a summary and tags.
-            if with_key and pipeline.by_identifier(old):
+            if with_key and pipeline.by_identifier(old) and not pipeline.by_you(old):
                 return True
             # A lookup that was skipped because OpenAlex's quota was used up is
             # retried once OpenAlex is available again (the saved reading is reused).
@@ -1333,7 +1345,7 @@ def cmd_init(args: argparse.Namespace) -> int:
 
     cfg = config.load()
     if config.not_set_up(cfg) is None and not args.again:
-        print(f"refs is already set up (watching {', '.join(cfg.roots)}). Change settings on the "
+        print(f"refs is already set up (watching {', '.join(cfg.watched_names())}). Change settings on the "
               "settings page (key `,`), or start over with `refs init --again`.")
         return 0
 
@@ -1375,14 +1387,24 @@ def cmd_init(args: argparse.Namespace) -> int:
             print("  no PDFs found in there")
         for i, c in enumerate(top, 1):
             print(f"  {i:>2}. {c['pdfs']:>7,}  {c['name']}")
+        loose = found["tree"]["pdfs"] - sum(c["pdfs"] for c in found["tree"]["children"])
+        if loose:
+            print(f"   *. {found['tree']['pdfs']:>7,}  everything in it, with {loose:,} PDFs that are in no folder")
+        print("   0.       0  none: start with an empty library")
+        # With one place to look, or none, Enter is the answer to give.
+        usual = "" if len(top) > 1 or (top and loose) else "1" if top else "*" if loose else "0"
         roots: list[str] = []
-        while not roots:
-            roots = pick(ask("Which hold papers? Numbers like `1 3`, or paths inside the library"),
-                         [c["path"] for c in top])
+        empty = False
+        while not roots and not empty:
+            answer = ask("Which hold papers? Numbers like `1 3`, or paths inside the library", usual)
+            empty = answer == "0"
+            roots = [] if empty else [config.WHOLE] if answer in {"*", config.WHOLE} \
+                else pick(answer, [c["path"] for c in top])
 
         # 3. The quick-add folder.
         print("\nPapers you add in refs are saved in the quick-add folder (created if new).")
         dump = ask("Quick-add folder", cfg.dump).strip("/")
+        roots = roots or [dump]
 
         # 4. Private folders: suggestions from folder names, then any others.
         exclude: list[str] = []
@@ -1617,6 +1639,8 @@ def _project_arguments(p: argparse.ArgumentParser) -> None:
                    help="create the folder")
     p.add_argument("--shared", action="store_true", help="the folder is shared with coauthors")
     p.add_argument("--bib", help="the project's .bib file (~/... on this Mac, or inside Dropbox)")
+    p.add_argument("--update-bib", action=argparse.BooleanOptionalAction, default=None,
+                   help="keep that .bib file up to date: new papers are added, and entries refs wrote follow their record")
     p.add_argument("--icon", help="its icon on the page, e.g. house, coins, scales")
     p.add_argument("--color", help="its color, e.g. teal, teal-light or teal-dark")
     p.set_defaults(run=_collection_entry)

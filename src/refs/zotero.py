@@ -37,12 +37,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator
 
-from . import library, naming, pdf, pdfmarks, reading, records, rename
+from . import config, library, naming, pdf, pdfmarks, reading, records, rename
 from .config import Config
 
 # Zotero item type -> the registry vocabulary used elsewhere, and our "kind".
 _TYPES = {
-    "journalArticle": ("journal-article", "paper"), "preprint": ("posted-content", "paper"),
+    "journalArticle": ("journal-article", "paper"), "preprint": ("preprint", "paper"),
     "manuscript": ("posted-content", "paper"), "report": ("report", "paper"),
     "thesis": ("report", "paper"), "conferencePaper": ("proceedings-article", "paper"),
     "bookSection": ("book-chapter", "chapter"), "book": ("book", "book"),
@@ -286,9 +286,10 @@ def locate_attachment(cfg: Config, zotero_dir: Path, attachment: dict, known_pat
                 return (known_paths[rel], full, True) if rel in known_paths else (None, None, False)
         parts = Path(unicodedata.normalize("NFC", attachment["path"].removeprefix("attachments:"))).parts
         for root in cfg.roots:
-            anchor = Path(root).name
+            whole = root == config.WHOLE
+            anchor = cfg.dropbox_root.name if whole else Path(root).name
             if anchor in parts:
-                rel = "/".join([root, *parts[parts.index(anchor) + 1:]])
+                rel = "/".join([*([] if whole else [root]), *parts[parts.index(anchor) + 1:]])
                 if rel in known_paths:
                     return known_paths[rel], cfg.absolute(rel), True
     if full is None or not full.is_file():
@@ -448,7 +449,7 @@ def import_library(cfg: Config, conn: sqlite3.Connection, zotero_dir: Path, *, c
             progress(done, total)
         record = to_record(item)
         surnames = [a["family"] for a in record["authors"]]
-        is_wp = record["type"] in {"report", "posted-content"}
+        is_wp = record["type"] in {"report", "posted-content", "preprint"}
         name = naming.canonical_name(surnames, record["year"], record["title"]) \
             if surnames and naming.slugify(record["title"]) else None
         hashes, kept, copies = [], [], {}

@@ -27,11 +27,22 @@ _UNSET = object()
 _cached_keys: dict[str, str | None] = {}       # by service
 _cached_openalex: object = _UNSET
 _key_lock = threading.Lock()
+_load_lock = threading.Lock()
+
+
+def _load_keyring():
+    """The keyring library and its way into the Keychain, loaded when first needed.
+    By one thread at a time: the page asks several things at once when it opens,
+    and two threads loading it together can fail (a deadlock in Python's import)."""
+    with _load_lock:
+        import keyring
+        import keyring.errors
+        keyring.get_keyring()
+    return keyring
 
 
 def _from_keychain(account: str) -> str | None:
-    import keyring
-    import keyring.errors
+    keyring = _load_keyring()
     try:
         return keyring.get_password(SERVICE, account)
     except keyring.errors.NoKeyringError:        # no keychain on this machine at all
@@ -56,7 +67,7 @@ def get_api_key(provider: str = providers.DEFAULT) -> str | None:
 
 
 def set_api_key(key: str, provider: str = providers.DEFAULT) -> None:
-    import keyring
+    keyring = _load_keyring()
     keyring.set_password(SERVICE, _account(provider), key)
     with _key_lock:
         _cached_keys[provider] = key
@@ -75,8 +86,7 @@ def stored_api_keys() -> list[str]:
 
 
 def delete_api_key(provider: str) -> None:
-    import keyring
-    import keyring.errors
+    keyring = _load_keyring()
     try:
         keyring.delete_password(SERVICE, _account(provider))
     except keyring.errors.PasswordDeleteError:
@@ -90,7 +100,7 @@ def get_openalex_key() -> str | None:
         return env_key
     global _cached_openalex
     if _cached_openalex is _UNSET:
-        import keyring.errors
+        keyring = _load_keyring()
         try:
             _cached_openalex = _from_keychain(OPENALEX_ACCOUNT)
         except keyring.errors.KeyringError:      # locked, or refused: optional, so do without
@@ -100,11 +110,9 @@ def get_openalex_key() -> str | None:
 
 def set_openalex_key(key: str | None) -> None:
     """Store the OpenAlex key; None or "" removes it. Its own allowance starts at once."""
-    import keyring
-    import keyring.errors
-
     from . import resolve
     global _cached_openalex
+    keyring = _load_keyring()
     if key:
         keyring.set_password(SERVICE, OPENALEX_ACCOUNT, key)
     else:

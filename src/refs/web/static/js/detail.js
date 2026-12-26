@@ -80,7 +80,12 @@ async function drawDetail() {
     : (item.authors ?? []).join(", ");
   const issue = [meta.volume, meta.issue && `(${meta.issue})`].filter(Boolean).join("");
   const where = [item.venue, item.year, issue].filter(Boolean).join(", ");
-  const status = item.status ?? "classified";
+  const status = item.status ?? "not identified";
+  let whyNot = null;                        // why nothing could tell what this PDF is
+  if (!item.status && item.locations[0]) {
+    whyNot = (await get(`/api/unidentified?path=${encodeURIComponent(item.locations[0].path)}`).catch(() => null))?.why;
+    if (token !== state.detailToken) return;
+  }
 
   // The panel is a fixed top (your reading, what the paper is, open and copy) and four tabs
   // below it: 1 overview, 2 note, 3 highlights, 4 record. All four are drawn at once and only
@@ -132,12 +137,18 @@ async function drawDetail() {
   html += section("From Zotero", work?.user?.notes ? `<p class="pre">${esc(work.user.notes)}</p>` : "");
   if (work) html += queueHtml(item) + readingLogHtml(work);
   if (!item.status && firstPath) {
-    html += `<div class="callout"><p>This PDF has not been read yet, so ${APP} knows it only by its file name.</p>
-      <button class="btn" data-identify="${esc(firstPath)}">Identify it now</button></div>`;
+    html += `<div class="callout"><p><strong>Not identified.</strong> ${whyNot ? `${esc(sentence(whyNot))}.`
+      : `${APP} has not looked at this PDF yet, and knows it only by its file name.`}</p>
+      <div class="buttons"><button class="btn" data-identify-as="${esc(firstPath)}">Say what it is…</button>
+      <button class="btn" data-identify="${esc(firstPath)}">${whyNot ? "Try again" : "Identify it now"}</button></div></div>`;
+  } else if (!work && firstPath) {
+    html += `<div class="callout"><p>${status === "classified" ? `${APP} read this PDF and took it for something other than a paper.`
+      : `${APP} read this PDF and could not tell which paper it is.`}</p>
+      <div class="buttons"><button class="btn" data-identify-as="${esc(firstPath)}">Say what it is…</button></div></div>`;
   }
   const unchecked = meta.status === "imported" ? "imported, not checked by a registry" : "";
   const source = unchecked || (meta.source === "pdf" ? "read from the PDF" : meta.source ?? "");
-  const said = [status.replace(/-/g, " "), source].filter(Boolean).join(", ");
+  const said = [status === "classified" ? "not a paper" : status.replace(/-/g, " "), source].filter(Boolean).join(", ");
   const doi = meta.doi ? `<a href="https://doi.org/${esc(meta.doi)}" target="_blank" rel="noreferrer">${esc(meta.doi)}</a>` : "";
   const oneFile = firstPath && !files
     ? `<button class="filename loc" data-path="${esc(firstPath)}" data-reveal="${esc(firstPath)}" title="${esc(firstPath)}. Click to show it in Finder">${esc(firstPath.split("/").pop())}</button>` : "";
@@ -162,7 +173,7 @@ async function drawDetail() {
     html += row("Also", `${esc(key)} <span class="dim">in ${esc(file.replace(/^(~|Dropbox)\//, ""))}</span>`);
   }
   html += (work?.aliases ?? []).map((key) => row("Also", esc(key))).join("");
-  html += row("DOI", doi) + row("Status", esc(said)) + row("Kind", esc(item.kind ?? "")) + row("Added", at(item.added, item.added_at))
+  html += row("DOI", doi) + row("Status", esc(said)) + row("Kind", esc(item.kind === "unknown" ? "" : item.kind ?? "")) + row("Added", at(item.added, item.added_at))
     + row(`In ${APP}`, at(item.in_refs, item.in_refs_at)) + row("Changed", item.modified !== item.added ? at(item.modified, item.modified_at) : "")
     + row("File", oneFile);
   const button = (name, label, title = "") => `<button class="btn" data-act="${name}"${title ? ` title="${title}"` : ""}>${label}</button>`;

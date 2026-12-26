@@ -60,7 +60,7 @@ def checks(online: bool = True) -> list[Check]:
     else:
         missing = [r for r in cfg.roots if not cfg.absolute(r).is_dir() and r != cfg.dump]
         out.append(Check(BAD if missing else OK, "library",
-                         f"{_home(cfg.dropbox_root)}, watching {', '.join(cfg.roots)}"
+                         f"{_home(cfg.dropbox_root)}, watching {', '.join(cfg.watched_names())}"
                          + (f"; missing: {', '.join(missing)}" if missing else ""),
                          "fix the watched folders on the settings page" if missing else ""))
         # Can they be read? macOS answers per program: this command (run from your

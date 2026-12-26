@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from . import access, embed, extract, index, records, safety, storage, works
-from .config import Config
+from .config import WHOLE, Config
 
 
 @dataclass
@@ -150,7 +150,7 @@ def scan(cfg: Config, conn: sqlite3.Connection,
     # Paths in the index that are no longer on disk: either deleted, or the
     # "from" side of a move. Indexed two ways so a new path can claim one.
     # A folder that could not be read says nothing about its files: they stay.
-    unseen = tuple(b["path"] + "/" for b in report.blocked)
+    unseen = tuple("" if b["path"] == WHOLE else b["path"] + "/" for b in report.blocked)
     gone = {p for p in set(known) - set(disk) if not p.startswith(unseen)} if unseen \
         else set(known) - set(disk)
     live_hashes = {row["hash"] for p, row in known.items() if p not in gone}

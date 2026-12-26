@@ -32,8 +32,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .. import (about, access, annotations, appendices, batch, bib, budget, capture, cite, collection, config, downloads, folderimport,
-                fulltext, highlights, inbox, index, ingest, keys, library, looks, notes, notices, onboarding, organize, providers, reading, records, rename, resolve,
+from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, cite, collection, config, downloads, extract, folderimport,
+                fulltext, highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, reading, records, rename, resolve,
                 ris, safety, settings, shared, storage, subjects, updates, venues, works, zotero)
 from .. import ask as asking
 from .. import keep as keeping              # an endpoint below is called `keep`
@@ -404,7 +404,7 @@ def create_app(watch: bool = False) -> FastAPI:
             "added": local_day(added), "modified": local_day(modified), "in_refs": local_day(entered),
             "added_at": added, "modified_at": modified, "in_refs_at": entered,
             # Venue column: the journal for articles, otherwise what the item is.
-            "venue_label": venues.label(meta) if meta else item["kind"],
+            "venue_label": venues.label(meta) if meta else item["kind"] if item["kind"] != "unknown" else "",
             "abbr": venues.abbreviation(meta.get("venue")) if meta else None,
             "id": item["work_id"] or item["hash"],
             "work_id": item["work_id"], "citekey": citekey,
@@ -880,7 +880,9 @@ def create_app(watch: bool = False) -> FastAPI:
     def collections_list() -> dict:
         """Every collection, for the picker and the sidebar."""
         with db() as conn:
-            return {"collections": collection.listing(cfg, conn)}
+            rows = collection.listing(cfg, conn)
+        wrong = livebib.problems(cfg)
+        return {"collections": [row | {"bib_problem": wrong.get(row["name"])} for row in rows]}
 
     @app.post("/api/collections/change")
     def collections_change(work_ids: list[str] = Body(embed=True), name: str = Body(embed=True),
@@ -965,6 +967,7 @@ def create_app(watch: bool = False) -> FastAPI:
                         folder: str | None = Body(default=None, embed=True),
                         shared: bool = Body(default=False, embed=True),
                         bib_file: str | None = Body(default=None, embed=True),
+                        bib_live: bool | None = Body(default=None, embed=True),
                         make_folder: bool = Body(default=False, embed=True),
                         icon: str | None = Body(default=None, embed=True),
                         color: str | None = Body(default=None, embed=True),
@@ -979,6 +982,10 @@ def create_app(watch: bool = False) -> FastAPI:
             raise HTTPException(400, "say which folder to make")
         try:
             name = collection.clean_name(name)
+            old = collection.load(cfg).get(name) or {}
+            bib_file = (bib_file or "").strip()
+            if bib_live and not (old.get("bib_live") and old.get("bib_file") == bib_file):
+                livebib.check(cfg, collection.bib_path(cfg, {"bib_file": bib_file}))
             if make_folder:
                 # Only inside the
                 # watched folders, a place refs may write. Made before the
@@ -987,16 +994,42 @@ def create_app(watch: bool = False) -> FastAPI:
             with db() as conn:                 # the others keep their colors
                 collection.settle_looks(cfg, conn)
             entry = collection.register(cfg, name, folder=folder, shared=shared,
-                                        bib_file=(bib_file or "").strip(),
+                                        bib_file=bib_file, bib_live=bib_live,
                                         icon=icon, color=color)
         except collection.Invalid as error:
             raise HTTPException(400, str(error))
+        except livebib.CannotWrite as error:
+            raise HTTPException(400, str(error))
         except organize.Refused as error:
             raise refused(error)
+        kept = keep_bib(name) if entry.get("bib_live") else None
         library_changed()
         collections_moved()                    # a shared folder is watched from now on
         watched = bool(entry["folder"]) and cfg.is_watched(entry["folder"])
-        return {"name": name, "entry": entry, "watched": watched}
+        return {"name": name, "entry": entry, "watched": watched, "bib": kept}
+
+    def keep_bib(name: str) -> dict:
+        """Bring a project's .bib file up to date now: what was done, or `problem`."""
+        try:
+            with db() as conn:
+                return livebib.update(cfg, conn, name)
+        except (livebib.CannotWrite, OSError) as error:
+            return {"added": [], "updated": [], "clashes": [], "problem": str(error)}
+
+    @app.post("/api/collections/live-bib")
+    def collections_live_bib(name: str = Body(embed=True), on: bool = Body(embed=True),
+                             x_refs: str | None = Header(default=None)) -> dict:
+        """Keep a project's .bib file up to date (livebib.py), or stop. Its
+        entries stay either way."""
+        guard(x_refs)
+        try:
+            name = existing(name)
+            if on:
+                livebib.check(cfg, collection.bib_path(cfg, collection.load(cfg).get(name) or {}))
+            collection.register(cfg, name, bib_live=on)
+        except (collection.Invalid, livebib.CannotWrite) as error:
+            raise HTTPException(400, str(error))
+        return {"name": name, "on": on, "bib": keep_bib(name) if on else None}
 
     @app.get("/api/collections/default-look")
     def collections_default_look(name: str = "") -> dict:
@@ -2190,6 +2223,112 @@ def create_app(watch: bool = False) -> FastAPI:
                 raise HTTPException(404)
         return start_add(str(cfg.absolute(path)), Path(path).name)
 
+    # --- saying by hand what something is: a PDF nothing identified, a title typed in "add" ----
+
+    def shown_match(record: resolve.Record, known: tuple[dict, dict, dict]) -> dict:
+        """A registry's record, as the page lists it. `known`: the library's papers by
+        DOI and title (batch.py), to say which ones are in it already."""
+        fields = record.to_dict()
+        fields["venue"] = venues.clean(record.venue)
+        return {"title": record.title, "year": record.year, "doi": record.doi,
+                "authors": [" ".join(p for p in (a.get("given"), a.get("family")) if p) for a in record.authors],
+                "where": venues.label({**fields, "kind": pipeline._reading_from(record, "paper").kind}),
+                "registry": record.source, "record": fields,
+                "work_id": batch._match_existing(fields, *known)}
+
+    @app.post("/api/find")
+    def find(words: str = Body(default="", embed=True), path: str | None = Body(default=None, embed=True),
+             x_refs: str | None = Header(default=None)) -> dict:
+        """The registries' records that `words` may mean (an identifier, a title, an
+        ISBN), to pick from. For a PDF (`path`) and no words yet: what its printed
+        DOIs lead to, then what a search for its title finds. Nothing is saved."""
+        guard(x_refs)
+        words = words.strip()
+        ids = capture.parse(words).ids if words else {}
+        trouble: list[str] = []
+        found: list[resolve.Record] = []
+
+        def look_up(ids: dict[str, str]) -> None:
+            try:
+                record, _ = resolve.by_ids(ids)
+            except resolve.Unavailable as error:
+                trouble.append(str(error))
+            else:
+                found.extend([record] if record is not None and record.title else [])
+
+        if path and not words:
+            with db() as conn:
+                if conn.execute("SELECT 1 FROM paths WHERE path=?", (path,)).fetchone() is None:
+                    raise HTTPException(404)
+            if cfg.is_confidential(path):         # nothing of it is sent anywhere unless you type it
+                return {"matches": [], "words": "", "trouble": [], "confidential": True}
+            info = extract.read_pdf(cfg.absolute(path))
+            for key, value in pipeline._identifiers(info, naming.parse_filename(Path(path).name).ids)[:6]:
+                look_up({key: value})
+            words = extract.title_guess(cfg.absolute(path))
+        if ids:
+            look_up(ids)
+        elif words:
+            try:
+                records_found, partly = resolve.candidates(words)
+                found += records_found
+                trouble += partly
+            except resolve.Unavailable as error:
+                trouble.append(str(error))
+        known = batch._existing_lookup(works.load_all_readonly(cfg))
+        once = {r.doi or f"{r.title}|{r.year}": r for r in reversed(found)}
+        ordered = [r for r in found if once.get(r.doi or f"{r.title}|{r.year}") is r]
+        return {"matches": [shown_match(r, known) for r in ordered[:8]], "words": words,
+                "trouble": list(dict.fromkeys(trouble)), "confidential": False}
+
+    @app.get("/api/unidentified")
+    def why_unidentified(path: str | None = None) -> dict:
+        """Why a PDF is not identified, or, with no `path`, why the most of them are not."""
+        with db() as conn:
+            if path is not None:
+                row = conn.execute("SELECT hash FROM paths WHERE path=?", (path,)).fetchone()
+                return {"why": ingest.why_not(conn, row["hash"]) if row else None}
+            waiting = [row[0] for row in conn.execute(
+                "SELECT why FROM put_off JOIN files USING(hash) WHERE status IS NULL AND hash IN (SELECT hash FROM paths)")]
+        most = max(set(waiting), key=waiting.count) if waiting else None
+        return {"put_off": len(waiting), "why": most}
+
+    @app.post("/api/identify/as")
+    def identify_as(path: str = Body(embed=True), record: dict = Body(embed=True),
+                    x_refs: str | None = Header(default=None)) -> dict:
+        """File a PDF under the record you picked, or under what you typed about it."""
+        guard(x_refs)
+        fields = {k: record.get(k) or None for k in ("venue", "type", "doi", "volume", "issue", "pages", "publisher", "abstract")}
+        title = str(record.get("title") or "").strip()
+        authors = [{"given": str(a.get("given") or "").strip(), "family": str(a["family"]).strip()}
+                   for a in record.get("authors") or [] if isinstance(a, dict) and str(a.get("family") or "").strip()]
+        if not title:
+            raise HTTPException(400, "a paper needs a title")
+        try:
+            year = int(record["year"]) if record.get("year") else None
+        except (TypeError, ValueError):
+            raise HTTPException(400, f"{record['year']!r} is not a year") from None
+        source = record.get("source") if record.get("source") in works.REGISTRIES else "you"
+        with db() as conn:
+            row = conn.execute("SELECT hash FROM paths WHERE path=?", (path,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "that PDF is not in the library any more")
+        job_id = secrets.token_hex(4)
+        jobs[job_id] = {"state": "running", "label": Path(path).name, "message": "", "started": time.time()}
+
+        def run() -> None:
+            try:
+                with ingest.exclusive(cfg), db() as conn:
+                    item = ingest.identify_as(cfg, conn, path, row["hash"],
+                                              {**fields, "title": title, "authors": authors, "year": year, "source": source})
+                jobs[job_id].update(state="done", message=ingest.headline(item),
+                                    work=added_work(f"\n  @{item.work['citekey']}") if item.work else None)
+                library_changed()
+            except Exception as error:                  # noqa: BLE001 (said on the page)
+                jobs[job_id].update(state="failed", message=f"it could not be filed ({type(error).__name__}: {error})")
+        threading.Thread(target=run, daemon=True).start()
+        return {"job": job_id}
+
     @app.post("/api/reread")
     def reread_pdfs(work_ids: list[str] = Body(default=[], embed=True),
                     paths: list[str] = Body(default=[], embed=True),
@@ -2373,7 +2512,20 @@ def create_app(watch: bool = False) -> FastAPI:
             return {"items": [], "counts": {"existing": 0, "new_oa": 0, "new_stub": 0, "unresolved": 0},
                     "trouble": [], "unasked": 0}
         with db() as conn:
-            return batch.preview(cfg, conn, entries, resolve_online=resolve_online)
+            seen = batch.preview(cfg, conn, entries, resolve_online=resolve_online)
+            seen["pdfs"] = bibfiles.locate(cfg, conn, seen["items"])
+            return seen
+
+    @app.post("/api/import/locate")
+    def import_locate(items: list[dict] = Body(embed=True), folder: str | None = Body(default=None, embed=True),
+                      x_refs: str | None = Header(default=None)) -> dict:
+        """Where the PDFs that previewed items name are, looking in `folder` too (read-only)."""
+        guard(x_refs)
+        try:
+            with db() as conn:
+                return bibfiles.locate(cfg, conn, items, folder)
+        except organize.Refused as error:
+            raise refused(error)
 
     @app.post("/api/import/commit")
     def import_commit(items: list[dict] = Body(embed=True),
@@ -2381,8 +2533,9 @@ def create_app(watch: bool = False) -> FastAPI:
                       queue: bool = Body(default=False, embed=True),
                       download_oa: bool = Body(default=True, embed=True),
                       x_refs: str | None = Header(default=None)) -> dict:
-        """Commit previewed import items: tag existing papers, create stubs, and
-        optionally download open-access PDFs sequentially in a background job."""
+        """Commit previewed import items: tag existing papers and create stubs. A
+        background job then copies the PDFs in each item's `found` (bibfiles.py)
+        and, if asked, downloads open-access ones."""
         guard(x_refs)
         try:
             with db() as conn:
@@ -2393,12 +2546,30 @@ def create_app(watch: bool = False) -> FastAPI:
 
         job_id = None
         targets = result["download_targets"] if download_oa else []
-        if targets:
+        mine = result["pdf_targets"]
+        if targets or mine:
             job_id = secrets.token_hex(4)
-            jobs[job_id] = {"state": "running", "label": f"{len(targets)} open-access PDFs",
+            jobs[job_id] = {"state": "running", "label": f"{len(mine) + len(targets)} PDFs",
                             "message": "", "started": time.time()}
 
+            def bring_mine() -> str:
+                def progress(done: int, total: int) -> None:
+                    jobs[job_id]["message"] = f"{done + 1} of {total} from this Mac"
+                try:
+                    with ingest.exclusive(cfg), db() as conn:
+                        brought = bibfiles.bring(cfg, conn, mine, progress)
+                except Exception as error:  # noqa: BLE001 (the papers are in; say what failed)
+                    return f"your PDFs could not be copied ({type(error).__name__}: {error})"
+                library_changed()
+                said = [f"copied {brought['copied']} of your PDFs into the library"] if brought["copied"] else []
+                if brought["linked"]:
+                    said.append(f"{brought['linked']} {'was' if brought['linked'] == 1 else 'were'} in your folders already")
+                if left := brought["refused"]:
+                    said.append(f"{len(left)} left out ({Path(left[0][0]).name}: {left[0][1]})")
+                return "; ".join(said) or "no PDFs to copy"
+
             def run_downloads() -> None:
+                said = [bring_mine()] if mine else []
                 got = 0
                 dump_dir = cfg.absolute(cfg.dump)
                 dump_dir.mkdir(parents=True, exist_ok=True)
@@ -2419,14 +2590,13 @@ def create_app(watch: bool = False) -> FastAPI:
                             got += 1
                     except Exception:  # noqa: BLE001 (leave the stub cleanly behind)
                         continue
-                jobs[job_id].update(
-                    state="done",
-                    message=f"downloaded {got} of {len(targets)} open-access PDFs (the rest stay as stubs)",
-                )
+                if targets:
+                    said.append(f"downloaded {got} of {len(targets)} open-access PDFs (the rest stay as stubs)")
+                jobs[job_id].update(state="done", message="; ".join(said))
 
             threading.Thread(target=run_downloads, daemon=True).start()
 
         return {"tagged": result["tagged"], "created": result["created"],
-                "stubs": result["stubs"], "oa_queued": len(targets), "job": job_id}
+                "stubs": result["stubs"], "oa_queued": len(targets), "copying": len(mine), "job": job_id}
 
     return app

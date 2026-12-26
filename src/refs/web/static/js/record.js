@@ -11,6 +11,7 @@ import { openAppendixPicker, openMergePicker, openReadingLog, saveQueueNote } fr
 import { openDialog } from "./dialog.js";
 import { takeDownloads } from "./downloads.js";
 import { chooseImportFolder } from "./folder_import.js";
+import { openIdentify, parseAuthors } from "./identifying.js";
 import { takeInbox } from "./inbox.js";
 import { renderList, search, sortItems } from "./list.js";
 import { noteSaved, saveNote } from "./notes.js";
@@ -58,18 +59,6 @@ export function showEditor() {
     if (fields.kind === "paper") fields.type = fields.venue ? "journal-article" : "posted-content";
     el.close("saved");
     changeWork("edit", { fields }, "Saved your corrections", work.id);
-  });
-}
-
-function parseAuthors(text) {
-  // "Given Family; Given Family" or "Family, Given; Family, Given"
-  return text.split(";").map((part) => part.trim()).filter(Boolean).map((part) => {
-    if (part.includes(",")) {
-      const [family, given] = part.split(",").map((x) => x.trim());
-      return { given: given ?? "", family };
-    }
-    const words = part.split(/\s+/);
-    return { given: words.slice(0, -1).join(" "), family: words[words.length - 1] };
   });
 }
 
@@ -121,6 +110,7 @@ $("detail").addEventListener("click", async (event) => {
   // What was clicked: the nearest thing that does something (a button may hold an icon or a key).
   const el = event.target.closest("button, a, label, [data-tag], [data-coll-show]") ?? event.target;
   if (el.dataset.identify) identify(el.dataset.identify);
+  else if (el.dataset.identifyAs) openIdentify(el.dataset.identifyAs);
   else if (el.dataset.open) post("/api/open", { path: el.dataset.open });
   else if (el.dataset.reveal) post("/api/open", { path: el.dataset.reveal, reveal: true });
   else if (el.dataset.batch) batchAct(el.dataset.batch);

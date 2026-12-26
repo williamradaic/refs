@@ -7,6 +7,7 @@ import { APP } from "./brand.js";
 import { dialogOpen } from "./dialog.js";
 import { button, cancelButton, chooser, openForm } from "./forms.js";
 import { openPaper } from "./go.js";
+import { BUSY, findMatches, matchesHtml, matchesNote } from "./identifying.js";
 import { openImport, openImportFile } from "./importer.js";
 import { search } from "./list.js";
 import { say, sayBad, sayBusy } from "./messages.js";
@@ -72,7 +73,7 @@ export function openAddPaper({ thing = "", collections = null, queue = false } =
   const it = openForm({
     title: "Add a paper", width: 480, className: "add",
     body: `<input class="field mono" name="thing" value="${esc(thing)}" autofocus autocomplete="off" spellcheck="false"
-        aria-label="What to add" placeholder="A link, DOI, arXiv id or NBER number">
+        aria-label="What to add" placeholder="A title, link, DOI, arXiv id or ISBN">
       <div class="stack"><span>Put it in</span><div>${projectChips(into)}</div></div>
       <label class="check"><input type="checkbox" name="queue"${queue ? " checked" : ""}> Put it on the queue</label>
       <p class="hint">You can also drop PDFs anywhere on the window, or paste a link into it.</p>
@@ -81,8 +82,9 @@ export function openAddPaper({ thing = "", collections = null, queue = false } =
     foot: cancelButton + button("Add", { main: true, key: "⏎" }),
     onSubmit: ({ form }) => {
       const text = form.elements.thing.value.trim();
-      if (!text) { it.fail("Paste a link, or type a DOI, an arXiv id or an NBER number."); return; }
+      if (!text) { it.fail("Type a title, or paste a link, a DOI, an arXiv id or an ISBN."); return; }
       const options = { queue: form.elements.queue.checked, collections: chosen() };
+      if (!looksAddable(text)) { it.close(text); pickMatch(text, options); return; }
       it.close(text);
       addThing(text, options);
     },
@@ -100,10 +102,53 @@ export function openAddPaper({ thing = "", collections = null, queue = false } =
   return it.closed;
 }
 
-export function addThing(thing, { queue = false, collections = [] } = {}) {
-  sayBusy(`Adding ${short(thing)}. Looking for its PDF …`);
-  return follow(post("/api/add", { thing, queue, collections }), `${short(thing)}. Looking for its PDF`, { collections,
-    failed: (why) => sayBad(`Could not add ${short(thing)}. ${why}`,
+// A title or an ISBN can mean several works: the registries' matches, and you pick.
+function pickMatch(words, options) {
+  let answer = null;
+  const it = openForm({
+    title: "Which one?", width: 560, className: "identify",
+    body: `<div class="inline"><input class="field" name="words" value="${esc(words)}" autocomplete="off" spellcheck="false" aria-label="Title or ISBN">
+        ${button("Search", { attrs: "data-search" })}</div><div class="found" aria-live="polite">${BUSY}</div>`,
+    foot: cancelButton + button("Add", { main: true, key: "⏎" }),
+    onSubmit: () => {
+      const typed = it.form.elements.words.value.trim();
+      if (typed && typed !== words) { look(typed); return; }
+      const picked = it.form.querySelector("input[name=match]:checked");
+      if (!picked) { it.fail(answer?.matches?.length ? "Pick one of them." : "Search for another title first."); return; }
+      const match = answer.matches[Number(picked.value)];
+      it.close(true);
+      if (match.doi) addThing(match.doi, { ...options, name: match.title }); else addRecord(match, options);
+    },
+  });
+  async function look(typed) {
+    words = typed; answer = null;
+    it.find(".found").innerHTML = BUSY;
+    const found = await findMatches({ words: typed });
+    if (words !== typed || !it.el.isConnected) return;
+    answer = found;
+    it.find(".found").innerHTML = matchesNote(found) + (found.matches?.length ? matchesHtml(found.matches) : "");
+  }
+  it.find("[data-search]").addEventListener("click", () => look(it.form.elements.words.value.trim() || words));
+  it.form.elements.words.focus();                  // (the window this one follows gives the focus back late)
+  look(words);
+}
+
+// A record without a DOI has no address to add it by: it goes in as it is.
+async function addRecord(match, { queue = false, collections = [] } = {}) {
+  const items = [{ status: match.work_id ? "existing" : "new_stub", work_id: match.work_id, title: match.title, record: match.record }];
+  for (const name of collections.length ? collections : [null]) {
+    const answer = await post("/api/import/commit", { items, collection_name: name, queue, download_oa: false }).catch(() => ({ detail: `${APP} is not answering` }));
+    if (answer.detail) { sayBad(`Could not add ${short(match.title)}. ${sentence(answer.detail)}`); return; }
+  }
+  say(`Added ${short(match.title)}. No free PDF was found; add one when you have it.`, 12000, { tone: "warn" });
+  loadSidebar();
+  search();
+}
+
+export function addThing(thing, { queue = false, collections = [], name = thing } = {}) {
+  sayBusy(`Adding ${short(name)}. Looking for its PDF …`);
+  return follow(post("/api/add", { thing, queue, collections }), `${short(name)}. Looking for its PDF`, { collections,
+    failed: (why) => sayBad(`Could not add ${short(name)}. ${why}`,
       [{ label: "Edit the link", run: () => openAddPaper({ thing, queue, collections }) }]),
   });
 }
@@ -182,7 +227,7 @@ function sayAdded(job, collections) {
 
 // --- dropped on the window, or pasted into it ------------------------------------------------------
 
-const ADDABLE = /^(https?:\/\/\S+|10\.\d{4,9}\/\S+|(arxiv:)?\d{4}\.\d{4,5}(v\d+)?|w\d{4,5})$/i;
+const ADDABLE = /^(https?:\/\/\S+|(doi:\s*)?10\.\d{4,9}\/\S+|(arxiv:\s*)?\d{4}\.\d{4,5}(v\d+)?|w\d{4,5}|pmid:?\s*\d{4,9})$/i;
 export const looksAddable = (text) => ADDABLE.test(text.trim());
 
 const hasFiles = (event) => [...(event.dataTransfer?.types ?? [])].includes("Files");

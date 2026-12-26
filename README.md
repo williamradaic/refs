@@ -92,10 +92,11 @@ Open any project from the sidebar to enter its dedicated workspace:
 - **1-click PDF bookmarklet** (`/bookmarklet` → drag **+ Lampion** to your bookmarks bar): Works on both open PDFs (native browser PDFs, publisher viewers like Wiley/Econometrica, Chicago/JPE, T&F, AEA, OUP, ScienceDirect, SSRN, arXiv, NBER, signed CDNs, and library-proxy sessions) and article pages. It reads the PDF straight from your browser's own authenticated session/cache and uploads it directly into your library folder — no downloading to `~/Downloads`, no hitting Enter, resilient to COOP/CSP/popup blockers. On a paywalled article page with a **library proxy** configured in settings (e.g., `https://libproxy.example.edu/login?qurl=`), it reopens the page through your proxy. A sticky *into* field remembers your target project during a literature review.
 - **Quick add & drag-and-drop**: Press `a` (or run `refs add`) and paste a URL, DOI, arXiv ID, or NBER number; add `#project` (Tab-completed) to file immediately, or press `Shift+Enter` to also queue it. Drag PDFs onto the page (or drop them into your library folder from Finder/iPad/Dropbox) and the watcher picks them up automatically. Paywalled papers are saved without a PDF, marked *No PDF*, that attach automatically once the PDF arrives.
 - **Online appendices**: An online appendix or journal supplement (*"Supplement to …"*, *"Online Appendix"*, *"Internet Appendix"*) is filed with its paper, marked `+ App.` in the list, and never counted as a copy, a version, or a paper of its own. `refs` recognises one from its first page and finds the paper it belongs to (saving that paper without a PDF if you do not have it yet). Add one yourself under *Appendix* in the Overview tab (drop, choose, or paste a PDF link) or with `refs add <pdf> --appendix-of <paper>`; open it with `A`; and turn an existing entry into one with *Appendix of…*. Your highlights in it are searchable through the paper.
-- **Resilient 3-stage batch importer** (*Import a list…* in the File menu): Paste or drop a `.bib` or `.ris` file, a list of DOIs/URLs/arXiv/NBER IDs, or a plain-text syllabus reading list (with optional AI parsing for messy syllabi):
+- **Resilient batch importer** (*Import a list…* in the File menu): Paste or drop a `.bib` or `.ris` file, a list of DOIs/URLs/arXiv/NBER IDs, or a plain-text syllabus reading list (with optional AI parsing for messy syllabi):
   1. **Parse** entries and section/week headings (into parts of the project).
   2. **Preview & reconcile** against your existing library and Crossref/OpenAlex first — papers you already own are matched and simply tagged into the target project (zero duplicates).
   3. **Commit** immediately: entries a registry confirms are `verified`, the others stay as your file has them, marked `imported`. Your file's citation keys are kept (as a second key when the paper is already in `refs`), so existing `\cite` commands keep working. Reliable open-access PDFs (arXiv, NBER, OpenAlex OA, direct PDFs) download in the background, while paywalled papers enter as clean `no pdf` stubs ready for batch proxy capture.
+  4. **Keep your PDFs**: when the file names PDFs that are on your Mac (as exports from JabRef, Zotero, Mendeley and BibDesk do), `refs` copies them into the library with their papers, under tidy names. If they have moved, or the file has only part of the path, choose the folder they are in. The originals are not changed, and PDFs in private folders are left out.
 - **Downloads** (*Triage → Downloads*): Scans `~/Downloads` on your Mac (for free) to tell papers from receipts, tickets, and slides. Move or copy the ones you tick straight into the library, and safely **trash** `~/Downloads` copies whose exact bytes are already in `refs`.
 - **Import a folder** (*File → Import a folder…*): Brings in an old project, a course's files, or another computer's folder, once. `refs` finds the papers in it, however deep, ticks the likely ones, and copies them into the library, into any project you name. The folder itself is not changed and not watched afterwards.
 
@@ -142,6 +143,7 @@ Put words in quotes to find them exactly as they stand (`"selective labels"`). C
 - **Finished citations**: press `c` to copy a reference in APA, Chicago or AER style, italics included, and paste it into Word, Google Docs or an email. It works on a selection or a whole project too (as an alphabetical list), and as `refs cite blp --style aer`. The style it copies is set in *Settings → Notes and citations*. Titles are put into the style's capitals by rule, so give an unusual name a look.
 - **Project `.bib` awareness**: Point `refs` at your project `.bib` files (read-only, per project or in settings) and it learns the citation keys those projects already use — so `refs find o2006optimal` finds `odonoghue2006optimal`, and pressing `y` inside a project copies that project's key.
 - **Duplicate-free append**: `refs bib '#bets' --append` (or *Export → Append to .bib* in a project) appends entries to a `.bib` file while skipping any paper already present under *any* key (matched by key, DOI, or title).
+- **Project `.bib` files that stay up to date**: turn on *Keep it up to date* for a project's `.bib` (in its details, or in *Export*), wherever the file is: a git repository, an Overleaf clone, Dropbox. New papers in the project are added at the end, and an entry `refs` wrote follows its paper's record (a preprint that was published, a corrected year), always under the same key. Entries you wrote or edited are never changed, a paper taken out of the project keeps its entry, and `refs` never commits or pushes.
 - **RIS in and out**: The batch importer also reads RIS files, the format journal sites, databases and other reference managers export, by the same rules as `.bib` files. *Save RIS file…* in the menu of a paper (under *Copy as*), a selection or a collection (or `refs ris '#bets' --out bets.ris`; `--library` for everything) makes one for EndNote, Mendeley or Zotero. It holds references only, not PDFs, notes or tags.
 - **Live `library.bib`**: Continuously maintained in `.refs/library.bib` with relative `file` paths and `keywords` for JabRef and Zotero portability.
 
@@ -184,16 +186,18 @@ refs service restart
 ```
 
 ### Onboarding wizard
-On first run, the page walks you through six steps, seven if Zotero is on this Mac (or run `refs init` in the terminal):
-1. **Library root**: Where your synced folders live (Dropbox, iCloud Drive, Google Drive, OneDrive, Box, Documents, or any custom folder).
-2. **Folders with papers**: A folder tree with PDF counts; tick the folders `refs` should watch. Each folder directly inside one becomes a project. If macOS does not let `refs` read a folder, the page says which one and how to allow it.
-3. **Quick-add / library folder**: Where newly added papers are stored and tidily named (created if new).
-4. **Zotero, once**: If you have a Zotero library, `refs` offers to bring in its references, collections (as projects), tags, notes, citation keys, PDFs, and the highlights and comments made in Zotero's own reader. PDFs that are only in Zotero can be copied into the quick-add folder, with your highlights drawn into the copies as ordinary annotations. PDFs already in your folders are not altered; `refs` lists their highlights with the paper. This is offered during setup only, and Zotero itself is never changed. Later, export a `.bib` file from Zotero and use *Import a list…*.
+On first run, the page asks one question at a time (or run `refs init` in the terminal):
+1. **What you use today**: Zotero, another app that exports a `.bib` or RIS file, or nothing.
+   - **Zotero**: `refs` offers to bring in its references, collections (as projects), tags, notes, citation keys, PDFs, and the highlights and comments made in Zotero's own reader. PDFs that are only in Zotero can be copied into the quick-add folder, with your highlights drawn into the copies as ordinary annotations. PDFs already in your folders are not altered; `refs` lists their highlights with the paper. This is offered during setup only, and Zotero itself is never changed. Later, export a `.bib` file from Zotero and use *Import a list…*.
+   - **A `.bib` or RIS file**: choose it, and when setup is done you see what is in it before anything is added.
+2. **Library root**: Where your papers live (Dropbox, iCloud Drive, Google Drive, OneDrive, Box, Documents, or any custom folder).
+3. **Folders with papers**: A folder tree with PDF counts; tick the folders `refs` should watch, or everything in the library folder when the PDFs lie loose in it. Each folder directly inside one becomes a project. With no PDFs yet, you start with an empty library. If macOS does not let `refs` read a folder, the page says which one and how to allow it.
+4. **Quick-add / library folder**: Where newly added papers are stored and tidily named (created if new).
 5. **Private folders**: Exclude personal paperwork completely (`visa`, `taxes`, …) or mark confidential folders (`referee`, …) to index locally without ever sending text to an AI service.
 6. **Notes**: The folder for your notes: one in your Obsidian vault if you have one, otherwise a new folder in the library, or any other. Or leave notes off.
 7. **Identifying your papers**: Optionally choose an AI service and store its API key (in the macOS Keychain), and choose whether to identify all existing PDFs now (with a cost estimate), only new papers added from now on, or none.
 
-PDFs that are not identified yet are listed by file name at the end of **All papers**, with a button to identify them.
+PDFs that are not identified yet are listed by file name at the end of **All papers**, with a button to identify them. Open one to see why, and choose *Say what it is…* to pick the right record from a search, or to type its details. A search only suggests: without an API key, `refs` files a PDF by itself only when a DOI, arXiv or NBER number printed in it is registered under the title and authors at the top of its first page. When several fit, it asks you.
 
 ![Without an API key: identified papers first, then the PDFs refs knows only by file name](docs/screenshots/first-run-library.png)
 
@@ -206,7 +210,7 @@ Everything can be changed later under **Settings** (`,`). Run `refs doctor` anyt
 | `j` / `k` | Move down / up (`g` / `G` top / bottom) | `r` | Cycle reading status (`unread → skimmed → reading → read`) |
 | `/` | Focus search (`Esc` clears) | `q` / `Q` | Toggle queue / queue with a 1-line reason |
 | `⏎` / `o` | Open PDF in browser tab (`p` Preview, `f` Finder, `A` its appendix) | `n` | Edit reading note |
-| `a` | Add a paper (`Shift+Enter` also queues) | `y` / `b` / `c` | Copy citekey (project key first) / BibTeX / finished citation |
+| `a` | Add a paper: a link, DOI, title, ISBN, PubMed number (`Shift+Enter` also queues) | `y` / `b` / `c` | Copy citekey (project key first) / BibTeX / finished citation |
 | `#` | Add paper or selection to a project | `x` / `⌘A` | Multi-select rows (selection persists across searches) |
 | `u` | Undo copying in papers from coauthors | `.` | Context menu for paper or selection |
 | `[` / `]` | Hide or show the library sidebar / the details | `F10` | The menu bar, from the keyboard |
@@ -320,6 +324,7 @@ refs bib blp                               # print BibTeX (or `refs bib '#bets'`
 refs cite blp --style aer                  # a finished reference (apa, chicago or aer)
 refs bib '#bets' --append                  # append to the project's .bib (deduplicated)
 refs ris '#bets' --out bets.ris            # an RIS file for EndNote, Mendeley or Zotero
+refs project new bets --bib ~/research/bets/refs.bib --update-bib   # keep it up to date from now on
 refs bib --library                         # regenerate .refs/library.bib now
 refs rename in:dump                        # propose tidy names (--apply to rename; --undo N to revert)
 refs dupes                                 # the same file stored twice

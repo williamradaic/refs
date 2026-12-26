@@ -47,6 +47,9 @@ class PdfInfo:
     meta_title: str | None = None     # embedded metadata: often junk, never trusted alone
     meta_author: str | None = None
     ids: dict[str, str] = field(default_factory=dict)
+    # Every DOI printed on the first two pages, in order, each as a list of ways to
+    # read it (find_dois). Only one of them can be the paper's own.
+    dois: list[list[str]] = field(default_factory=list)
     arxiv_stamp: str | None = None    # the arXiv number stamped on page 1: this PDF's own, not a cited one
     fingerprint: str | None = None    # stable across annotation: hash of the text
     first_page_png: bytes | None = None  # rendered on demand for scans without a text layer
@@ -78,6 +81,30 @@ def find_ids(text: str) -> dict[str, str]:
     if m := JSTOR_RE.search(text):
         ids["jstor"] = m.group(1)
     return ids
+
+
+_DOI_LINE_RE = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>{}|\\^`]*)(?:[ \t]*\n[ \t]*([^\s\"<>{}|\\^`]+))?", re.IGNORECASE)
+
+
+def find_dois(text: str) -> list[list[str]]:
+    """The DOIs printed in `text`, which still has its line breaks. A DOI at the
+    end of a line may go on in the next one ("10.1257/aer." and "20220276"), and
+    nothing on the page says so. So each comes as the ways it can be read, the
+    joined one first; the registry then says which exists."""
+    found: list[list[str]] = []
+    for m in _DOI_LINE_RE.finditer(unicodedata.normalize("NFKC", text)):
+        printed, after = m.groups()
+        ways: list[str] = []
+        # Words that merely follow ("Received 3 May") are no part of it.
+        if after and (printed[-1] in "/.-_(" or any(ch.isdigit() for ch in after)):
+            ways.append(clean_doi(printed + after))
+            if printed.endswith("-"):                # a hyphen put there by the line break
+                ways.append(clean_doi(printed[:-1] + after))
+        ways.append(clean_doi(printed))
+        ways = [w for w in dict.fromkeys(ways) if DOI_RE.fullmatch(w)]
+        if ways and not any(ways[-1] in known for known in found):
+            found.append(ways)
+    return found
 
 
 def fingerprint(text: str) -> str | None:
@@ -127,10 +154,20 @@ def read_pdf(path: Path, *, render_scan: bool = False, scan_dpi: int = 110) -> P
         return info
 
     info.ids = find_ids(id_text)
+    info.dois = find_dois("\n".join(chunks[:ID_PAGES])[:MAX_CHARS * 4])
     if chunks and (m := ARXIV_STAMP_RE.search(chunks[0])):
         info.arxiv_stamp = info.ids["arxiv"] = m.group(1)    # rather than one cited above it
     info.fingerprint = fingerprint(info.text)
     return info
+
+
+def title_guess(path: Path) -> str:
+    """What the title may be, to search for: never used without a person's look."""
+    try:
+        with pdf.open(path) as doc:
+            return clean_text(doc.largest(0))[:300] if doc.page_count else ""
+    except Exception:                 # damaged, or password-protected
+        return ""
 
 
 def first_page_png(path: Path, dpi: int = 110) -> bytes:
