@@ -1600,6 +1600,34 @@ def cmd_skill(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    """Serve chat apps, or connect one."""
+    from . import chatapps
+
+    if args.app and args.app != "chatgpt" and args.remove:
+        print("Only for chatgpt. In Claude: Settings, Extensions.", file=sys.stderr)
+        return 2
+    try:
+        if args.app == "claude":
+            chatapps.open_in_claude(config.load())
+            print("Claude is asking whether to install it. Then ask it about a paper in your library.")
+        elif args.app == "chatgpt":
+            chatapps.connect_chatgpt(not args.remove)
+            print("Removed." if args.remove else "Added, for the ChatGPT app and Codex.", "Quit and open them again.")
+        elif args.app == "config":
+            print(chatapps.as_json())
+        elif sys.stdin.isatty():
+            print("This is what a chat app starts, to look papers up. To connect one: refs mcp claude, "
+                  "refs mcp chatgpt, or refs mcp config for another.")
+        else:
+            from . import mcp_server
+            mcp_server.run()
+    except chatapps.Refused as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_setup_key(args: argparse.Namespace) -> int:
     """Store an AI service's API key in the macOS Keychain and check that it works."""
     import getpass
@@ -1664,7 +1692,7 @@ def _collection_entry(args: argparse.Namespace) -> int:
 
 
 # Commands that work while the library folder is not there.
-_WITHOUT_LIBRARY = {"serve", "watch", "service", "setup-key", "doctor", "uninstall", "skill", "init"}
+_WITHOUT_LIBRARY = {"serve", "watch", "service", "setup-key", "doctor", "uninstall", "skill", "mcp", "init"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1857,6 +1885,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--keep-key", action="store_true", help="keep the API key in the Keychain")
     p.add_argument("--yes", action="store_true", help="do not ask before removing")
     p.set_defaults(run=cmd_uninstall)
+
+    p = sub.add_parser("mcp", help="let a chat app use the library: `refs mcp claude` or `refs mcp chatgpt` connects it")
+    p.add_argument("app", nargs="?", choices=["claude", "chatgpt", "config"],
+                   help="connect Claude Desktop, or ChatGPT and Codex; config: print what another app needs. "
+                        "Without one, this is the server the apps start")
+    p.add_argument("--remove", action="store_true", help="disconnect chatgpt")
+    p.set_defaults(run=cmd_mcp)
 
     p = sub.add_parser("skill", help="teach coding agents (Claude Code, Codex) to use refs")
     p.add_argument("action", choices=["install", "status"], nargs="?", default="status")

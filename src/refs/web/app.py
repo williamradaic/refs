@@ -33,7 +33,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, cite, collection, config, downloads, extract, folderimport,
+from .. import (about, access, annotations, appendices, batch, bib, bibfiles, budget, capture, chatapps, cite, collection, config, downloads, extract, folderimport,
                 fulltext, highlights, inbox, index, ingest, keys, library, livebib, looks, naming, notes, notices, onboarding, organize, pipeline, providers, query, reading, records, rename, resolve,
                 ris, safety, searches, settings, shared, storage, subjects, suggest, updates, venues, works, zotero)
 from .. import ask as asking
@@ -2039,6 +2039,22 @@ def create_app(watch: bool = False) -> FastAPI:
         if key and watcher is not None:
             watcher.look_up_soon()                    # what waited for OpenAlex can be looked up now
         return {"openalex": settings.openalex()}
+
+    @app.post("/api/settings/chat")
+    def connect_chat_app(name: str = Body(embed=True), on: bool = Body(default=True, embed=True),
+                         x_refs: str | None = Header(default=None)):
+        """Connect a chat app to the library, or disconnect it (chatapps.py)."""
+        guard(x_refs)
+        try:
+            if name == "claude" and on:
+                chatapps.open_in_claude(cfg)
+            elif name == "chatgpt":
+                chatapps.connect_chatgpt(on)
+            else:
+                raise HTTPException(400, "unknown app")
+        except (chatapps.Refused, OSError) as error:
+            return JSONResponse({"error": str(error)}, status_code=400)
+        return {"chat": chatapps.about()}
 
     @app.post("/api/scan")
     def rescan(x_refs: str | None = Header(default=None)) -> dict:

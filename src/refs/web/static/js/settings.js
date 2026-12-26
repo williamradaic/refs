@@ -5,7 +5,7 @@
 // list" section) is saved as you click. Everything else is a draft until "Save
 // changes", because it can start a scan, and is checked as a whole.
 
-import { $, aiNote, clock, esc, get, post, say } from "./api.js";
+import { $, aiNote, clock, copyText, esc, get, post, say } from "./api.js";
 import { APP, HELPER } from "./brand.js";
 import { COLUMNS, layout, showColumn } from "./columns.js";
 import { openDialog } from "./dialog.js";
@@ -20,7 +20,7 @@ const LISTS = new Set(["folders", "globs", "authors", "tags"]);
 // Short choices are shown side by side; the others are a pop-up menu.
 const SIDE_BY_SIDE = new Set(["mode", "auto_process", "read_effort", "ask", "ask_effort"]);
 // A thin line goes above these.
-const RULED = new Set(["downloads_folder", "cite_style", "auto_process", "embedding_model", "library_proxy"]);
+const RULED = new Set(["downloads_folder", "chat_notes", "cite_style", "auto_process", "embedding_model", "library_proxy"]);
 // The folder dialog each kind opens (/api/settings/folder).
 const DIALOG = { library: "library", folders: "folders", notes: "notes", local: "local" };
 
@@ -172,7 +172,7 @@ function draw() {
       <header class="set-head"><h1>${esc(section.title)}</h1><p>${esc(section.intro)}</p></header>
       <div class="set-body" id="set-body" tabindex="-1" data-section="${section.id}">
         ${data.not_set_up && section.id === "folders" ? `<p class="set-warn">${APP} is not set up yet: choose your library folder.</p>` : ""}
-        ${section.id === "subjects" ? subjectRow() : ""}${section.id === "sources" ? openalexRow() : ""}${rows}
+        ${section.id === "subjects" ? subjectRow() : ""}${section.id === "sources" ? openalexRow() : ""}${section.id === "chat" ? chatRows() : ""}${rows}
       </div>
       <div class="set-foot" id="set-foot" hidden></div>
     </div>`;
@@ -224,7 +224,7 @@ function fieldRow(f) {
 
   if (f.key === "theme") return row(f.label, palettes(f, now), { ...options, group: true });
   if (f.kind === "flag") return row(f.label, `<label class="set-tick"><input type="checkbox" data-set-flag="${esc(f.key)}"${
-    now ? " checked" : ""}>Show ${esc(HELPER.name)}</label>`, options);
+    now ? " checked" : ""}>${f.placeholder ? esc(f.placeholder) : `Show ${esc(HELPER.name)}`}</label>`, options);
   if (f.key === "ai_provider") return row(f.label, popup(f, now, named), { ...options, help: esc(f.help) + aiNote(now) }) + keyRow();
   if (f.key === "ai_model") return modelRow(f, named, options);
   if (f.kind === "choice") return SIDE_BY_SIDE.has(f.key)
@@ -419,6 +419,39 @@ async function saveOpenalex(key) {
   draw();
 }
 
+// --- Chat apps ----------------------------------------------------------------------
+
+function chatRows() {
+  const chat = st.data.chat, bad = (key) => (st.error?.key === key ? st.error.message : "");
+  const button = (label, action) => `<button class="btn" data-set="${action}">${label}</button>`;
+  const chatgpt = {
+    none: button("Connect", "chatgpt"),
+    connected: `<span class="set-ok" aria-hidden="true"></span><span class="set-grow">Connected</span>${button("Disconnect", "nochatgpt")}`,
+    old: `<span class="set-grow set-warn">Connected to another copy of ${APP}</span>${button("Use this one", "chatgpt")}`,
+    unreadable: `<span class="set-warn">Its settings file, ~/.codex/config.toml, cannot be read.</span>`,
+  }[chat.chatgpt];
+  return `<p class="set-help set-lead">What a chat app looks up here goes to its company as part of your chat, the text of papers included.
+      Papers in the folders under <button class="set-link" data-set-section="privacy">Privacy</button> never do: a chat app does not even learn they are there.</p>`
+    + row("Claude", `<div class="set-line">${button("Add to Claude…", "claude")}</div>`, { key: "claude", error: bad("claude"),
+      help: "Opens Claude’s desktop app, which asks whether to install it. To remove it, use Claude’s own settings, under Extensions." })
+    + row("ChatGPT", `<div class="set-line">${chatgpt}</div>`, { key: "chatgpt", error: bad("chatgpt"),
+      help: "The desktop app, and Codex, which shares its settings. Quit it and open it again after a change." })
+    + row("Other apps", `<div class="set-line">${button("Copy the settings", "copychat")}</div>`, { key: "otherchat",
+      help: "For any app that can run a local MCP server. Paste them into its settings file." });
+}
+
+async function connectChat(name, on, done) {
+  let answer;
+  try { answer = await post("/api/settings/chat", { name, on }); }
+  catch { answer = { error: `${APP} is not answering.` }; }
+  if (answer.chat) {
+    st.data.chat = answer.chat;
+    if (st.error?.key === name) st.error = null;
+    say(done, 6000);
+  } else st.error = { key: name, message: answer.error ?? "It could not be connected." };
+  draw();
+}
+
 // --- Settings file ------------------------------------------------------------------
 
 const fileRows = () => row("Location", `<div class="set-line"><code class="set-grow">${esc(st.data.file)}</code>
@@ -456,6 +489,10 @@ const ACTIONS = {
   file: () => post("/api/settings/file", {}),
   reveal: () => post("/api/settings/file", { reveal: true }),
   chooser: openChooser,
+  claude: () => connectChat("claude", true, "Claude is asking whether to install it."),
+  chatgpt: () => connectChat("chatgpt", true, "Connected. Quit ChatGPT and open it again."),
+  nochatgpt: () => connectChat("chatgpt", false, "Disconnected. Quit ChatGPT and open it again."),
+  copychat: () => copyText(st.data.chat.config, "Copied. Paste it into the app’s settings file."),
   authors: async (button) => {
     button.disabled = true;
     button.textContent = "Reading your highlights…";
@@ -476,7 +513,11 @@ async function chooseFolder(f) {
 
 function onChange(event) {
   const el = event.target, d = el.dataset;
-  if (d.setFlag) { setPref(d.setFlag, el.checked); return; }
+  if (d.setFlag) {
+    if (LIVE.has(d.setFlag)) setPref(d.setFlag, el.checked);
+    else { put(d.setFlag, el.checked); drawFoot(); }
+    return;
+  }
   if (d.setShow) { showOrHide(d.setShow, d.value, el.checked); draw(); return; }
   if (d.setSubject) {
     const subject = st.data.subjects.find((s) => s.name === el.value);

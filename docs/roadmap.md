@@ -22,10 +22,6 @@ Before you submit a paper, point refs at its `.tex` and `.bib` files. It would l
 
 refs knows most of this already for the papers in the library (`updates.py`, `notices.py`, the reading status, `bibkeys.py`). An entry it cannot confirm is "not found", never "fake": checkers like this often flag real references, above all books and old papers.
 
-## Library access for chat apps
-
-Let chat apps such as Claude Desktop search the library, through an MCP server. Coding agents already can, with the skill and the `refs` command, but a chat app cannot run commands. It would offer what the skill does, and keep its rules: folders marked *never sent to the AI* stay out.
-
 ## A small free AI allowance, maybe
 
 A potential idea, not decided. New users could try the AI without a key of their own, up to about $1 each, paid by the app's author. The key cannot ship inside the app, where anyone could take it out, so requests would go through a small web service that holds it. What that involves:

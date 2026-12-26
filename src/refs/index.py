@@ -189,6 +189,23 @@ def connect(cfg: Config) -> Index:
     return conn
 
 
+def look(cfg: Config) -> Index | None:
+    """Open the index only to read it: nothing is created, brought up to date or
+    written. None when there is none yet, or another version of refs made it."""
+    try:
+        conn = sqlite3.connect(f"{cfg.index_db.absolute().as_uri()}?mode=rw", timeout=30, factory=Index, uri=True)
+    except sqlite3.OperationalError:
+        return None
+    conn.economics = subjects.economics(cfg.fields)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only = ON")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    if _schema_current(conn):
+        return conn
+    conn.close()
+    return None
+
+
 def _set_up(cfg: Config, conn: sqlite3.Connection) -> None:
     """Create the tables, or bring an older index up to date. The caller holds _setting_up()."""
     # An index from an older version of the program is thrown away, not migrated:
