@@ -1,9 +1,13 @@
 """Finished references: what each style prints, and only what the record holds."""
 
+import json
+import re
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
-from refs import cite, cli, config, index, keys, works
+from refs import cite, cli, config, index, journals, keys, works
 from refs.web.app import create_app
 
 pytestmark = pytest.mark.generic_defaults
@@ -36,6 +40,115 @@ def test_an_article_in_each_style():
            "Development: An Empirical Investigation.” American Economic Review 91 (5): 1369–401.")
     assert text(COLONIAL, "aer") == aer
     assert text(COLONIAL, "chicago") == aer + " https://doi.org/10.1257/aer.91.5.1369."
+
+
+BOOK = {"title": "Structural Holes: The Social Structure", "authors": people(("Ronald S.", "Burt")), "year": 1992,
+        "kind": "book", "publisher": "Harvard University Press (HUP)"}
+CHAPTER = {"title": "Agglomeration Economies", "authors": people(("P.-P.", "Combes")), "year": 2015, "type": "book-chapter",
+           "venue": "Handbook of Urban Economics", "pages": "247-248", "publisher": "Elsevier BV", "doi": "10.1/c"}
+THESIS = {"title": "Essays on Tax", "authors": people(("Ann", "Lee")), "year": 2011, "type": "dissertation", "publisher": "MIT"}
+ARXIV = {"title": "Attention Is All You Need", "authors": people(("Ashish", "Vaswani")), "year": 2017, "venue": "arXiv",
+         "type": "preprint", "doi": "10.48550/arxiv.1706.03762"}
+DRAFT = {"title": "Some Draft", "authors": [], "year": None, "kind": "paper"}
+_COLONIAL = "“The Colonial Origins of Comparative Development: An Empirical Investigation"
+
+
+# Compared with what citeproc-js prints with the official CSL files (December 2026). Differences on purpose: a footnote
+# leaves out the article's page range, MLA shortens "University Press", and Vancouver keeps a subtitle in lowercase.
+@pytest.mark.parametrize("style, meta, expected", [
+    ("chicago-bibliography", COLONIAL, f"Acemoglu, Daron, Simon Johnson, and James A. Robinson. {_COLONIAL}.” American "
+     "Economic Review 91, no. 5 (2001): 1369–401. https://doi.org/10.1257/aer.91.5.1369."),
+    ("chicago-bibliography", BOOK, "Burt, Ronald S. Structural Holes: The Social Structure. Harvard University Press, 1992."),
+    ("chicago-bibliography", CHAPTER, "Combes, P.-P. “Agglomeration Economies.” In Handbook of Urban Economics. Elsevier, "
+     "2015. https://doi.org/10.1/c."),
+    ("chicago-bibliography", THESIS, "Lee, Ann. “Essays on Tax.” PhD diss., MIT, 2011."),
+    ("chicago-bibliography", NBER, "Greenwood, Robin. “Sizing Up Corporate Restructuring in the COVID Crisis.” NBER Working "
+     "Paper No. 28104. National Bureau of Economic Research, 2020. https://doi.org/10.3386/w28104."),
+    ("chicago-bibliography", DRAFT, "“Some Draft.” Unpublished manuscript, n.d."),
+    ("chicago-footnote", COLONIAL, f"Daron Acemoglu et al., {_COLONIAL},” American Economic Review 91, no. 5 (2001), "
+     "https://doi.org/10.1257/aer.91.5.1369."),
+    ("chicago-footnote", BOOK, "Ronald S. Burt, Structural Holes: The Social Structure (Harvard University Press, 1992)."),
+    ("chicago-footnote", CHAPTER, "P.-P. Combes, “Agglomeration Economies,” in Handbook of Urban Economics (Elsevier, 2015), "
+     "https://doi.org/10.1/c."),
+    ("chicago-footnote", THESIS, "Ann Lee, “Essays on Tax” (PhD diss., MIT, 2011)."),
+    ("chicago-footnote", ARXIV, "Ashish Vaswani, “Attention Is All You Need,” preprint, arXiv, 2017, "
+     "https://doi.org/10.48550/arxiv.1706.03762."),
+    ("chicago-footnote", DRAFT, "“Some Draft” (unpublished manuscript, n.d.)."),
+    ("mla", COLONIAL, f"Acemoglu, Daron, et al. {_COLONIAL}.” The American Economic Review, vol. 91, no. 5, 2001, "
+     "pp. 1369–401, https://doi.org/10.1257/aer.91.5.1369."),
+    ("mla", BOOK, "Burt, Ronald S. Structural Holes: The Social Structure. Harvard UP, 1992."),
+    ("mla", CHAPTER, "Combes, P.-P. “Agglomeration Economies.” Handbook of Urban Economics, Elsevier, 2015, pp. 247–48, "
+     "https://doi.org/10.1/c."),
+    ("mla", THESIS, "Lee, Ann. Essays on Tax. 2011. MIT, PhD dissertation."),
+    ("mla", NBER, "Greenwood, Robin. Sizing Up Corporate Restructuring in the COVID Crisis. NBER Working Paper no. 28104, "
+     "National Bureau of Economic Research, 2020, https://doi.org/10.3386/w28104."),
+    ("mla", DRAFT, "“Some Draft.” Unpublished manuscript."),
+    ("vancouver", COLONIAL, "Acemoglu D, Johnson S, Robinson JA. The colonial origins of comparative development: an "
+     "empirical investigation. Am Econ Rev. 2001;91(5):1369-401. doi: 10.1257/aer.91.5.1369"),
+    ("vancouver", BOOK, "Burt RS. Structural holes: the social structure. Harvard University Press; 1992."),
+    ("vancouver", CHAPTER, "Combes PP. Agglomeration economies. In: Handbook of urban economics. Elsevier; 2015. p. 247-8. "
+     "doi: 10.1/c"),
+    ("vancouver", THESIS, "Lee A. Essays on tax [dissertation]. MIT; 2011."),
+    ("vancouver", NBER, "Greenwood R. Sizing up corporate restructuring in the COVID crisis. National Bureau of Economic "
+     "Research; 2020. (NBER Working Paper; no. 28104). doi: 10.3386/w28104"),
+    ("vancouver", ARXIV, "Vaswani A. Attention is all you need. arXiv:1706.03762 [Preprint]. 2017. "
+     "doi: 10.48550/arxiv.1706.03762"),
+    ("ieee", COLONIAL, "D. Acemoglu, S. Johnson, and J. A. Robinson, “The colonial origins of comparative development: An "
+     "empirical investigation,” Am. Econ. Rev., vol. 91, no. 5, pp. 1369–1401, 2001, doi: 10.1257/aer.91.5.1369."),
+    ("ieee", BOOK, "R. S. Burt, Structural Holes: The Social Structure. Harvard University Press, 1992."),
+    ("ieee", CHAPTER, "P.-P. Combes, “Agglomeration economies,” in Handbook of Urban Economics. Elsevier, 2015, pp. 247–248, "
+     "doi: 10.1/c."),
+    ("ieee", THESIS, "A. Lee, “Essays on tax,” Ph.D. dissertation, MIT, 2011."),
+    ("ieee", NBER, "R. Greenwood, “Sizing up corporate restructuring in the COVID crisis,” National Bureau of Economic "
+     "Research, NBER Working Paper 28104, 2020, doi: 10.3386/w28104."),
+    ("ieee", ARXIV, "A. Vaswani, “Attention is all you need,” 2017, arXiv:1706.03762."),
+])
+def test_the_styles_of_other_fields(style, meta, expected):
+    assert text(meta, style) == expected
+
+
+def test_a_question_ends_a_title_in_each_style():
+    asked = {**COLONIAL, "title": "Do Banks Matter?", "authors": people(("Ann", "Lee")), "doi": None}
+    assert "“Do Banks Matter?,” American" in text(asked, "chicago-footnote")
+    assert "“Do Banks Matter?” " in text(asked, "mla") and "“Do banks matter?” Am." in text(asked, "ieee")
+    assert "Do banks matter? Am Econ" in text(asked, "vancouver")
+    two = {**asked, "title": "Do Banks Matter? Evidence From Kenya: A Test"}
+    assert "Do banks matter? Evidence from Kenya: a test." in text(two, "vancouver")
+
+
+def test_an_online_article_has_a_number_not_pages():
+    online = {**COLONIAL, "pages": "e104236"}
+    assert "2001, article e104236, https" in text(online, "mla") and "Art. no. e104236, 2001" in text(online, "ieee")
+    assert "(5):e104236." in text(online, "vancouver") and "p. 841, 2001" in text({**online, "pages": "841"}, "ieee")
+
+
+def test_a_website_ends_with_its_address():
+    page = {"title": "Working Hours", "authors": people(("Ann", "Lee")), "year": 2017, "venue": "Our World in Data",
+            "type": "webpage", "kind": "paper"}
+    user = {"source_url": "https://example.com/hours"}
+    assert text(page, "ieee", user=user).endswith("Data, 2017. [Online]. Available: https://example.com/hours")
+    assert text(page, "vancouver", user=user) == (
+        "Lee A. Working hours [Internet]. Our World in Data; 2017. Available from: https://example.com/hours")
+    assert text(page, "mla", user=user).endswith("Our World in Data, 2017, https://example.com/hours.")
+
+
+@pytest.mark.parametrize("title, dotted, plain", [
+    ("The Quarterly Journal of Economics", "Q. J. Econ.", "Q J Econ"), ("The Lancet", "Lancet", "Lancet"),
+    ("New England Journal of Medicine", "N. Engl. J. Med.", "N Engl J Med"), ("Past & Present", "Past Present", "Past Present"),
+    ("American Economic Journal: Applied Economics", "Am. Econ. J. Appl. Econ.", "Am Econ J Appl Econ"),
+    ("Science", "Science", "Science"), ("Journal of Unlisted Things", "Journal of Unlisted Things", "Journal of Unlisted Things"),
+])
+def test_journals_are_shortened_only_as_listed(title, dotted, plain):
+    assert journals.abbreviated(title, dots=True) == dotted and journals.abbreviated(title, dots=False) == plain
+
+
+def test_the_page_and_the_command_offer_the_same_styles(lib):
+    js = (Path(cite.__file__).parent / "web/static/js/cite.js").read_text()
+    block = re.search(r"CITE_STYLES = \{(.*?)\};", js, re.S)[1]
+    offered = re.findall(r'"?([\w-]+)"?: ("[^"]+")', block)
+    assert [(key, json.loads(name)) for key, name in offered] == list(cite.STYLES.items())
+    for style in cite.STYLES:
+        assert cli.main(["cite", "colonial", "--style", style]) == 0
 
 
 def test_italics_and_links_are_in_the_html_only():
@@ -89,6 +202,11 @@ def test_how_many_authors_are_listed():
     assert "Name19, G., . . . Name21, G. (" in listed(21, "apa") and "Name20" not in listed(21, "apa")
     assert "Name19, G., & Name20, G. (" in listed(20, "apa")
     assert "and G6 Name6. 2001" in listed(6, "chicago") and "G3 Name3, et al. 2001" in listed(7, "chicago")
+    assert "and G6 Name6. “" in listed(6, "chicago-bibliography") and "G3 Name3, et al. “" in listed(7, "chicago-bibliography")
+    assert "G1 Name1 and G2 Name2, “" in listed(2, "chicago-footnote") and "G1 Name1 et al., “" in listed(3, "chicago-footnote")
+    assert "Name1, G1, and G2 Name2. “" in listed(2, "mla") and "Name1, G1, et al. “" in listed(3, "mla")
+    assert "Name6 G. The" in listed(6, "vancouver") and "Name6 G, et al. The" in listed(7, "vancouver")
+    assert "and G. Name6, “" in listed(6, "ieee") and "G. Name1 et al., “" in listed(7, "ieee")
     assert "and G10 Name10. 2001" in listed(10, "aer") and "G7 Name7, et al. 2001" in listed(11, "aer")
 
 
@@ -153,11 +271,11 @@ def test_the_page_gets_each_style_and_a_sorted_list(lib):
     cfg, ids = lib
     with TestClient(create_app(watch=False), base_url="http://localhost") as page:
         shown = page.get(f"/api/work/{ids[1]}").json()["citations"]
-        assert set(shown) == {"apa", "chicago", "aer"} and shown["aer"]["text"].startswith("Acemoglu, Daron")
+        assert list(shown) == list(cite.STYLES) and shown["aer"]["text"].startswith("Acemoglu, Daron")
         both = page.post("/api/citations", json={"style": "aer", "work_ids": [*ids, "gone"]}, headers=H).json()
         assert both["count"] == 2 and both["html"].count("<p>") == 2
         assert [t.split(",")[0] for t in both["text"].split("\n\n")] == ["Acemoglu", "Greenwood"]
-        assert page.post("/api/citations", json={"style": "mla", "work_ids": ids}, headers=H).status_code == 400
+        assert page.post("/api/citations", json={"style": "bluebook", "work_ids": ids}, headers=H).status_code == 400
 
 
 def test_the_command_prints_one(lib, capsys):

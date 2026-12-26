@@ -53,9 +53,13 @@ export function keptBib({ added, updated, clashes, problem }, bib_file) {
 }
 
 // Citation styles, and the one `c` copies (a setting, prefs.js).
-export const CITE_STYLES = { apa: "APA", chicago: "Chicago", aer: "AER" };
+// The names are cite.STYLES' in cite.py; tests/test_cite.py compares the two.
+export const CITE_STYLES = {
+  apa: "APA", chicago: "Chicago author-date", "chicago-bibliography": "Chicago bibliography",
+  "chicago-footnote": "Chicago footnote", aer: "AER", mla: "MLA", vancouver: "Vancouver", ieee: "IEEE",
+};
 export let citeStyle = pref("cite_style");
-state.currentCitations = null;            // the shown paper's { work, apa, chicago, aer }
+state.currentCitations = null;            // the shown paper's { work, apa, chicago, … }
 export const citeTitle = () => `Copy the citation, ready to paste (c). Style: ${CITE_STYLES[citeStyle]}`;
 document.addEventListener("refs-pref", ({ detail }) => {
   if (detail.key !== "cite_style") return;

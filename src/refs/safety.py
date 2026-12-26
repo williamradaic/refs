@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 DAILY = 7              # copies kept of the last days...
 WEEKLY = 8             # ...and one a week before that
-SINGLES = ("collections.json", "review.json", "notices.json", "journal.jsonl")
+SINGLES = ("collections.json", "review.json", "notices.json", "searches.json", "journal.jsonl")
 _lock = threading.Lock()
 
 
@@ -191,7 +191,7 @@ def mend(cfg: Config, path: Path) -> str:
         if good is not None:
             records.write_json(path, good)
     what = {"collections.json": "the list of projects", "review.json": "your Triage choices",
-            "notices.json": "the list of retractions"}.get(inside)
+            "notices.json": "the list of retractions", "searches.json": "your saved searches"}.get(inside)
     if what is None:
         title = ((good or {}).get("meta") or {}).get("title")
         what = f"the record of “{title}”" if title else "the record of a paper"

@@ -28,7 +28,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import cite, config, notes, onboarding, providers, subjects
+from . import chatapps, cite, config, notes, onboarding, providers, subjects
 from .brand import APP
 
 HEADER = """\
@@ -61,6 +61,8 @@ SECTIONS = [
             "Reads new PDFs and helps with unsure searches, on your own key or with a model on this Mac."),
     Section("search", "Reading and search", "Search",
             "Search runs on this Mac. The AI steps in only when it is unsure."),
+    Section("chat", "Reading and search", "Chat apps",
+            f"Let Claude or ChatGPT look up and read the papers in {APP}. They cannot change anything."),
     Section("sources", "Reading and search", "Paper sources",
             f"Where {APP} looks papers up, and how it gets past paywalls."),
     Section("file", "Advanced", "Settings file", "Everything here is also a text file you can edit."),
@@ -78,7 +80,7 @@ class Field:
     kind: str        # library | folders | local | names | globs | rules | notes | text | number | choice | authors | tags | flag
     choices: list[str] = field(default_factory=list)
     labels: dict[str, str] = field(default_factory=dict)   # what the page calls a choice, if not itself
-    placeholder: str = ""
+    placeholder: str = ""    # (of a flag: what is written beside its box)
 
 
 EFFORT_LABELS = {level: level.capitalize() for level in providers.EFFORTS}
@@ -152,6 +154,9 @@ FIELDS = [
                   "BAAI/bge-base-en-v1.5": "bge-base-en-v1.5 (larger, somewhat better)"},
           help="Runs on this Mac. Changing it re-reads the library at the next scan."),
 
+    Field("chat_notes", "chat", "Notes and highlights", kind="flag", placeholder="Let chat apps read them",
+          help="Off, they still help a search find a paper, but a chat app never sees what they say."),
+
     Field("contact_email", "sources", "Contact email", kind="text", placeholder="Optional",
           help="Crossref and OpenAlex answer faster to clients that give one."),
     Field("library_proxy", "sources", "Library proxy", kind="text",
@@ -202,6 +207,7 @@ def current(cfg: config.Config | None = None, path: Path | None = None) -> dict:
         "ai": providers.of(cfg).about(),
         "ai_services": ai_services(cfg),
         "openalex": openalex(),
+        "chat": chatapps.about(),
         "subjects": subjects.listing(),
         "notes_folders": [f"{v}/{NOTES_IN_VAULT}" for v in obsidian_vaults()],
         "spending": spending(cfg),

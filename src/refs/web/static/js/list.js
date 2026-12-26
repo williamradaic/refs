@@ -12,6 +12,8 @@ import { emptyHtml, listAlerts } from "./empty.js";
 import { ICONS } from "./icons.js";
 import { pickedPaper } from "./panels.js";
 import { pushHash } from "./router.js";
+import { placeFilters, savedChanged, savedNow, searchHere } from "./searches.js";
+import { markSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { TRIAGE_VIEWS } from "./triage.js";
 import { REVIEW_VIEWS } from "./views.js";
@@ -41,19 +43,17 @@ export async function search(keepId = null, ask = "off") {
   searchAbort = null;
   state.unidentified = null;
   if (!TRIAGE_VIEWS.has(state.view)) state.triage = null;      // leaving triage: next time it opens at the top
+  if (!state.query) state.savedId = null;
   if (state.query !== state.lastQuery) {                       // a new search: ranked again, ≈ shown or not
     state.lastQuery = state.query; state.sortedSearch = false;
+    markSidebar();                                             // a saved search, or no longer one
   }
   if (REVIEW_VIEWS[state.view] && !state.context && !state.tag && !state.collection) {
     pushHash(state, null);
     return REVIEW_VIEWS[state.view](token);
   }
   // The sidebar selection becomes ordinary filters, beside the typed query.
-  const parts = [];
-  if (state.collection) parts.push(`#${state.collection}`);
-  if (state.context) parts.push(state.context === "library" ? "area:library" : `in:${state.context}`);
-  if (state.tag) parts.push(`tag:${state.tag.replace(/\s+/g, "-")}`);
-  const url = `/api/search?q=${encodeURIComponent(state.query)}&within=${encodeURIComponent(parts.join(" "))}&view=${state.view}` +
+  const url = `/api/search?q=${encodeURIComponent(state.query)}&within=${encodeURIComponent(placeFilters().join(" "))}&view=${state.view}` +
     `&ask=${ask}&inside=1`;
   const controller = new AbortController();
   searchAbort = controller;
@@ -211,6 +211,13 @@ export const citeAllHtml = `<span class="btn-split"><button class="btn" data-ws=
 // The words a mistyped search probably meant, to show.
 export const meant = () => state.better.words.join(" ");
 
+// Keeps the search in the sidebar. One you opened from there and changed can also be saved in its place.
+function saveHtml() {
+  if (savedNow() || !searchHere()) return "";
+  return savedChanged() ? `<button class="btn" data-popup="save" aria-haspopup="menu">Save ${ICONS.down}</button>`
+    : `<button class="btn" data-ws="save-search">Save…</button>`;
+}
+
 // Rows ticked, a search, or a project each have a bar; the plain list has none.
 function topBar() {
   if (state.marked.size) {
@@ -228,7 +235,7 @@ function topBar() {
     const better = state.better && main ? `<button class="btn" data-ws="better">Did you mean ${esc(meant())}?</button>` : "";
     return barHtml(`<strong>${papers(main || state.insideTotal)}</strong>`,
       [state.collection && `in ${esc(state.collection)}`, how, also].filter(Boolean).join(", "),
-      better + (state.items.length ? citeAllHtml : "") + `<button class="btn" data-ws="clear-search">Clear <kbd>esc</kbd></button>`);
+      better + saveHtml() + (state.items.length ? citeAllHtml : "") + `<button class="btn" data-ws="clear-search">Clear <kbd>esc</kbd></button>`);
   }
   return state.collection ? renderCollectionBar(state) : "";
 }

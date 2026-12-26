@@ -86,16 +86,20 @@ linked by that commit, and taken out in the next.
 | `livebib.py` | project `.bib` files kept up to date (`bib_live`): adds missing papers, updates only entries refs wrote |
 | `bib.py`, `bibkeys.py` | BibTeX; keys learned from project `.bib` files |
 | `ris.py` | RIS files, read (for the batch importer) and written |
-| `cite.py` | finished references in APA, Chicago and AER style, as plain text and HTML |
+| `cite.py` | finished references in eight styles (APA, Chicago, AER, MLA, Vancouver, IEEE), as plain text and HTML |
+| `journals.py` | journal titles as Vancouver and IEEE shorten them, from a table that `extras/journals/build.py` makes out of JabRef's lists |
 | `bibfiles.py` | the PDFs a `.bib` or RIS file names: reading each program's way of writing them, finding them, copying them in |
 | `batch.py`, `latex.py` | the batch importer: `.bib` and `.ris` files, links, reading lists; LaTeX accents and markup to Unicode |
 | `zotero.py` | bringing in a Zotero library, once, during setup: reading its database, copying PDFs, drawing the highlights of its reader into the copies |
 | `rename.py`, `organize.py` | tidy names, copies into a shared folder, new folders, identical files (journaled, undoable) |
 | `downloads.py` | PDFs in ~/Downloads: which look like papers (read on this Mac, free), taking them into the library, trashing copies refs has |
 | `capture.py` | quick add: reading links and identifiers, finding a PDF, the bookmarklet's key |
+| `searches.py` | saved searches: their names and texts, in `searches.json` |
 | `suggest.py` | what a search that found nothing probably meant ("mortage" for "mortgage") |
 | `ask.py` | the model ranks a shortlist when local search is unsure |
 | `doctor.py`, `agents.py`, `service.py`, `keys.py` | `refs doctor` and `uninstall`, the agent skill, the login service, the Keychain |
+| `mcp_server.py` | `refs mcp`, the server chat apps start: its tools, and what they must never tell (`Shelf`) |
+| `chatapps.py` | connecting chat apps to it: the extension for Claude, the settings of ChatGPT and Codex |
 | `web/app.py`, `web/static/` | the local server and JSON API; the page (plain HTML, CSS and JavaScript, no build step; see [interface.md](interface.md)); `bookmarklet.html` builds the bookmarklet, `capture.html` is the window it opens |
 | `web/undo.py` | what the page changed about papers, kept in memory so that it can be undone |
 | `cli.py` | the `refs` command |
@@ -157,6 +161,15 @@ the paper's. `works.sync` files the ones `appendices.detect` recognises; one tha
 is already a work by itself is left there, and the page offers to attach it.
 `user.not_appendices` holds the files you said are not appendices.
 
+### Chat apps
+
+`mcp_server.py` uses the official Python SDK, which speaks both the protocol of
+July 2026 and the older one that most apps still start with. To try the tools
+without a chat app: `npx @modelcontextprotocol/inspector uv run refs mcp`. Two
+rules for a new tool: get papers from `Shelf` only, since that is where private
+folders are left out, and do not let it change or fetch anything, since the text
+of a paper can carry instructions to the AI reading it.
+
 ## Where things live
 
 | What | Where |
@@ -165,7 +178,7 @@ is already a work by itself is left there, and the page offers to attach it.
 | Index (rebuildable cache), the text of the PDFs (about 120 MB per 1,000 papers), search vectors, AI answers, reading ledger | `~/Library/Application Support/refs/index.db` |
 | Daily copies of the records, messages about them | `~/Library/Application Support/refs/copies/<library>/` |
 | Search model (about 130 MB, downloaded once), registry cache | `~/Library/Caches/refs/` |
-| Works, read records, rename journal, `review.json`, `collections.json`, `notices.json`, `library.bib`, annotation backups (synced) | `.refs/` in the library folder, or `state_dir` |
+| Works, read records, rename journal, `review.json`, `collections.json`, `searches.json`, `notices.json`, `library.bib`, annotation backups (synced) | `.refs/` in the library folder, or `state_dir` |
 | Reading notes | `<notes_folder>/<citekey>.md` (`obsidian_vault` and `obsidian_folder` in older settings files are still read) |
 | AI service keys (one each), OpenAlex key (optional) | macOS Keychain, item `refs` |
 | Login service, log | `~/Library/LaunchAgents/com.williamradaic.refs.plist`, `~/Library/Logs/refs.log` |

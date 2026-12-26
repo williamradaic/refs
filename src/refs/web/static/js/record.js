@@ -5,6 +5,7 @@ import { follow } from "./adding.js";
 import { $, copyText, esc, post, say, sayBad } from "./api.js";
 import { attachAppendix, detachAppendix, pullMarks } from "./appendices.js";
 import { batchAct, primaryPath } from "./batch.js";
+import { leaveSaved } from "./searches.js";
 import { openSettings } from "./settings.js";
 import { renderDetail, showTab } from "./detail.js";
 import { openAppendixPicker, openMergePicker, openReadingLog, saveQueueNote } from "./detail_extras.js";
@@ -194,6 +195,7 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.collAdd) openAddTo([state.items[state.selected]?.work_id].filter(Boolean));
   else if (el.dataset.collOut) collect([state.items[state.selected]?.work_id].filter(Boolean), el.dataset.collOut, false);
   else if (el.dataset.collShow) {
+    leaveSaved();
     state.collection = el.dataset.collShow; state.collectionFilter = "all"; state.context = null; state.tag = null; state.view = "all";
     markSidebar(); search();
   }
@@ -225,6 +227,7 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.act === "remove" && state.currentWork) removePapers([state.currentWork.id]);
   else if (el.dataset.act) act(el.dataset.act);
   else if (el.dataset.tag) {
+    leaveSaved();
     state.tag = el.dataset.tag; state.context = null; state.collection = null; state.view = "all";
     markSidebar(); search();
   }

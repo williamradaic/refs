@@ -8,6 +8,8 @@ export const state = {
   collectionFilter: "all", // per-collection filter pill: all | queued | unread | reading | skimmed | read | wanted
   collectionAll: null,     // full unfiltered items in the current collection (for workspace pill counts)
   tag: null,          // selected field tag
+  savedId: null,      // the saved search opened last (searches.js)
+  savedCounts: {},    // how many papers each saved search finds, by its id
   better: null,       // what a search that found nothing probably meant: {query, words}
   items: [],          // current search results
   selected: 0,        // index of the highlighted row

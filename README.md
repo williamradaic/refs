@@ -114,6 +114,8 @@ Search starts instant and free, escalating to the AI only when needed:
 
 Put words in quotes to find them exactly as they stand (`"selective labels"`). Combine free text with structured filters: `#project` (or `project:`), `area:`, `in:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`, `has:retraction`, `has:correction`. Years take ranges: `year:2010-2015`, `year:2010-`, `year:>2015`. A minus leaves something out: `-survey`, `-"field experiment"`, `-author:smith`, `-#thesis` (it looks at a paper's details, not inside its PDF). If a search finds nothing because of a slip of the keyboard, refs suggests what you probably meant.
 
+**Saved searches**: *Save…* over the results keeps a search in the sidebar, under *Searches*, with the number of papers it finds now. The project, tag or reading status that was open is saved with it, as filters. Click one to search again, change it and save it in its place, drag to reorder, and right-click to edit or delete. Saved searches sync with your library, and follow a project that is renamed.
+
 ### Reading status, reading log, queue & searchable PDF highlights
 - **4-state reading cycle** (`r`): `unread` (`○`) → `skimmed` (`◔`) → `reading` (`◐`) → `read` (`●`). Manual choices always win; otherwise `refs` detects reading progress automatically from your own PDF highlights, underlines, notes, and ink (marks on ≥30% of pages and ≥5 pages → *read*; ≥2 pages → *reading*; books >150 pages cap at *reading*). Configure your annotation author names under Settings (*"find names in my PDFs"*) so an instructor's or coauthor's markup never counts as yours.
 - **Reading log**: Record multiple reads or re-reads on any paper with date, depth (`read`, `skimmed`, `reading`), the project it was for, and a 1-line takeaway.
@@ -140,7 +142,7 @@ Put words in quotes to find them exactly as they stand (`"selective labels"`). C
 
 ### BibTeX, LaTeX & project `.bib` interoperability
 - **Clean biblatex/biber output**: UTF-8 entries with automatic acronym and mixed-case bracing (`{US}`, `{GDP}`, `{OLS}`, `{COVID-19}`, `{R\&D}`) so sentence-casing styles never mangle titles. Conference papers, theses and reports get their own entry types, and organisations as authors are braced so BibTeX does not split their names.
-- **Finished citations**: press `c` to copy a reference in APA, Chicago or AER style, italics included, and paste it into Word, Google Docs or an email. It works on a selection or a whole project too (as an alphabetical list), and as `refs cite blp --style aer`. The style it copies is set in *Settings → Notes and citations*. Titles are put into the style's capitals by rule, so give an unusual name a look.
+- **Finished citations**: press `c` to copy a reference in APA, Chicago (author-date, bibliography or footnote), AER, MLA, Vancouver or IEEE style, italics included, and paste it into Word, Google Docs or an email. It works on a selection or a whole project too (as an alphabetical list), and as `refs cite blp --style aer`. The style it copies is set in *Settings → Notes and citations*. Titles are put into the style's capitals by rule, so give an unusual name a look. Vancouver and IEEE lists come without numbers, which depend on where you first cite each paper, and a Chicago footnote without the page you cite.
 - **Project `.bib` awareness**: Point `refs` at your project `.bib` files (read-only, per project or in settings) and it learns the citation keys those projects already use — so `refs find o2006optimal` finds `odonoghue2006optimal`, and pressing `y` inside a project copies that project's key.
 - **Duplicate-free append**: `refs bib '#bets' --append` (or *Export → Append to .bib* in a project) appends entries to a `.bib` file while skipping any paper already present under *any* key (matched by key, DOI, or title).
 - **Project `.bib` files that stay up to date**: turn on *Keep it up to date* for a project's `.bib` (in its details, or in *Export*), wherever the file is: a git repository, an Overleaf clone, Dropbox. New papers in the project are added at the end, and an entry `refs` wrote follows its paper's record (a preprint that was published, a corrected year), always under the same key. Entries you wrote or edited are never changed, a paper taken out of the project keeps its entry, and `refs` never commits or pushes.
@@ -149,6 +151,15 @@ Put words in quotes to find them exactly as they stand (`"selective labels"`). C
 
 ### Coding agents (Claude Code & Codex)
 Run `refs skill install` to install the bundled agent skill (`src/refs/skill/SKILL.md`). Coding agents learn to search your library first (`refs find --json`), inspect projects and reading status, resolve `\cite{key}` references from `.tex` files, fetch verified BibTeX, queue or save papers, and leave confidential (`never_sent_to_ai`) folders and destructive file actions untouched.
+
+### Chat apps (Claude Desktop & ChatGPT)
+*Settings → Chat apps* connects the desktop app of Claude or ChatGPT to your library, so you can ask it things like "which of my papers use bunching at kinks, and what do they find?". It searches your papers, reads their text page by page, finds where a paper says something, and makes references from the checked records. It only looks: it cannot add, change or delete anything.
+
+- **Claude**: *Add to Claude…* (or `refs mcp claude`) opens Claude, which asks whether to install it.
+- **ChatGPT**, and Codex, which shares its settings: *Connect* (or `refs mcp chatgpt`), then quit it and open it again.
+- **Any other app** that runs local [MCP](https://modelcontextprotocol.io) servers: *Copy the settings* (or `refs mcp config`).
+
+What the chat app looks up goes to its company as part of your chat, the text of papers included. A paper with a PDF in a folder marked *never sent to the AI* is left out completely, and your notes and highlights are too unless you allow them there. It works on this Mac, not in claude.ai or chatgpt.com in a browser. The first time, macOS may ask whether the chat app may read the folder your library is in.
 
 ---
 
@@ -248,7 +259,7 @@ Under *settings → AI service* you pick whose model reads your papers and ranks
 Settings live in `~/.config/refs/config.toml` and can be edited in the **settings** window (`,`) or by hand (comments are preserved). Every change is validated before saving and applies immediately. *AI service* and *Search* also show what refs has spent this month.
 
 #### Appearance
-Four palettes (`theme = "paper-orange"`, `"paper-blue"`, `"bondi"` or `"harbor"`), each with a light and a dark version. `mode = "auto"` follows the Mac; `"light"` and `"dark"` stay put, and `t` switches between the two. `cite_style` (`apa`, `chicago` or `aer`) is what `c` copies.
+Four palettes (`theme = "paper-orange"`, `"paper-blue"`, `"bondi"` or `"harbor"`), each with a light and a dark version. `mode = "auto"` follows the Mac; `"light"` and `"dark"` stay put, and `t` switches between the two. `cite_style` (`apa`, `chicago`, `chicago-bibliography`, `chicago-footnote`, `aer`, `mla`, `vancouver` or `ieee`) is what `c` copies.
 
 #### Folders
 `library` is your library folder: the papers you add go there, and `refs` gives the PDFs in it tidy names. `other_folders` is an optional list of folders anywhere on your Mac whose papers are listed from where they are:
@@ -275,7 +286,8 @@ The AI tags each paper with one or two broad fields and up to two methods, chose
 - **Spend caps & batch approval**: Automatic reading pauses at a monthly cap (**\$10/month** by default); AI search caps at **\$1/month**. Batches of more than 25 new PDFs wait for your confirmation (with an upfront cost estimate) before spending anything.
 
 ### Privacy & safety
-- **Never sent to AI**: Filenames, your notes, anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to the AI*).
+- **Never sent to AI**: Filenames, your notes (unless you let a chat app read them), anything in excluded folders, and anything inside folders marked `no_llm` (*never sent to the AI*).
+- **Chat apps**: only if you connect one, and only what it looks up. See [Chat apps](#chat-apps-claude-desktop--chatgpt).
 - **Registry lookups**: Send the paper's identifiers, or its title with up to three author surnames, the year and the journal, to Crossref, OpenAlex and arXiv. The weekly retraction check sends the DOIs in your library to Crossref. Without an API key, or with a model on this Mac, no page text leaves it. OpenAlex allows about 100 searches a day without a key; a [free key](https://openalex.org/settings/api-key) allows about ten times more (*settings → Paper sources*, or `refs setup-key --openalex`). When a registry is unreachable or its limit is reached, `refs` says so and looks the paper up again later.
 - **Credentials & network**: Your API keys are stored in the **macOS Keychain** (never in a config file). The web server binds exclusively to `127.0.0.1`, answers only programs of your own account on this Mac, cannot be shown inside another website, and uses a per-Mac token for the bookmarklet.
 - **Non-destructive file handling**: `refs` only renames files automatically in your library folder or when you explicitly approve renames under Review; it never renames files inside Git repositories or managed sync folders (like Overleaf), records every move/copy/rename in an undo journal, and never modifies Zotero. Undo stops at a step it cannot reverse (you renamed the file since, say) and says so.
@@ -307,6 +319,7 @@ refs doctor                                # check setup, folders, index, key, s
 refs service status                        # background service (install, restart, uninstall)
 refs serve --open                          # run in the foreground instead of background
 refs skill install                         # teach Claude Code & Codex to use refs
+refs mcp claude                            # let Claude Desktop use the library (or: refs mcp chatgpt)
 
 # Searching & browsing
 refs scan                                  # reconcile index with your folders
@@ -333,7 +346,7 @@ refs marks blp --pull '#bets'              # pull annotations from a shared copy
 
 # BibTeX & maintenance
 refs bib blp                               # print BibTeX (or `refs bib '#bets'`)
-refs cite blp --style aer                  # a finished reference (apa, chicago or aer)
+refs cite blp --style aer                  # a finished reference (or apa, mla, vancouver, ieee…)
 refs bib '#bets' --append                  # append to the project's .bib (deduplicated)
 refs ris '#bets' --out bets.ris            # an RIS file for EndNote, Mendeley or Zotero
 refs project new bets --bib ~/research/bets/refs.bib --update-bib   # keep it up to date from now on
