@@ -752,10 +752,7 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
     venue, doi, status = meta.get("venue"), meta.get("doi"), meta.get("status")
     kind = meta.get("kind")
     description = work.get("description")
-    hidden_tags = {t.lower() for t in (user.get("hidden_tags") or [])}
-    auto_tags = [t for t in (work.get("tags") or []) if t.lower() not in hidden_tags]
-    user_tags = user.get("tags") or []
-    tags = list(dict.fromkeys([*auto_tags, *user_tags]))
+    tags = works.shown_tags(work)
     former_names = user.get("former_names") or []
     initials = "".join(a[0] for a in authors if a) if len(authors) >= 2 else ""
     note_body = notes.read(cfg, work)["body"].strip() if citekey and notes.enabled(cfg) else ""
@@ -829,10 +826,7 @@ def refresh_work(cfg: Config, conn: sqlite3.Connection, work: dict) -> dict:
 
 def update_tags(conn: sqlite3.Connection, work: dict) -> list[str]:
     """Copy a work's effective tags (model + personal, minus hidden) into the index at once."""
-    user = work.get("user") or {}
-    hidden = {t.lower() for t in (user.get("hidden_tags") or [])}
-    auto = [t for t in (work.get("tags") or []) if t.lower() not in hidden]
-    tags = list(dict.fromkeys([*auto, *(user.get("tags") or [])]))
+    tags = works.shown_tags(work)
     tags_json = json.dumps(tags, ensure_ascii=False)
     conn.execute("UPDATE files SET tags=? WHERE work_id=?", (tags_json, work["id"]))
     # Keep FTS5 tags column in sync for this work's rows.

@@ -213,7 +213,7 @@ export const meant = () => state.better.words.join(" ");
 // Rows ticked, a search, or a project each have a bar; the plain list has none.
 function topBar() {
   if (state.marked.size) {
-    return barHtml(`<strong>${state.marked.size} selected</strong>`, "", `<button class="btn" data-batch="collect">Add to… <kbd>#</kbd></button>
+    return barHtml(`<strong>${state.marked.size} selected</strong>`, "", `<button class="btn" data-batch="collect">Add to… <kbd>#</kbd></button><button class="btn" data-batch="tag">Tag… <kbd>T</kbd></button>
       <button class="btn" data-batch="queue">Queue</button><button class="btn" data-batch="read">Mark read</button>
       <button class="btn" data-batch="clear">Clear <kbd>esc</kbd></button>`);
   }

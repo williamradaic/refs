@@ -9,6 +9,7 @@ import { renderList, search, select, sortItems } from "./list.js";
 import { askReread } from "./questions.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
+import { undoableChange } from "./undo.js";
 import { aiName, aiPerPdf } from "./activity.js";
 import { filterCollectionItems } from "./workspace.js";
 
@@ -65,34 +66,42 @@ export async function act(name) {
     if (done.detail) { sayBad(done.detail); return; }
     const leftQueue = item.queued && !done.queued;
     Object.assign(item, done);
-    if (name === "queue") say(done.queued ? `Put ${item.citekey} on the queue.` : `Took ${item.citekey} off the queue.`);
-    else say(`Marked ${item.citekey} ${done.read_status}${leftQueue ? " and took it off the queue" : ""}.`);
+    if (name === "read") saidRead(item, done, leftQueue);
+    else {
+      say(done.queued ? `Put ${item.citekey} on the queue.` : `Took ${item.citekey} off the queue.`, 4000, { actions:
+        undoableChange(done.queued ? `putting ${item.citekey} on the queue` : `taking ${item.citekey} off the queue`, done.undo) });
+    }
     loadSidebar();
     if ((state.view === "queue" && leftQueue)
         || (["unread", "reading", "skimmed", "read"].includes(state.view) && item.read_status !== state.view)) {
       search(); return;
     }
-    if (state.collection && state.collectionAll) {
-      state.raw = filterCollectionItems(state.collectionAll, state.collectionFilter);
-      sortItems();
-    }
-    const keep = state.selected;
-    renderList(); select(Math.min(keep, Math.max(0, state.items.length - 1)), false);
+    redrawRows();
   }
 }
 
-// Set a paper's reading status (r steps through them, a menu goes straight to one).
-export async function setRead(item, status) {
-  const done = await post(`/api/work/${item.work_id}/read`, { status, context: state.collection });
-  if (done.detail) { sayBad(done.detail); return; }
-  Object.assign(item, done);
-  say(`Marked ${item.citekey} ${status}.`);
-  loadSidebar();
-  if (["unread", "reading", "skimmed", "read"].includes(state.view)) { search(item.id); return; }
+const saidRead = (item, done, leftQueue) => say(
+  `Marked ${item.citekey} ${done.read_status}${leftQueue ? " and took it off the queue" : ""}.`, 4000,
+  { actions: undoableChange(`marking ${item.citekey} ${done.read_status}`, done.undo) });
+
+// The same papers, drawn again after one of them changed.
+export function redrawRows() {
   if (state.collection && state.collectionAll) {
     state.raw = filterCollectionItems(state.collectionAll, state.collectionFilter);
     sortItems();
   }
   const keep = state.selected;
   renderList(); select(Math.min(keep, Math.max(0, state.items.length - 1)), false);
+}
+
+// Set a paper's reading status (r steps through them, a menu goes straight to one).
+export async function setRead(item, status) {
+  const done = await post(`/api/work/${item.work_id}/read`, { status, context: state.collection });
+  if (done.detail) { sayBad(done.detail); return; }
+  const leftQueue = item.queued && !done.queued;
+  Object.assign(item, done);
+  saidRead(item, done, leftQueue);
+  loadSidebar();
+  if (["unread", "reading", "skimmed", "read"].includes(state.view)) { search(item.id); return; }
+  redrawRows();
 }

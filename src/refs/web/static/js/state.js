@@ -16,8 +16,6 @@ export const state = {
   dlMode: "move",     // downloads view: "move" out of Downloads, or "copy" (the original stays)
   dlQueue: false,     // downloads view: also put what is taken in on the reading queue
   marked: new Map(),  // rows selected for a batch action (⌘-click, ⇧-click, x): id → item.
-  lastFiled: 0,       // how many files the last papers taken from coauthors copied (u undoes them)
-  lastBatch: 0,       // how many renames the last "rename selected" did (for undo)
   library: "", // the library folder (config.toml `library`), from the sidebar
 };
 

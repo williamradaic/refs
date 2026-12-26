@@ -20,8 +20,9 @@ import { mergePapers, removePapers } from "./questions.js";
 import { workLink } from "./router.js";
 import { loadSidebar, markSidebar } from "./sidebar.js";
 import { state } from "./state.js";
-import { sentence } from "./words.js";
-import { count } from "./words.js";
+import { tagPapers, untag } from "./tags.js";
+import { undoableChange } from "./undo.js";
+import { count, sentence } from "./words.js";
 
 state.currentWork = null;
 state.currentExtras = [];             // its appendices on disk (appendices.py)
@@ -49,7 +50,7 @@ export function showEditor() {
     const doi = form.doi.value.trim();
     if (!doi) { form.doi.focus(); return; }
     el.close("fetch");
-    changeWork("doi", { doi }, "Replaced the record from the registry", work.id);
+    changeWork("doi", { doi }, "Replaced the record from the registry", `replacing the record of ${work.citekey}`, work.id);
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -58,17 +59,19 @@ export function showEditor() {
     if (!fields.authors.length) delete fields.authors;
     if (fields.kind === "paper") fields.type = fields.venue ? "journal-article" : "posted-content";
     el.close("saved");
-    changeWork("edit", { fields }, "Saved your corrections", work.id);
+    changeWork("edit", { fields }, "Saved your corrections", `editing ${work.citekey}`, work.id);
   });
 }
 
-export async function changeWork(path, body, message, id = state.currentWork.id) {
+// `what`: the change, as in "Undo editing berry1995".
+export async function changeWork(path, body, message, what, id = state.currentWork.id) {
   const response = await fetch(`/api/work/${id}/${path}`, {
     method: "POST", headers: { "Content-Type": "application/json", "X-Refs": "1" },
     body: JSON.stringify(body ?? {}),
   });
   if (!response.ok) { sayBad((await response.json()).detail ?? "That did not work."); return; }
-  say(sentence(message));
+  const done = await response.json();
+  say(sentence(message), 4000, { actions: undoableChange(what, done.undo, { details: true }) });
   loadSidebar();
   await search(id);
 }
@@ -78,12 +81,8 @@ $("detail").addEventListener("keydown", async (event) => {
     event.preventDefault();
     const val = event.target.value.trim();
     if (!val) return;
-    const res = await post(`/api/work/${state.currentWork.id}/tags`, { add_user: [val] });
-    if (res.detail) { sayBad(res.detail); return; }
-    const item = state.items[state.selected];
-    if (item) { item.tags = res.tags; item.user_tags = res.user_tags; }
-    say(`Tagged it ${val}.`);
-    renderDetail();
+    const wrong = await tagPapers([state.currentWork.id], val);
+    if (wrong) sayBad(wrong);
   } else if (event.target.id === "appendix-link" && event.key === "Enter" && state.currentWork) {
     event.preventDefault();
     const link = event.target.value.trim();
@@ -102,7 +101,10 @@ $("detail").addEventListener("focusout", async (event) => {
     const val = event.target.value;
     if (val === (item?.queue_note ?? "")) return;
     const done = await saveQueueNote(state.currentWork.id, val);
-    if (done && item) { Object.assign(item, done); renderList(); }
+    if (done && item) {
+      Object.assign(item, done); renderList();
+      undoableChange(`changing why ${item.citekey} is on the queue`, done.undo);
+    }
   }
 });
 
@@ -120,7 +122,8 @@ $("detail").addEventListener("click", async (event) => {
     const done = await post(`/api/work/${state.currentWork.id}/queue`, { on: null, priority: next });
     if (!done.detail && item) {
       Object.assign(item, done);
-      say(next ? "Pinned to Up next." : "Unpinned from Up next.");
+      say(next ? "Pinned to Up next." : "Unpinned from Up next.", 4000, { actions:
+        undoableChange(next ? `pinning ${item.citekey} to Up next` : `unpinning ${item.citekey} from Up next`, done.undo) });
       sortItems(); renderList(); renderDetail();
     }
   }
@@ -132,19 +135,23 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.tagAdd) { $("utag-in").hidden = false; $("utag-in").focus(); }
   else if (el.dataset.noteDone) { $("note").blur(); showTab(1); }
   else if (el.dataset.utagDel && state.currentWork) {
-    const res = await post(`/api/work/${state.currentWork.id}/tags`, { remove_user: [el.dataset.utagDel] });
-    const item = state.items[state.selected];
-    if (!res.detail && item) { item.tags = res.tags; item.user_tags = res.user_tags; renderDetail(); }
+    untag([state.currentWork.id], el.dataset.utagDel);
   }
   else if (el.dataset.atagHide && state.currentWork) {
     const res = await post(`/api/work/${state.currentWork.id}/tags`, { hide_auto: [el.dataset.atagHide] });
     const item = state.items[state.selected];
-    if (!res.detail && item) { item.tags = res.tags; renderDetail(); }
+    if (!res.detail && item) {
+      item.tags = res.tags;
+      say(`Hid the tag “${el.dataset.atagHide}”.`, 4000, { actions: undoableChange(`hiding the tag “${el.dataset.atagHide}”`, res.undo) });
+      renderDetail();
+    }
   }
   else if (el.dataset.atagRestore && state.currentWork) {
     const res = await post(`/api/work/${state.currentWork.id}/tags`, { restore_auto: true });
     const item = state.items[state.selected];
-    if (!res.detail && item) { item.tags = res.tags; say("Brought back the tags you had hidden."); renderDetail(); }
+    if (!res.detail && item) { item.tags = res.tags; 
+      say("Brought back the tags you had hidden.", 4000, { actions: undoableChange("bringing back hidden tags", res.undo) });
+      renderDetail(); }
   }
   else if (el.dataset.hlPull && state.currentWork) {
     await saveNote();
@@ -207,9 +214,9 @@ $("detail").addEventListener("click", async (event) => {
     }
   }
   else if (el.dataset.act === "note-reload") renderDetail();
-  else if (el.dataset.act === "notices-seen") changeWork("notices/seen", {}, "marked as seen; the paper stays flagged");
-  else if (el.dataset.act === "confirm") changeWork("confirm", {}, "accepted as is");
-  else if (el.dataset.act === "revert") changeWork("edit", { fields: {} }, "back to the automatic record");
+  else if (el.dataset.act === "notices-seen") changeWork("notices/seen", {}, "marked as seen; the paper stays flagged", "marking a notice as seen");
+  else if (el.dataset.act === "confirm") changeWork("confirm", {}, "accepted as is", `accepting the record of ${state.currentWork.citekey}`);
+  else if (el.dataset.act === "revert") changeWork("edit", { fields: {} }, "back to the automatic record", `taking back your edits to ${state.currentWork.citekey}`);
   else if (el.dataset.act === "copy-link" && state.currentWork) {
     copyText(workLink(state.currentWork.id, state.collection), "Copied the link to this paper.");
   }

@@ -210,8 +210,8 @@ Everything can be changed later under **Settings** (`,`). Run `refs doctor` anyt
 | `/` | Focus search (`Esc` clears) | `q` / `Q` | Toggle queue / queue with a 1-line reason |
 | `⏎` / `o` | Open PDF in browser tab (`p` Preview, `f` Finder, `A` its appendix) | `n` | Edit reading note |
 | `a` | Add a paper: a link, DOI, title, ISBN, PubMed number (`Shift+Enter` also queues) | `y` / `b` / `c` | Copy citekey (project key first) / BibTeX / finished citation |
-| `#` | Add paper or selection to a project | `x` / `⌘A` | Multi-select rows (selection persists across searches) |
-| `u` | Undo copying in papers from coauthors | `.` | Context menu for paper or selection |
+| `#` / `T` | Add paper or selection to a project / tag it | `x` / `⌘A` | Multi-select rows (selection persists across searches) |
+| `u` / `⌘Z` | Undo what you did last: reading status, queue, tags, edits, projects, renames, papers taken from coauthors | `.` | Context menu for paper or selection |
 | `[` / `]` | Hide or show the library sidebar / the details | `F10` | The menu bar, from the keyboard |
 | `,` / `w` / `R` | Settings / watcher status / rescan | `?` | Every shortcut and search filter (`t` toggles light/dark) |
 

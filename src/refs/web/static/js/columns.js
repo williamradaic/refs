@@ -6,6 +6,7 @@ import { MARKS } from "./icons.js";
 import { authorsShort, renderList, sortItems } from "./list.js";
 import { inCell } from "./projects.js";
 import { GLYPH, NOTICE_TAG, noticeText, state } from "./state.js";
+import { wordsKept } from "./words.js";
 
 // --- columns ---------------------------------------------------------------------
 // Each column knows its header label, default width (in pixels; null = takes the
@@ -104,7 +105,7 @@ let stems = null, stemsOf = null;
 function markWords(text) {
   if (stemsOf !== state.query) {
     stemsOf = state.query;
-    const typed = searchWords() ? kept(state.query).toLowerCase().split(/[\s"?]+/).filter((w) => w.length > 2 && !/[:#]/.test(w)) : [];
+    const typed = searchWords() ? wordsKept(state.query).toLowerCase().split(/[\s"?]+/).filter((w) => w.length > 2 && !/[:#]/.test(w)) : [];
     stems = typed.length ? new RegExp(`[\\p{L}\\p{N}]*(?:${typed.map((w) =>
       (w.length > 6 ? w.replace(/(ations?|ions?|ives?|ings?|ness|ment|ed|es|s|e)$/, "") : w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})[\\p{L}\\p{N}]*`, "giu") : null;
   }
@@ -116,11 +117,9 @@ function markWords(text) {
   }
   return html + esc(text.slice(at));
 }
-// A search without what a minus leaves out: -survey, -"field experiment", -author:smith.
-const kept = (query) => query.replace(/(^|\s)[-−](?:["“”„][^"“”„]*["“”„]?|\S+)/g, "$1");
 // Words typed in the search bar (not just filters such as #220a or year:2019):
 // then the list is ranked by match, not sorted.
-export const searchWords = () => kept(state.query).split(/\s+/).some((w) => w && !w.includes(":") && !w.startsWith("#") && w !== "?");
+export const searchWords = () => wordsKept(state.query).split(/\s+/).some((w) => w && !w.includes(":") && !w.startsWith("#") && w !== "?");
 COLUMNS.abbr.name = "journal";
 export const DEFAULT_LAYOUT = { order: ["rd", "st", "nt", "authors", "year", "title", "abbr", "venue", "in", "read_at", "added", "in_refs", "modified"],
   hidden: ["st", "nt", "venue", "read_at", "in_refs", "modified"], widths: {}, sort: null, side: null, detail: null, v: 3 };

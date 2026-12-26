@@ -10,6 +10,9 @@ import { authorsShort, barHtml, listToken, search } from "./list.js";
 import { projectChip } from "./projects.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
+import { undoFiles } from "./triage.js";
+import { undoable } from "./undo.js";
+import { count } from "./words.js";
 import { aiCost } from "./activity.js";
 import { APP } from "./brand.js";
 
@@ -69,11 +72,11 @@ export async function takeInbox() {
   const answer = await post("/api/inbox/take", { paths, extra: chosenProjects(state.inboxInto) });
   if (answer.detail) { sayBad(answer.detail); return; }
   state.picked.clear();
-  state.lastFiled = answer.taken.length;           // u undoes them (the journal)
-  const parts = [];
+  const n = answer.taken.length, parts = [];
   if (answer.taken.length) parts.push(`Took ${answer.taken.length} into the library`);
   if (answer.refused.length) parts.push(`${answer.refused.length} not taken (${answer.refused[0].why})`);
-  say(parts.join("; ") + (answer.jobs.length ? "; reading the new ones" : "") + ". Press u to undo.", 12000);
+  say(parts.join("; ") + (answer.jobs.length ? "; reading the new ones" : "") + ".", 12000,
+    { actions: n ? undoable(`taking ${count(n, "paper")} into the library`, () => undoFiles(n)) : [] });
   loadSidebar(); search();
   for (const job of answer.jobs) await follow(Promise.resolve({ job }), "the new PDFs");
 }
