@@ -43,7 +43,7 @@ export function emptyHtml() {
   }
   if (query) {
     return screen({ says: "nothing", title: "Nothing matches",
-      text: `No paper ${narrowed ? "here " : ""}has these words, and none is close in meaning.${asked ? ` ${esc(aiName())} looked too.` : ""}`,
+      text: `No paper ${narrowed ? "here " : ""}has these words, not even inside its PDF, and none is close in meaning.${asked ? ` ${esc(aiName())} looked too.` : ""}`,
       buttons: (narrowed ? button("everywhere", "Search all papers") : button("clear", "Clear the search")) + button("add", "Add a paper…") });
   }
   if (collection && collectionFilter !== "all") {

@@ -26,7 +26,7 @@ import sys
 from contextlib import closing
 from pathlib import PurePosixPath
 
-from . import __version__, config, index, providers, query, records, storage
+from . import __version__, config, fulltext, index, providers, query, records, storage
 from . import scan as scanner
 
 
@@ -80,11 +80,16 @@ def cmd_scan(args: argparse.Namespace) -> int:
             if done == total:
                 print(file=sys.stderr)
 
+    def inside(done: int, total: int) -> None:
+        if sys.stderr.isatty() and (done % 5 == 0 or done == total):
+            print(f"\r  reading the text of {done:,}/{total:,} PDFs", end="" if done < total else "\n", file=sys.stderr)
+
     with closing(index.connect(cfg)) as conn:
         report = scanner.scan(cfg, conn, progress)
+        texts = fulltext.refresh(cfg, conn, progress=inside)
 
     if args.json:
-        print(json.dumps(report.__dict__, indent=2))
+        print(json.dumps({**report.__dict__, "texts_read": texts}, indent=2))
         return 0
 
     print(f"Scanned {_plural(report.seen, 'PDF')} in {report.seconds:.1f}s "
@@ -113,6 +118,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
         print("Nothing changed.")
     if report.embedded:
         print(f"Semantic search: embedded {_plural(report.embedded, 'new or changed text')}.")
+    if texts:
+        print(f"Search inside PDFs: read the text of {_plural(texts, 'PDF')}.")
     if report.embed_error:
         print(f"Semantic search not updated ({report.embed_error}); keyword search is unaffected.",
               file=sys.stderr)
@@ -194,24 +201,25 @@ def cmd_find(args: argparse.Namespace) -> int:
         try:
             if mode == "off" or not terms:
                 # Avoid importing anthropic/pydantic for local & --json queries.
-                found = index.search(conn, terms, filters, limit=None, semantic=True)
+                found = index.search(conn, terms, filters, limit=None, semantic=True, inside=True)
                 message = ""
             else:
                 from . import ask
-                outcome = ask.search(cfg, conn, terms, filters, mode=mode)
+                outcome = ask.search(cfg, conn, terms, filters, mode=mode, inside=True)
                 found, message = outcome.results, outcome.message
         except ValueError as error:
             print(f"refs: {error}. Filters: #project, area, in, "
                   "kind, year, author, status, tag, read, queued, has.", file=sys.stderr)
             return 2
-    if not {"kind", "status"} & set(filters):       # what was read and is no paper: only when asked for
-        found = [i for i in found if i["work_id"] or i["status"] != "classified"]
+        if not {"kind", "status"} & set(filters):   # what was read and is no paper: only when asked for
+            found = [i for i in found if i["work_id"] or i["status"] != "classified"]
+        found, _ = fulltext.show(conn, terms, found, economics=conn.economics)
     results = found if args.all else found[:args.limit]
 
     if args.json:
         # Absolute paths included so a script can open the file directly.
         for item in results:
-            for loc in [*item["locations"], *item["appendices"]]:
+            for loc in filter(None, [*item["locations"], *item["appendices"], item.get("passage")]):
                 loc["absolute_path"] = str(cfg.absolute(loc["path"]))
         print(json.dumps(results, indent=2, ensure_ascii=False))
         if message:
@@ -232,6 +240,9 @@ def cmd_find(args: argparse.Namespace) -> int:
         print(f"{_headline(item)}   [{label}]" + (f"  @{item['citekey']}" if item["citekey"] else ""))
         if item.get("why"):
             print(f"    ✦ {item['why']}")
+        if said := item.get("passage"):
+            place = f"{said['appendix']}, p. {said['page']}" if said["appendix"] else f"p. {said['page']}"
+            print(f"    inside, {place}: “{''.join(said['parts'])}”")
         if item["venue"] or item["tags"]:
             print("    " + " · ".join(filter(None, [item["venue"], ", ".join(item["tags"][:6])])))
         for loc in item["locations"]:

@@ -93,6 +93,24 @@ def is_lookup(word: str, surnames: set[str] | frozenset[str] = frozenset()) -> b
     return 2 <= len(w) <= 5 and w.isalpha() and _VOWELS.isdisjoint(w)
 
 
+# --- Quotes -----------------------------------------------------------------------
+
+def phrases(terms: list[str]) -> tuple[list[str], bool]:
+    """Words between quotes as one term, to be found as they stand; and whether
+    there were any. An open quote runs to the end: you may still be typing."""
+    out, inside, quoted = [], None, False
+    for piece in re.split(r'(["“”„])', " ".join(terms)) if any(re.search('["“”„]', t) for t in terms) else ():
+        if piece and piece in '"“”„':
+            inside = None if inside is not None else True
+        elif inside:
+            if phrase := " ".join(piece.split()):
+                out.append(phrase)
+                quoted = True
+        else:
+            out += piece.split()
+    return (out, True) if quoted else (terms, False)
+
+
 # --- Does the query describe a paper? ---------------------------------------------
 
 # Words people use when describing rather than naming ("the paper on ...").

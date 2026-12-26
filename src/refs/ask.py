@@ -178,24 +178,26 @@ def _key(cfg: Config, text: str, filters: dict, shortlist: list[dict]) -> str:
 
 def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dict[str, str],
            *, mode: str = "auto", keep: Callable[[dict], bool] = lambda item: True,
-           api=None) -> Outcome:
+           inside: bool = False, api=None) -> Outcome:
     """Local search, then the model if `mode` and the signals say so.
 
     mode "off" never asks, "auto" asks when both signals hold (and config
     allows), "force" always asks. `keep` drops items the caller will not show
-    (the web page's library-only view), so the model never ranks them. `api`
-    replaces the real client (tests).
+    (the web page's library-only view), so the model never ranks them. `inside`
+    adds the papers that have the words only inside their PDF; they stay last,
+    and nothing of their text goes to the model. `api` replaces the real client
+    (tests).
     """
     report: dict = {}
     search_cache: dict = {}
-    local = [i for i in index.search(conn, terms, filters, limit=None, semantic=True,
+    local = [i for i in index.search(conn, terms, filters, limit=None, semantic=True, inside=inside,
                                      report=report, _cache=search_cache)
              if keep(i)]
     outcome = Outcome(results=local, report=report)
     if not terms or mode == "off":
         return outcome
     if mode == "auto":
-        if cfg.ask == "never" or not unsure(report):
+        if cfg.ask == "never" or not unsure(report) or query.phrases(terms)[1]:
             return outcome
         known_surnames = search_cache.get("surnames")
         if known_surnames is None:
@@ -271,6 +273,7 @@ def search(cfg: Config, conn: sqlite3.Connection, terms: list[str], filters: dic
             results.append({**item, "why": why})
     spent = "earlier answer, free" if outcome.cached else f"${outcome.cost:.4f}"
     if results:
+        results += [i for i in local if i.get("match") == "text" and (i["work_id"] or i["hash"]) not in seen]
         outcome.asked, outcome.results = True, results
         outcome.message = f"ranked by {name} from {len(wide)} candidates ({spent})"
     else:                                       # it may be wrong: the local results stay

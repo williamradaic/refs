@@ -1,7 +1,7 @@
 // What a key or a button does to the selected paper.
 
 import { follow } from "./adding.js";
-import { $, post, say, sayBad } from "./api.js";
+import { $, fileHref, post, say, sayBad } from "./api.js";
 import { copyCitations, preferredCitekey, retractedNote } from "./cite.js";
 import { detailDone } from "./detail.js";
 import { READ_ORDER } from "./detail_extras.js";
@@ -38,7 +38,7 @@ export async function act(name) {
   const item = state.items[state.selected];
   if (!item) return;
   const path = item.locations[0]?.path;
-  if (name === "open" && path) window.open(`/file?path=${encodeURIComponent(path)}`, "_blank");
+  if (name === "open" && path) window.open(fileHref(item.passage?.path ?? path, item.passage?.page), "_blank");
   if (name === "appendix") {
     await detailDone;
     if (state.currentExtras.length && state.currentWork?.id === item.work_id) {

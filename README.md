@@ -99,7 +99,7 @@ Open any project from the sidebar to enter its dedicated workspace:
 - **Downloads** (*Triage → Downloads*): Scans `~/Downloads` on your Mac (for free) to tell papers from receipts, tickets, and slides. Move or copy the ones you tick straight into the library, and safely **trash** `~/Downloads` copies whose exact bytes are already in `refs`.
 - **Import a folder** (*File → Import a folder…*): Brings in an old project, a course's files, or another computer's folder, once. `refs` finds the papers in it, however deep, ticks the likely ones, and copies them into the library, into any project you name. The folder itself is not changed and not watched afterwards.
 
-### 3-tier hybrid search
+### Hybrid search
 Search starts instant and free, escalating to the AI only when needed:
 
 ![A search for “behavioral defaults”: the papers found, with the best match first](docs/screenshots/search.png)
@@ -107,10 +107,11 @@ Search starts instant and free, escalating to the AI only when needed:
 | Tier | What it searches | Cost |
 |---|---|---|
 | **Words (FTS5)** | Prefix-matches every word across title, authors, initials (`blp`), citekeys, project `.bib` keys, filenames, personal & auto tags, summaries, your notes, and **extracted PDF highlights**. In an economics library, abbreviations (`IO`, `PF`, `RDD`, …) expand to their spelled-out fields. | Free |
+| **Inside the PDFs** | The text of every page. Papers that have all the words on one page are listed after the others, each with the sentence and its page; `Enter` opens the PDF there, and the details panel lists the other places. Read once per PDF in the background, on your Mac, private folders included, and never sent anywhere. Scans without a text layer cannot be searched. | Free |
 | **Meaning (local)** | On-device embedding model matches descriptions against titles, tags, summaries, notes, and highlights — so *"frozen desserts"* finds an ice-cream demand paper. | Free |
 | **AI rerank** | Ranks ~40 local candidates and explains *why* each fits. Triggered only when you press Enter on a natural-language description and local results look unsure, or explicitly via `?` / `refs ask`. | ~$0.0005 (capped at \$1/mo) |
 
-Combine free text with structured filters: `#project` (or `project:`), `area:`, `in:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`, `has:retraction`, `has:correction`.
+Put words in quotes to find them exactly as they stand (`"selective labels"`). Combine free text with structured filters: `#project` (or `project:`), `area:`, `in:`, `kind:`, `year:`, `author:`, `tag:`, `status:`, `read:` (`unread`, `reading`, `skimmed`, `read`), `queued:` (`yes`, `no`), `has:appendix`, `has:retraction`, `has:correction`.
 
 ### Reading status, reading log, queue & searchable PDF highlights
 - **4-state reading cycle** (`r`): `unread` (`○`) → `skimmed` (`◔`) → `reading` (`◐`) → `read` (`●`). Manual choices always win; otherwise `refs` detects reading progress automatically from your own PDF highlights, underlines, notes, and ink (marks on ≥30% of pages and ≥5 pages → *read*; ≥2 pages → *reading*; books >150 pages cap at *reading*). Configure your annotation author names under Settings (*"find names in my PDFs"*) so an instructor's or coauthor's markup never counts as yours.
