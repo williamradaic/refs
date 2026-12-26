@@ -98,13 +98,14 @@ $("detail").addEventListener("keydown", async (event) => {
 
 $("detail").addEventListener("focusout", async (event) => {
   if (event.target.id === "qnote" && state.currentWork) {
-    const item = state.items[state.selected];
+    const workId = state.currentWork.id;
+    const item = state.items.find((i) => i.work_id === workId);
     const val = event.target.value;
     if (val === (item?.queue_note ?? "")) return;
-    const done = await saveQueueNote(state.currentWork.id, val);
-    if (done && item) {
-      Object.assign(item, done); renderList();
-      undoableChange(`changing why ${item.citekey} is on the queue`, done.undo);
+    const done = await saveQueueNote(workId, val, item ? `changing why ${item.citekey} is on the queue` : null);
+    if (done) {
+      const target = state.items.find((i) => i.work_id === workId);
+      if (target) { Object.assign(target, done); renderList(); }
     }
   }
 });
@@ -118,14 +119,16 @@ $("detail").addEventListener("click", async (event) => {
   else if (el.dataset.reveal) post("/api/open", { path: el.dataset.reveal, reveal: true });
   else if (el.dataset.batch) batchAct(el.dataset.batch);
   else if (event.target.dataset.qpin && state.currentWork) {
-    const item = state.items[state.selected];
+    const workId = state.currentWork.id;
+    const item = state.items.find((i) => i.work_id === workId);
     const next = item?.queue_priority === "next" ? "" : "next";
-    const done = await post(`/api/work/${state.currentWork.id}/queue`, { on: null, priority: next });
-    if (!done.detail && item) {
-      Object.assign(item, done);
+    const done = await post(`/api/work/${workId}/queue`, { on: null, priority: next });
+    const target = state.items.find((i) => i.work_id === workId);
+    if (!done.detail && target) {
+      Object.assign(target, done);
       say(next ? "Pinned to Up next." : "Unpinned from Up next.", 4000, { actions:
-        undoableChange(next ? `pinning ${item.citekey} to Up next` : `unpinning ${item.citekey} from Up next`, done.undo) });
-      sortItems(); renderList(); renderDetail();
+        undoableChange(next ? `pinning ${target.citekey} to Up next` : `unpinning ${target.citekey} from Up next`, done.undo) });
+      sortItems(); renderList(); if (state.currentWork?.id === workId) renderDetail();
     }
   }
   else if (el.dataset.rereadOpen && state.currentWork) {
@@ -139,30 +142,36 @@ $("detail").addEventListener("click", async (event) => {
     untag([state.currentWork.id], el.dataset.utagDel);
   }
   else if (el.dataset.atagHide && state.currentWork) {
-    const res = await post(`/api/work/${state.currentWork.id}/tags`, { hide_auto: [el.dataset.atagHide] });
-    const item = state.items[state.selected];
+    const workId = state.currentWork.id, tag = el.dataset.atagHide;
+    const res = await post(`/api/work/${workId}/tags`, { hide_auto: [tag] });
+    const item = state.items.find((i) => i.work_id === workId);
     if (!res.detail && item) {
       item.tags = res.tags;
-      say(`Hid the tag “${el.dataset.atagHide}”.`, 4000, { actions: undoableChange(`hiding the tag “${el.dataset.atagHide}”`, res.undo) });
-      renderDetail();
+      say(`Hid the tag “${tag}”.`, 4000, { actions: undoableChange(`hiding the tag “${tag}”`, res.undo) });
+      if (state.currentWork?.id === workId) renderDetail();
     }
   }
   else if (el.dataset.atagRestore && state.currentWork) {
-    const res = await post(`/api/work/${state.currentWork.id}/tags`, { restore_auto: true });
-    const item = state.items[state.selected];
-    if (!res.detail && item) { item.tags = res.tags; 
+    const workId = state.currentWork.id;
+    const res = await post(`/api/work/${workId}/tags`, { restore_auto: true });
+    const item = state.items.find((i) => i.work_id === workId);
+    if (!res.detail && item) {
+      item.tags = res.tags;
       say("Brought back the tags you had hidden.", 4000, { actions: undoableChange("bringing back hidden tags", res.undo) });
-      renderDetail(); }
+      if (state.currentWork?.id === workId) renderDetail();
+    }
   }
   else if (el.dataset.hlPull && state.currentWork) {
+    const workId = state.currentWork.id;
     await saveNote();
-    const version = noteSaved[state.currentWork.id]?.version ?? "";
-    const res = await post(`/api/work/${state.currentWork.id}/highlights/pull`, { version });
+    const version = noteSaved[workId]?.version ?? "";
+    const res = await post(`/api/work/${workId}/highlights/pull`, { version });
     if (res.detail) { sayBad(res.detail); return; }
     say(`Put ${count(res.count, "highlight")} in ${res.note.file}.`, 7000);
-    const item = state.items[state.selected];
+    const item = state.items.find((i) => i.work_id === workId);
     if (item) item.has_note = true;
-    renderList(); renderDetail();
+    renderList();
+    if (state.currentWork?.id === workId) renderDetail();
   }
   else if (el.dataset.noteOpen) {
     await saveNote();

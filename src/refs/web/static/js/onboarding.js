@@ -296,7 +296,7 @@ function outcome(s) {
     const one = unprocessed === 1;
     const why = s.held ? `${one ? "It waits" : "They wait"} for your OK, because reading ${one ? "it" : "them"} ${service().local ? "can keep this Mac busy for hours" : `costs about $${s.held.dollars.toFixed(2)}`}.`
       : ob.read !== "all" ? "You chose not to read them now."
-      : put?.put_off ? `${put.put_off === unprocessed ? "" : `${number(put.put_off)} of them were put off. `}${sentence(put.why)}.`
+      : put?.put_off ? `${put.put_off === unprocessed ? "" : `${number(put.put_off)} of them were put off. `}${esc(sentence(put.why))}.`
       : s.reader === "identifiers" ? `${one ? "It prints" : "They print"} no DOI, arXiv or NBER number that ${APP} could match. With an API key, an AI service can read ${one ? "it" : "them"}.`
       : `${APP} could not read ${one ? "it" : "them"} this time, and folder activity (<kbd>w</kbd>) says why.`;
     html += p(`${done}${count(unprocessed, "PDF is", "PDFs are")} not identified yet.`) + dim(`${why} You find ${one ? "it" : "them"} at the end of All papers, where you can also say what ${one ? "it is" : "each one is"} yourself.`);
@@ -418,8 +418,9 @@ async function saveKey() {
 }
 
 async function finish() {
-  if (ob.key.trim() && !hasKey() && !await saveKey()) return;       // typed, but not checked yet
+  if (ob.saving) return;
   ob.saving = true; ob.error = null; draw();
+  if (ob.key.trim() && !hasKey() && !await saveKey()) { ob.saving = false; draw(); return; }       // typed, but not checked yet
   try { ob.startedPass = (await get("/api/changes")).last_pass; } catch { /* the save says so */ }
   const changes = {
     library: ob.library, other_folders: [...ob.folders, ...ob.elsewhere.keys()], exclude_paths: [...ob.exclude], no_llm: [...ob.noLlm],
@@ -459,7 +460,10 @@ async function next() {
   if (name === "reading") { await finish(); return; }
   do ob.step += 1; while (skipped(stepName()));
   if (stepName() === "zotero" && !ob.zotero.found) { await readZotero(); return; }
-  if (stepName() === "reading" && !ob.readChosen) ob.read = readDefault();
+  if (stepName() === "reading") {
+    if (!ob.readChosen) ob.read = readDefault();
+    if (service().local && !ob.local) { await findLocal(); return; }
+  }
   draw();
 }
 

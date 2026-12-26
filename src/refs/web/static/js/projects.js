@@ -6,6 +6,7 @@
 // Making and editing a project, and choosing which show: project_windows.js.
 
 import { esc, post, sayBad } from "./api.js";
+import { NOT_ANSWERING } from "./ask.js";
 import { ICONS } from "./project-icons.js";
 import { state } from "./state.js";
 
@@ -54,9 +55,16 @@ export const projectIcon = (name, size = 14) => drawLook(lookOf(name), size, nam
 export function repaintLooks() {
   for (const el of document.querySelectorAll("[data-look-of]")) {
     const { icon, color } = lookOf(el.dataset.lookOf);
-    el.classList.remove(...[...el.classList].filter((c) => c.startsWith("pc-")));
-    el.classList.add(`pc-${color}`);
-    el.querySelector(":scope > use")?.setAttribute("href", `#pi-${icon}${el.getAttribute("width") >= 20 ? "-l" : ""}`);
+    const wantClass = `pc-${color}`;
+    if (!el.classList.contains(wantClass)) {
+      for (const cls of [...el.classList]) if (cls.startsWith("pc-")) el.classList.remove(cls);
+      el.classList.add(wantClass);
+    }
+    const use = el.querySelector(":scope > use");
+    if (use) {
+      const wantHref = `#pi-${icon}${Number(el.getAttribute("width")) >= 20 ? "-l" : ""}`;
+      if (use.getAttribute("href") !== wantHref) use.setAttribute("href", wantHref);
+    }
   }
 }
 
@@ -188,7 +196,11 @@ async function saveLook(name, change) {
   }
   // One after another: only the answer to the last click counts.
   const mine = ++clicks;
-  const answer = await (line = line.then(() => post("/api/collections/look", { name, ...change })));
+  const next = line.then(() => post("/api/collections/look", { name, ...change }));
+  line = next.catch(() => {});
+  let answer;
+  try { answer = await next; }
+  catch { answer = { detail: NOT_ANSWERING }; }
   if (mine !== clicks) return;
   if (answer.detail) {
     if (c) { const tried = { ...c }; Object.assign(c, before); repaint(name, tried); }

@@ -171,7 +171,12 @@ export function selectionMenu() {
 
 // --- projects ------------------------------------------------------------------------------
 
-const collectionBibtex = (name) => get(`/api/collections/bibtex?name=${encodeURIComponent(name)}`).then((d) => d.bibtex ?? "");
+const collectionBibtex = async (name) => {
+  const response = await fetch(`/api/collections/bibtex?name=${encodeURIComponent(name)}`);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.detail) throw new Error(data.detail ?? "Could not export BibTeX.");
+  return data.bibtex ?? "";
+};
 const copyCollectionBibtex = (name, n) => copyText(collectionBibtex(name), `Copied BibTeX for ${papers(n)} in ${name}.`);
 async function keepBib({ name, bib_file }, on) {
   const answer = await post("/api/collections/live-bib", { name, on });
@@ -397,8 +402,11 @@ const POPUPS = {
     const none = !n && "it has no papers yet";
     return { label: "Export", items: [
       { label: "Copy BibTeX", off: none, run: () => copyCollectionBibtex(name, n) },
-      { label: "Save .bib file…", off: none, run: async () =>
-        saveText(await collectionBibtex(name), `${fileSafe(name)}.bib`, "application/x-bibtex", n) },
+      { label: "Save .bib file…", off: none, run: async () => {
+        const text = await collectionBibtex(name);
+        if (!text) { sayBad("Nothing to export."); return; }
+        saveText(text, `${fileSafe(name)}.bib`, "application/x-bibtex", n);
+      } },
       { label: "Save RIS file…", off: none, run: () => saveRis({ name }) },
       SEP,
       c.bib_file && !c.bib_live && { label: `Add to ${c.bib_file.split("/").pop()}`, off: none, run: () => handleWorkspaceAction("append-bib", state, modCtx) },

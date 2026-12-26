@@ -3,6 +3,7 @@
 
 import { follow } from "./adding.js";
 import { $, esc, post, say, sayBad } from "./api.js";
+import { NOT_ANSWERING } from "./ask.js";
 import { aiCost } from "./activity.js";
 import { APP } from "./brand.js";
 import { chosenProjects, dlCount, pickRow, pickTopic, takeButton, tickAll } from "./downloads.js";
@@ -71,8 +72,13 @@ export async function showFolder(token) {
       : { title: had ? "Everything here is in your library" : "No papers in this folder",
         text: had ? "" : "Nothing in it looks like a paper, a chapter or a book.", buttons: chooseButton("Choose another folder…") });
   }
-  for (const folder of new Set(shown.map((i) => i.folder))) {
-    const here = shown.filter((i) => i.folder === folder);
+  const byFolder = new Map();
+  for (const item of shown) {
+    let here = byFolder.get(item.folder);
+    if (!here) byFolder.set(item.folder, here = []);
+    here.push(item);
+  }
+  for (const [folder, here] of byFolder) {
     html += pickTopic(folder === "." ? data.name : folder, here.length,
       `<button class="link" data-pick-folder="${esc(here[0].path.slice(0, here[0].path.lastIndexOf("/")))}">Tick all</button>`, "folder")
       + here.map((i) => pickRow({ key: i.path, can: canTake(i), kind: i.kind, name: i.name, why: i.why })).join("");
@@ -83,7 +89,7 @@ export async function showFolder(token) {
   drawFolderDetail(had);
   dlCount();
   // A large folder comes in parts: the next one, while this list is still the one shown.
-  if (data.unseen) setTimeout(() => { if (token === listToken) showFolder(token); }, 50);
+  if (data.unseen) setTimeout(() => { if (token === listToken) showFolder(token); }, 200);
 }
 
 function drawFolderDetail(had) {
@@ -111,7 +117,10 @@ export async function takeFolder() {
   const paths = [...state.picked], { folder, name } = state.folderData ?? {};
   if (!paths.length) { say("Tick the PDFs to import first."); return; }
   say(`Copying ${count(paths.length, "PDF")} …`, 0);
-  const answer = await post("/api/folder-import/take", { folder, paths, queue: Boolean(state.importQueue), collections: chosenProjects(state.importInto) });
+  let answer;
+  try {
+    answer = await post("/api/folder-import/take", { folder, paths, queue: Boolean(state.importQueue), collections: chosenProjects(state.importInto) });
+  } catch { sayBad(NOT_ANSWERING); return; }
   if (answer.detail) { sayBad(answer.detail); return; }
   state.picked.clear();
   const { taken, known, refused, job } = answer, parts = [];

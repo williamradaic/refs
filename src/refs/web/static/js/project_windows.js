@@ -1,7 +1,8 @@
 // The window that makes a project, or changes one, and the window that chooses
 // which ones the sidebar shows.
 
-import { esc, get, post, say } from "./api.js";
+import { esc, get, post, say, sayBad } from "./api.js";
+import { NOT_ANSWERING } from "./ask.js";
 import { APP } from "./brand.js";
 import { keptBib } from "./cite.js";
 import { openDialog } from "./dialog.js";
@@ -212,9 +213,17 @@ export function openChooser() {
   // Shown at once; the server is told one change after another.
   let line = Promise.resolve();
   function hide(names, hidden) {
-    for (const n of names) find(n).hidden = hidden;
+    const prev = new Map(names.map((n) => [n, find(n)?.hidden]));
+    for (const n of names) if (find(n)) find(n).hidden = hidden;
     redraw();
-    line = line.then(() => hideCollections(names, hidden));
+    line = line.then(async () => {
+      await hideCollections(names, hidden);
+      if (root.open) redraw();
+    }).catch(() => {
+      for (const [n, was] of prev) if (find(n)) find(n).hidden = was;
+      if (root.open) redraw();
+      sayBad(NOT_ANSWERING);
+    });
   }
   root.addEventListener("input", (event) => {
     if (event.target.matches(".choosefind")) { typed = event.target.value.trim().toLowerCase(); redraw(); }
@@ -227,8 +236,19 @@ export function openChooser() {
   root.addEventListener("click", (event) => {
     const b = event.target.closest("button");
     if (b?.dataset.pin) {
-      const name = b.dataset.pin, on = !find(name).pinned;
-      line = line.then(() => { const done = pinCollections([name], on); redraw(); return done; });
+      const name = b.dataset.pin, entry = find(name);
+      if (!entry) return;
+      const was = entry.pinned, on = !was;
+      line = line.then(async () => {
+        const done = pinCollections([name], on);
+        redraw();
+        await done;
+        if (root.open) redraw();
+      }).catch(() => {
+        if (find(name)) find(name).pinned = was;
+        if (root.open) redraw();
+        sayBad(NOT_ANSWERING);
+      });
     }
     else if (b?.dataset.bulk === "all") hide(all().filter((c) => c.hidden).map((c) => c.name), false);
     else if (b?.dataset.bulk) hide(empty().map((c) => c.name), true);

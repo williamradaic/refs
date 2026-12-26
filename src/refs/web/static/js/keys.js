@@ -3,7 +3,8 @@
 import { act } from "./actions.js";
 import { toggleActivity } from "./activity.js";
 import { openAddPaper } from "./adding.js";
-import { $, copyBibtex, esc, post, say } from "./api.js";
+import { $, copyBibtex, esc, post, say, sayBad } from "./api.js";
+import { NOT_ANSWERING } from "./ask.js";
 import { batchAct, clearMarks, markRow, paintMarks } from "./batch.js";
 import { copyCitations, retractedNote } from "./cite.js";
 import { detailDone, focusNote, showTab } from "./detail.js";
@@ -124,8 +125,14 @@ document.addEventListener("keydown", async (event) => {
   else if (key === "Escape" && !$("watchpanel").hidden) toggleActivity(false);
   else if (key === "Escape" && state.marked.size) clearMarks();
   else if (key === "Escape" && state.query) clearSearch();
-  else if (key === "y") { if (state.marked.size) copyKeys(selectedKeys()); else act("citekey"); }
-  else if (key === "b") { if (state.marked.size) copyBibtex(selectedWorks(), retractedNote(selectedWorks())); else act("bibtex"); }
+  else if (key === "y") {
+    if (!state.marked.size) act("citekey");
+    else { const keys = selectedKeys(); if (keys.length) copyKeys(keys); }
+  }
+  else if (key === "b") {
+    if (!state.marked.size) act("bibtex");
+    else { const ids = selectedWorks(); if (ids.length) copyBibtex(ids, retractedNote(ids)); }
+  }
   else if (key === "c") {
     const ids = selectedWorks();
     if (!state.marked.size) act("cite");
@@ -146,7 +153,10 @@ document.addEventListener("keydown", async (event) => {
   else if (/^[1-4]$/.test(key) && $("detail").querySelector(".dtabs")) { revealDetails(); showTab(Number(key)); }
   else if (key === "R") {
     say("Checking the folders …", 0);
-    const result = await post("/api/scan");
+    let result;
+    try { result = await post("/api/scan"); }
+    catch { sayBad(NOT_ANSWERING); return; }
+    if (result.detail) { sayBad(result.detail); return; }
     say(`Checked ${count(result.seen, "PDF")}: ${result.changes ? count(result.changes, "change") : "nothing new"}.`);
     loadSidebar(); search();
   }

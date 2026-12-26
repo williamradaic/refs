@@ -1,6 +1,7 @@
 // The reading note: a Markdown file, saved as you type.
 
 import { $, esc, get, sayBad } from "./api.js";
+import { NOT_ANSWERING } from "./ask.js";
 import { backlinksHtml } from "./detail_extras.js";
 
 // --- reading notes --------------------------------------------------------------------
@@ -41,7 +42,7 @@ export function saveNote() {
   if (!box) return noteQueue;
   // Read the text now: by the time the save runs, the box may show another paper.
   const workId = box.dataset.work, body = box.value;
-  noteQueue = noteQueue.then(() => sendNote(workId, body)).catch(() => {});
+  noteQueue = noteQueue.then(() => sendNote(workId, body), () => sendNote(workId, body));
   return noteQueue;
 }
 
@@ -52,16 +53,26 @@ async function sendNote(workId, body) {
   if (!saved || saved.body === body || noteConflict.has(workId)) return;
   const here = () => $("note")?.dataset.work === workId;
   if (here()) noteState("Saving…");
-  const response = await fetch(`/api/work/${workId}/note`, {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Refs": "1" },
-    body: JSON.stringify({ body, version: saved.version }),
-  });
-  const data = await response.json();
+  let response, data;
+  try {
+    response = await fetch(`/api/work/${workId}/note`, {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Refs": "1" },
+      body: JSON.stringify({ body, version: saved.version }),
+    });
+    data = await response.json().catch(() => ({}));
+  } catch {
+    if (here()) noteState("Not saved");
+    sayBad(NOT_ANSWERING);
+    return;
+  }
   if (!response.ok) {
     if (response.status === 409) {
       noteConflict.add(workId);
       if (here()) noteState(`Changed in another program, so not saved. <button class="link" data-act="note-reload">Load that one, dropping mine</button>`);
-    } else sayBad(data.detail ?? "The note was not saved.");
+    } else {
+      if (here()) noteState("Not saved");
+      sayBad(data.detail ?? "The note was not saved.");
+    }
     return;
   }
   noteSaved[workId] = { version: data.note.version, body };
@@ -87,8 +98,10 @@ window.addEventListener("focus", async () => {
   if (!box || document.activeElement === box) return;
   const workId = box.dataset.work;
   if (box.value !== noteSaved[workId]?.body) return;
-  const data = await get(`/api/work/${workId}`);
-  if ($("note") !== box || box.value !== noteSaved[workId]?.body) return;
+  let data;
+  try { data = await get(`/api/work/${workId}`); }
+  catch { return; }
+  if (!data?.note || $("note") !== box || box.value !== noteSaved[workId]?.body) return;
   if (data.note.version !== noteSaved[workId].version) {
     box.value = data.note.body;
     noteSaved[workId] = { version: data.note.version, body: data.note.body };

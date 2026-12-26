@@ -7,8 +7,8 @@ export { say, sayBad };    // most files get it from here, with the rest
 
 export const $ = (id) => document.getElementById(id);
 
-export const esc = (text) => String(text ?? "").replace(/[&<>"]/g,
-  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+export const esc = (text) => String(text ?? "").replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 export const clock = (t) => new Date(t * 1000).toLocaleTimeString([], {
   hour: "2-digit", minute: "2-digit", hourCycle: "h23",

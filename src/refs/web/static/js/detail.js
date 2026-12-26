@@ -20,7 +20,10 @@ export function renderDetail() { return (detailDone = drawDetail()); }
 // The detail pane's open tab (1 overview, 2 note, 3 highlights, 4 record),
 // kept from paper to paper and across reloads.
 
-export let detailTab = Number(localStorage.getItem("refs-detail-tab")) || 1;
+export let detailTab = (() => {
+  try { return Number(localStorage.getItem("refs-detail-tab")) || 1; }
+  catch { return 1; }
+})();
 export function showTab(n) {
   const panes = $("detail").querySelectorAll(".dpanel");
   if (![...panes].some((p) => Number(p.dataset.panel) === n)) return false;
@@ -83,7 +86,7 @@ async function drawDetail() {
   const status = item.status ?? "not identified";
   let whyNot = null;                        // why nothing could tell what this PDF is
   if (!item.status && item.locations[0]) {
-    whyNot = (await get(`/api/unidentified?path=${encodeURIComponent(item.locations[0].path)}`).catch(() => null))?.why;
+    whyNot = (await get(`/api/unidentified?path=${encodeURIComponent(item.locations[0].path)}`, controller.signal).catch(() => null))?.why;
     if (token !== state.detailToken) return;
   }
 

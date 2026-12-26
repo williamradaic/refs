@@ -57,7 +57,7 @@ export const COLUMNS = {
   // with parts, the part.
   in:      { label: "In", name: "projects", width: 164, cls: "in",
              sort: (i) => (partOf(i) ?? i.collections?.[0] ?? last).toLowerCase(),
-             cell: (i) => `<span class="in">${hasParts() ? esc(partOf(i) ?? "") : inCell(others(i))}</span>` },
+             cell: (i, ctx) => `<span class="in">${(ctx?.parts ?? hasParts()) ? esc(partOf(i) ?? "") : inCell(others(i))}</span>` },
   venue:   { label: "Publication", width: 168, cls: "ve",
              sort: (i) => (i.venue_label ?? last).toLowerCase(), text: (i) => i.venue_label ?? "" },
   read_at: { label: "Read",    name: "last read", width: 72, cls: "da", align: "right",
@@ -79,8 +79,16 @@ export function partOf(item) {
   const name = state.collection && (item.collections ?? []).find((n) => n.startsWith(state.collection + "/"));
   return name ? state.collectionInfo?.[name]?.label ?? name.slice(state.collection.length + 1) : null;
 }
-export const hasParts = () => Boolean(state.collection)
-  && Object.keys(state.collectionInfo ?? {}).some((n) => n.startsWith(state.collection + "/"));
+let partsCollection = null, partsInfo = null, partsResult = false;
+export function hasParts() {
+  if (!state.collection) return false;
+  if (partsCollection === state.collection && partsInfo === state.collectionInfo) return partsResult;
+  partsCollection = state.collection;
+  partsInfo = state.collectionInfo;
+  const prefix = state.collection + "/";
+  partsResult = Object.keys(partsInfo ?? {}).some((n) => n.startsWith(prefix));
+  return partsResult;
+}
 // Its collections, without the one being shown (the heading says that one), and without a
 // collection when one of its parts is there too.
 const others = (item) => (item.collections ?? []).filter((n) => n !== state.collection

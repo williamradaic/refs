@@ -57,7 +57,9 @@ export function openSaved(id) {
 // Before going to another part of the library: what you typed stays, and narrows it, but
 // a saved search was a place of its own, so its words do not come along.
 export function leaveSaved() {
-  if (!savedNow()) return;
+  const wasSaved = Boolean(savedNow());
+  state.savedId = null;
+  if (!wasSaved) return;
   state.query = $("q").value = "";
 }
 

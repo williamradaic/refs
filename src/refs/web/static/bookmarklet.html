@@ -161,17 +161,26 @@
           catch (e2) { return false; }
         }
       }
-      window.addEventListener("message", function hear(e) {
+      function stopListening() {
+        window.removeEventListener("message", hear);
+      }
+      function hear(e) {
         if (e.origin !== refs || !e.data || e.data.type !== "refs-ready") return;
         ready = true;
         if (pendingPayload && !sent) {
           sent = true;
           postWin(pendingPayload.msg, pendingPayload.transfer);
-          window.removeEventListener("message", hear);
+          stopListening();
         } else if (!sent) {
           postWin({ type: "refs-pending" });
+        } else {
+          stopListening();
         }
-      });
+      }
+      if (win) {
+        window.addEventListener("message", hear);
+        setTimeout(stopListening, 120000);
+      }
 
       function isPdfBytes(buf) {
         if (!buf || buf.byteLength < 8) return false;
@@ -248,8 +257,8 @@
           fileInp.files = dt.files;
           form.appendChild(fileInp);
           (d.body || d.documentElement).appendChild(form);
-          form.submit();
-          setTimeout(function () { if (form.parentNode) form.parentNode.removeChild(form); }, 2000);
+          try { form.submit(); }
+          finally { if (form.parentNode) form.parentNode.removeChild(form); }
           return true;
         } catch (e) { return false; }
       }
@@ -258,7 +267,9 @@
         var tries = 0;
         var iv = setInterval(function () {
           if (++tries > 90) { clearInterval(iv); hideToast(2000); return; }
-          fetch(refs + "/api/capture-status/" + encodeURIComponent(cid) + "?token=" + encodeURIComponent(token))
+          fetch(refs + "/api/capture-status/" + encodeURIComponent(cid), {
+            headers: { "X-Refs-Token": token }
+          })
             .then(function (r) { return r.json(); })
             .then(function (s) {
               if (!s.found) return;
@@ -305,6 +316,7 @@
         }).then(function (result) {
           clearTimeout(asked);
           sent = true;
+          stopListening();
           postWin({ type: "refs-uploaded", cid: cid, result: result, meta: meta });
           if (!win || toastEl) {
             if (result.message) { toast(result.message, "ok"); hideToast(4000); }
@@ -316,6 +328,7 @@
           /* The window may have answered meanwhile (immune to connect-src CSP). */
           if (ready && win) {
             sent = true;
+            stopListening();
             postWin(msg, [pdfBuf]);
           } else {
             pendingPayload = { msg: msg, transfer: [pdfBuf] };
@@ -323,6 +336,7 @@
             setTimeout(function () {
               if (sent) return;
               sent = true;
+              stopListening();
               if (!submitFormFallback(pdfBuf) && !win) {
                 toast("This site does not let the PDF go to " + name + ". Download it, and drop it on the " + name + " window.", "bad");
                 hideToast(6000);
@@ -339,17 +353,21 @@
           return windowReady().then(function (answered) {
             /* Channel 1: hand it to the refs window, which saves it. The page itself then never contacts
                refs, so Chrome has no reason to ask about local network access. */
-            if (answered && postWin(msg, [pdfBuf])) { sent = true; return; }
+            if (answered && postWin(msg, [pdfBuf])) { sent = true; stopListening(); return; }
             return upload(pdfBuf, msg);
           });
         }
         /* No PDF fetched (e.g. paywalled landing page): hand metadata to capture window. */
         var msg = { type: "refs-capture", cid: cid, token: token, url: loc, meta: meta, pdf: null };
         if (!win) {
+          stopListening();
           toast("There is no PDF to take from this page. Open the PDF itself, then click the button again.", "bad");
           hideToast(8000);
-        } else if (ready) { sent = true; postWin(msg); }
-        else pendingPayload = { msg: msg, transfer: [] };
+        } else if (ready) { sent = true; stopListening(); postWin(msg); }
+        else {
+          pendingPayload = { msg: msg, transfer: [] };
+          setTimeout(function () { if (!sent) stopListening(); }, 20000);
+        }
       });
     }
 

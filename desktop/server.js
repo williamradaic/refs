@@ -11,9 +11,14 @@ const HOME = `http://refs.localhost:${PORT}/`;
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
+function portOf(home) {
+  const url = new URL(home);
+  return url.port || (url.protocol === "https:" ? "443" : "80");
+}
+
 // Who answers at this address: "refs", "other" (some other program), or null (nobody).
 function whoAnswers(home) {
-  const { port } = new URL(home);
+  const port = portOf(home);
   return new Promise((done) => {
     const ask = http.get({ host: "127.0.0.1", port, path: "/api/changes", headers: { Host: "localhost" }, timeout: 2000 }, (answer) => {
       let text = "";
@@ -41,36 +46,51 @@ function command({ packaged, env = process.env, home = os.homedir(), exists = fs
 
 // Resolves to { home, stop } once refs answers. `stop` ends only a server started here:
 // one that was already running (the login service) is left as it was.
-async function start({ packaged, home = HOME, log = () => {}, patience = 60000 } = {}) {
+async function start({ packaged, home = HOME, log = () => {}, patience = 60000, onSpawn = () => {} } = {}) {
+  const port = portOf(home);
   const there = await whoAnswers(home);
   if (there === "refs") return { home, own: false, stop: async () => {} };
-  if (there === "other") throw new Error(`Another program is using port ${new URL(home).port}. Quit it, then open the app again.`);
+  if (there === "other") throw new Error(`Another program is using port ${port}. Quit it, then open the app again.`);
 
   const run = command({ packaged });
   if (!run) throw new Error("The refs command was not found. Install refs first, then open the app again.");
-  const child = spawn(run.file, [...run.args, "serve", "--port", new URL(home).port], { cwd: run.cwd, stdio: ["ignore", "pipe", "pipe"] });
-  let ended = null, said = "";
+  const posix = process.platform !== "win32";
+  const child = spawn(run.file, [...run.args, "serve", "--port", port], {
+    cwd: run.cwd,
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: posix,
+  });
+  let ended = null, said = "", cancelled = false, stopping = null;
   const hear = (data) => { said = (said + data).slice(-2000); log(String(data)); };
   child.stdout.on("data", hear);
   child.stderr.on("data", hear);
   child.on("error", (error) => { ended ??= error.message; });
   child.on("exit", (code, signal) => { ended ??= `it ended with ${signal ?? `code ${code}`}`; });
 
-  const stop = async () => {
-    if (ended !== null) return;
-    child.kill("SIGTERM");
-    for (let n = 0; n < 50 && ended === null; n++) await wait(100);
-    if (ended === null) child.kill("SIGKILL");
+  const signalChild = (sig) => {
+    if (posix && child.pid) {
+      try { process.kill(-child.pid, sig); return; } catch {}
+    }
+    try { child.kill(sig); } catch {}
   };
 
+  const stop = () => (stopping ??= (async () => {
+    cancelled = true;
+    if (ended !== null) return;
+    signalChild("SIGTERM");
+    for (let n = 0; n < 50 && ended === null; n++) await wait(100);
+    if (ended === null) signalChild("SIGKILL");
+  })());
+  onSpawn(stop);
+
   const until = Date.now() + patience;
-  while (Date.now() < until && ended === null) {
+  while (Date.now() < until && ended === null && !cancelled) {
     if (await whoAnswers(home) === "refs") return { home, own: true, stop };
     await wait(150);
   }
-  const why = ended ?? "it did not answer in time";
+  const why = ended ?? (cancelled ? "stopped during startup" : "it did not answer in time");
   await stop();
   throw new Error(`refs could not start: ${why}.\n\n${said.trim()}`.trim());
 }
 
-module.exports = { HOME, command, start, whoAnswers };
+module.exports = { HOME, command, portOf, start, whoAnswers };

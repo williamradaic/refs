@@ -13,6 +13,7 @@ import { openImport } from "./importer.js";
 import { say } from "./messages.js";
 import { meant, search } from "./list.js";
 import { clearSearch, searchFor } from "./searchbar.js";
+import { markSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { sentence } from "./words.js";
 
@@ -83,7 +84,8 @@ $("list").addEventListener("click", (event) => {
   else if (what === "better") searchFor(state.better.query);
   else if (what === "whole") { state.collectionFilter = "all"; search(); }
   else if (what === "everywhere") {
-    Object.assign(state, { collection: null, context: null, tag: null, view: "all" });
+    Object.assign(state, { collection: null, collectionFilter: "all", context: null, tag: null, view: "all" });
+    markSidebar();
     search(null, "auto");
   } else if (what === "pick") {
     const name = state.collection;

@@ -1,7 +1,7 @@
 // refs in a window of its own (Electron). The page is the one `refs serve` gives a
 // browser; this file only starts the server, opens windows and sends links where they belong.
 
-const { app, BrowserWindow, Menu, dialog, nativeTheme, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, nativeTheme, screen, session, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const { placeOf } = require("./links.js");
@@ -27,14 +27,26 @@ const MAC_BAR = `
 
 let win = null;                          // the main window
 let running = null;                      // what server.start gave
+let starting = null;                     // in-flight server.start promise
+let stopSpawned = null;                  // stop handle exposed immediately on spawn
 let quitting = false;
 
 const boundsFile = () => path.join(app.getPath("userData"), "window.json");
 
+function boundsVisible(b, displays) {
+  return displays.some(({ workArea: a }) =>
+    b.x + b.width > a.x + 50 && b.x < a.x + a.width - 50 &&
+    b.y + b.height > a.y + 50 && b.y < a.y + a.height - 50);
+}
+
 function savedBounds() {
   try {
     const { width, height, x, y } = JSON.parse(fs.readFileSync(boundsFile(), "utf8"));
-    if ([width, height, x, y].every(Number.isFinite)) return { width, height, x, y };
+    if ([width, height, x, y].every(Number.isFinite) && width > 0 && height > 0) {
+      const bounds = { width, height, x, y };
+      if (boundsVisible(bounds, screen.getAllDisplays())) return bounds;
+      return { width, height };
+    }
   } catch { /* the first time, or a damaged file */ }
   return { width: 1440, height: 900 };
 }
@@ -61,9 +73,34 @@ function sendLinksOut(contents) {
     if (follow(url) === "stay") contents.loadURL(url);
     return { action: "deny" };
   });
-  contents.on("will-navigate", (event) => {
-    if (placeOf(event.url, HOME) !== "stay") { event.preventDefault(); follow(event.url); }
-  });
+  const intercept = (event, url) => {
+    const target = url || event.url;
+    if (placeOf(target, HOME) !== "stay") { event.preventDefault(); follow(target); }
+  };
+  contents.on("will-navigate", intercept);
+  contents.on("will-redirect", intercept);
+}
+
+function ensureServer() {
+  if (running) return Promise.resolve(running);
+  if (!starting) {
+    starting = server.start({
+      packaged: app.isPackaged,
+      home: HOME,
+      log: (text) => process.stdout.write(text),
+      onSpawn: (stop) => {
+        stopSpawned = stop;
+        if (quitting) stop();
+      },
+    }).then((found) => {
+      running = found;
+      if (!found.own) stopSpawned = null;
+      return found;
+    }).finally(() => {
+      starting = null;
+    });
+  }
+  return starting;
 }
 
 async function openMain() {
@@ -76,31 +113,33 @@ async function openMain() {
   const contents = shown.webContents;
   sendLinksOut(contents);
   if (MAC) {
+    const setFull = () => {
+      if (shown.isDestroyed()) return;
+      contents.executeJavaScript(`document.documentElement.toggleAttribute("data-fullscreen", ${shown.isFullScreen()})`).catch(() => {});
+    };
     const bar = () => {
-      contents.insertCSS(MAC_BAR);
-      contents.executeJavaScript(`document.documentElement.toggleAttribute("data-fullscreen", ${shown.isFullScreen()})`);
+      if (shown.isDestroyed()) return;
+      contents.insertCSS(MAC_BAR).catch(() => {});
+      setFull();
     };
     contents.on("dom-ready", bar);
-    for (const change of ["enter-full-screen", "leave-full-screen"]) {
-      shown.on(change, () => contents.executeJavaScript(
-        `document.documentElement.toggleAttribute("data-fullscreen", ${shown.isFullScreen()})`));
-    }
+    for (const change of ["enter-full-screen", "leave-full-screen"]) shown.on(change, setFull);
   }
   shown.on("close", () => {
     try { fs.writeFileSync(boundsFile(), JSON.stringify(shown.getNormalBounds())); } catch { /* only a convenience */ }
   });
   shown.on("closed", () => { if (win === shown) win = null; });
 
-  if (!running) await shown.loadFile("starting.html");
+  if (!running) await shown.loadFile("starting.html").catch(() => {});
   try {
-    running ??= await server.start({ packaged: app.isPackaged, home: HOME, log: (text) => process.stdout.write(text) });
+    await ensureServer();
   } catch (error) {
     if (quitting) return;
     dialog.showErrorBox(`${app.name} could not start`, error.message);
     app.quit();
     return;
   }
-  if (quitting) { await running.stop(); return; }
+  if (quitting) { if (running?.own) await running.stop(); return; }
   if (!shown.isDestroyed()) await shown.loadURL(HOME).catch(() => {});
 }
 
@@ -140,8 +179,12 @@ else {
   app.on("before-quit", (event) => {
     if (quitting) return;
     quitting = true;
-    if (!running?.own) return;
+    const stop = running?.own ? running.stop : stopSpawned;
+    if (!stop && !starting) return;
     event.preventDefault();
-    running.stop().finally(() => app.quit());
+    const done = stop
+      ? stop()
+      : starting.then((found) => (found?.own ? found.stop() : null), () => stopSpawned?.());
+    done.finally(() => app.quit());
   });
 }

@@ -104,7 +104,7 @@ export function openAddPaper({ thing = "", collections = null, queue = false } =
 
 // A title or an ISBN can mean several works: the registries' matches, and you pick.
 function pickMatch(words, options) {
-  let answer = null;
+  let answer = null, seq = 0;
   const it = openForm({
     title: "Which one?", width: 560, className: "identify",
     body: `<div class="inline"><input class="field" name="words" value="${esc(words)}" autocomplete="off" spellcheck="false" aria-label="Title or ISBN">
@@ -121,10 +121,11 @@ function pickMatch(words, options) {
     },
   });
   async function look(typed) {
+    const mine = ++seq;
     words = typed; answer = null;
     it.find(".found").innerHTML = BUSY;
     const found = await findMatches({ words: typed });
-    if (words !== typed || !it.el.isConnected) return;
+    if (mine !== seq || !it.el.isConnected) return;
     answer = found;
     it.find(".found").innerHTML = matchesNote(found) + (found.matches?.length ? matchesHtml(found.matches) : "");
   }

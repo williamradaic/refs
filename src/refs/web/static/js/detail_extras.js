@@ -141,12 +141,13 @@ export function openReadingLog(work, item) {
 
 // A window that finds another paper of the library: `pick(work_id, hit)` gets the chosen one.
 function findPaper({ title, about, skipId, pick }) {
+  let found = [], at = 0, timer = null, searchSeq = 0, abort = null;
   const el = openDialog({ title, width: 520, body: `<p class="dim">${about}</p>
       <input class="field" placeholder="Search for the paper" aria-label="Search for the paper" autocomplete="off" spellcheck="false" autofocus>
       <div class="hits" role="listbox"></div>`,
-    foot: `<span class="space"></span><button class="btn" data-close="">Cancel</button>` });
+    foot: `<span class="space"></span><button class="btn" data-close="">Cancel</button>`,
+    onClose: () => { clearTimeout(timer); abort?.abort(); } });
   const input = el.querySelector("input"), hits = el.querySelector(".hits");
-  let found = [], at = 0, timer = null;
   const draw = () => {
     hits.innerHTML = found.map((h, n) => `<button class="hit" role="option" aria-selected="${n === at}" data-n="${n}"><span>${esc(h.title || h.citekey)}</span>
       <span class="dim">${esc([h.authors?.[0], h.year].filter(Boolean).join(" "))}</span></button>`).join("")
@@ -155,9 +156,17 @@ function findPaper({ title, about, skipId, pick }) {
   const choose = (n) => { if (found[n]) { el.close("picked"); pick(found[n].work_id, found[n]); } };
   input.addEventListener("input", () => {
     clearTimeout(timer);
+    const seq = ++searchSeq;
     timer = setTimeout(async () => {
+      abort?.abort();
       const q = input.value.trim();
-      const data = q ? await get(`/api/search?q=${encodeURIComponent(q)}&view=all&ask=off`) : {};
+      if (!q) { found = []; at = 0; draw(); return; }
+      const controller = new AbortController();
+      abort = controller;
+      let data;
+      try { data = await get(`/api/search?q=${encodeURIComponent(q)}&view=all&ask=off`, controller.signal); }
+      catch { return; }
+      if (seq !== searchSeq || !el.open) return;
       found = (data.items ?? []).filter((i) => i.work_id && i.work_id !== skipId).slice(0, 8);
       at = 0;
       draw();
@@ -187,9 +196,11 @@ export function openMergePicker(work, merge) {
     about: `Its files, projects, tags and reading log move to ${esc(work.citekey)}, and its citekey keeps working.`, pick: merge });
 }
 
-export async function saveQueueNote(workId, note) {
+export async function saveQueueNote(workId, note, what = null) {
   const res = await post(`/api/work/${workId}/queue`, { on: null, note });
   if (res.detail) { sayBad(res.detail); return null; }
-  say(note.trim() ? "Saved why it is queued." : "Cleared why it is queued.");
+  say(note.trim() ? "Saved why it is queued." : "Cleared why it is queued.", 4000, {
+    actions: undoableChange(what ?? "changing why it is on the queue", res.undo),
+  });
   return res;
 }

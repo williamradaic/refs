@@ -37,7 +37,11 @@ function fill(el, text, tone, actions) {
     button.className = "btn";
     button.textContent = label;
     if (key) { const k = document.createElement("kbd"); k.textContent = key; button.append(k); }
-    button.addEventListener("click", () => { fill(el, "", "", []); run?.(); });
+    button.addEventListener("click", () => {
+      if (el.id === "notice") last = "";
+      fill(el, "", "", []);
+      run?.();
+    });
     el.append(button);
   }
 }

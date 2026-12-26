@@ -47,10 +47,12 @@
     let started = false, closing = null, pending = false;
     let heard = false;
     let stage = "Adding", saved = false;
-    let proxy = "";
+    let proxy = "", expectedToken = "";
     const ready = fetch("/api/bookmarklet").then((r) => r.json())
-      .then((data) => { proxy = data.proxy ?? ""; }).catch(() => {});
+      .then((data) => { proxy = data.proxy ?? ""; expectedToken = data.token ?? ""; }).catch(() => {});
 
+    const isHttp = (url) => /^https?:/i.test(String(url ?? ""));
+    const JOB_ID = /^[a-zA-Z0-9_-]+$/;
     const viaProxy = (url) => proxy + (/qurl=$/i.test(proxy) ? encodeURIComponent(url) : url);
     const proxied = (url) => {
       try {
@@ -60,6 +62,7 @@
     };
 
     function throughLibrary(url) {
+      if (!isHttp(url) || !isHttp(proxy)) return;
       try { window.opener.location.href = viaProxy(url); }
       catch { window.open(viaProxy(url), "_blank"); }
     }
@@ -90,7 +93,11 @@
       syncPrefs();
     });
     fetch("/api/collections").then((r) => r.json()).then((data) => {
-      $("colls").innerHTML = (data.collections ?? []).map((c) => `<option value="#${c.name}">`).join("");
+      $("colls").replaceChildren(...(data.collections ?? []).map((c) => {
+        const opt = document.createElement("option");
+        opt.value = `#${c.name}`;
+        return opt;
+      }));
     }).catch(() => {});
 
     // `kind`: ok, bad, ask (it waits for you), or none while it works.
@@ -109,23 +116,33 @@
 
     async function follow(begun) {
       if (begun.data.message) { show(begun.data.message, "ok"); closeSoon(3500); return; }
-      if (!begun.data.job) { show(begun.data.detail ?? `${APP} could not start.`, "bad"); return; }
+      const jobId = begun.data.job;
+      if (!jobId || !JOB_ID.test(String(jobId))) { show(begun.data.detail ?? `${APP} could not start.`, "bad"); return; }
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, 900));
-        let job;
-        try { job = await (await fetch(`/api/job/${begun.data.job}`)).json(); }
-        catch { show(`${APP} stopped answering. If the PDF was saved, it is in the library folder.`, "bad"); return; }
+        let response, job;
+        try {
+          response = await fetch(`/api/job/${encodeURIComponent(jobId)}`);
+          job = await response.json().catch(() => ({}));
+        } catch {
+          show(`${APP} stopped answering. If the PDF was saved, it is in the library folder.`, "bad");
+          return;
+        }
+        if (!response.ok) {
+          show(job.detail || job.message || "That did not work.", "bad");
+          return;
+        }
         if (job.state === "running") {
           show(`${stage} … ${job.seconds} s${saved ? "\nYou can close this window: the rest goes on without it." : ""}`);
           continue;
         }
-        const failed = job.state === "failed", { work } = job;
-        const noPdf = work ? !work.has_pdf : /without a PDF/i.test(job.message ?? "");
-        const said = !work ? job.message || (failed ? "That did not work." : "Added.")
+        const failed = job.state !== "done", { work } = job;
+        const noPdf = !failed && (work ? !work.has_pdf : /without a PDF/i.test(job.message ?? ""));
+        const said = !work ? job.message || job.detail || (failed ? "That did not work." : "Added.")
           : noPdf ? `Added ${work.label}, without a PDF: no open copy was found.`
           : `Added ${work.label}.${work.review ? ` Check its details: ${APP} is not sure of them.` : ""}`;
         show(said + (noPdf ? `\n\nOpen the PDF in your browser and click + ${APP} there, and it joins this paper.` : ""), failed ? "bad" : "ok");
-        if (noPdf && proxy && !proxied(pageUrl)) {
+        if (noPdf && proxy && isHttp(pageUrl) && !proxied(pageUrl)) {
           $("lib").hidden = false;
           $("lib").onclick = () => throughLibrary(pageUrl);
         }
@@ -143,14 +160,28 @@
 
     // Called when Channel 2 (direct upload) or Channel 3 (form POST) already delivered the PDF to refs.
     async function fromUploaded(result, meta = {}) {
-      if (started) return;
+      if (started || !result) return;
       started = heard = true;
       $("go").hidden = true;
       $("title").textContent = result.title || meta.title || `Adding to ${APP}`;
       saved = true;
       stage = `The PDF is in your library${result.bytes ? ` (${mb(result.bytes)})` : ""}. Working out what it is`;
       show(stage + " …");
-      await follow({ ok: true, status: 200, data: result });
+      try {
+        await follow({ ok: true, status: 200, data: result });
+      } catch {
+        show(`${APP} stopped answering. If the PDF was saved, it is in the library folder.`, "bad");
+      }
+    }
+
+    async function verifyUploaded(uploadCid, meta = {}) {
+      if (started || !uploadCid) return;
+      try {
+        const response = await fetch(`/api/capture-status/${encodeURIComponent(uploadCid)}`);
+        if (!response.ok) return;
+        const s = await response.json().catch(() => ({}));
+        if (s.found) await fromUploaded(s, meta);
+      } catch {}
     }
 
     async function fromBookmarklet(message) {
@@ -163,7 +194,8 @@
       await ready;
       const url = message.url ?? pageUrl;
 
-      if (!pdf && meta.pdf_problem === "paywall" && proxy && !proxied(url)) {
+      if (!pdf && meta.pdf_problem === "paywall" && proxy && isHttp(url) && !proxied(url)
+          && expectedToken && message.token === expectedToken) {
         throughLibrary(url);
         offerEnter(`This page wants you to sign in, so it is opening through your library. Sign in there if it asks, then click + ${APP} again.` +
                    "\n\nOr add the paper now, without its PDF.", meta);
@@ -172,50 +204,55 @@
         return;
       }
 
-      if (pdf) {
-        saved = true;
-        stage = `The PDF is in your library (${mb(pdf.byteLength)}). Working out what it is`;
-        show(stage + " …");
-        const q = new URLSearchParams({
-          cid: message.cid || cid || "",
-          url,
-          doi: meta.doi || "",
-          title: (meta.title || "").slice(0, 160),
-          queue: $("queue").checked ? "true" : "false",
-          to: into().join(","),
-        });
-        const response = await fetch(`/api/capture-raw?${q}`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/pdf",
-            "X-Refs": "1",
-            "X-Refs-Token": message.token ?? "",
-          },
-          body: pdf,
-        });
-        const data = await response.json().catch(() => ({}));
-        if (response.status === 403) {
-          started = false;
-          offerEnter(`${data.detail}\n\nYou can still add it by its address.`, meta);
+      try {
+        if (pdf) {
+          saved = true;
+          stage = `The PDF is in your library (${mb(pdf.byteLength)}). Working out what it is`;
+          show(stage + " …");
+          const q = new URLSearchParams({
+            cid: message.cid || cid || "",
+            url,
+            doi: meta.doi || "",
+            title: (meta.title || "").slice(0, 160),
+            queue: $("queue").checked ? "true" : "false",
+            to: into().join(","),
+          });
+          const response = await fetch(`/api/capture-raw?${q}`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/pdf",
+              "X-Refs": "1",
+              "X-Refs-Token": message.token ?? "",
+            },
+            body: pdf,
+          });
+          const data = await response.json().catch(() => ({}));
+          if (response.status === 403) {
+            started = false;
+            offerEnter(`${data.detail}\n\nYou can still add it by its address.`, meta);
+            return;
+          }
+          await follow({ ok: response.ok, status: response.status, data });
           return;
         }
-        await follow({ ok: response.ok, status: response.status, data });
-        return;
-      }
 
-      stage = meta.pdf_url ? "The PDF is on another site or needs a sign-in. Trying its link, then an open copy"
-        : "No PDF on this page. Looking for an open copy";
-      show(stage + " …");
-      const begun = await postJson("/api/capture", {
-        token: message.token ?? "", url, meta, queue: $("queue").checked,
-        collections: into(), pdf: null, cid: message.cid || cid || null,
-      });
-      if (begun.status === 403) {
+        stage = meta.pdf_url ? "The PDF is on another site or needs a sign-in. Trying its link, then an open copy"
+          : "No PDF on this page. Looking for an open copy";
+        show(stage + " …");
+        const begun = await postJson("/api/capture", {
+          token: message.token ?? "", url, meta, queue: $("queue").checked,
+          collections: into(), pdf: null, cid: message.cid || cid || null,
+        });
+        if (begun.status === 403) {
+          started = false;
+          offerEnter(`${begun.data.detail}\n\nYou can still add it by its address.`, meta);
+          return;
+        }
+        await follow(begun);
+      } catch {
         started = false;
-        offerEnter(`${begun.data.detail}\n\nYou can still add it by its address.`, meta);
-        return;
+        show(`${APP} stopped answering. Try again in a moment.`, "bad");
       }
-      await follow(begun);
     }
 
     function offerEnter(text, meta = {}) {
@@ -227,8 +264,13 @@
         started = true;
         $("go").hidden = true;
         show("Adding …");
-        await follow(await postJson("/api/add", { thing: pageUrl, queue: $("queue").checked, collections: into(),
-          doi: meta.doi || params.get("doi") || null, pdf_url: meta.pdf_url || null }));
+        try {
+          await follow(await postJson("/api/add", { thing: pageUrl, queue: $("queue").checked, collections: into(),
+            doi: meta.doi || params.get("doi") || null, pdf_url: meta.pdf_url || null }));
+        } catch {
+          started = false;
+          offerEnter(`${APP} stopped answering. Try again in a moment.`, meta);
+        }
       };
     }
     document.addEventListener("keydown", (event) => {
@@ -246,12 +288,12 @@
     }, 4000);
 
     window.addEventListener("message", (event) => {
-      if (window.opener && event.source !== window.opener) return;
+      if (!window.opener || event.source !== window.opener) return;
       if (event.data?.type === "refs-pending" && !started && !pending) {
         pending = true;
         show("Getting the PDF from the browser tab …");
       }
-      if (event.data?.type === "refs-uploaded") fromUploaded(event.data.result, event.data.meta);
+      if (event.data?.type === "refs-uploaded") verifyUploaded(event.data.cid || cid, event.data.meta);
       if (event.data?.type === "refs-capture") fromBookmarklet(event.data);
     });
 

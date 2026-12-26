@@ -34,11 +34,14 @@ export function decodeHash(hash = location.hash) {
   };
 }
 
-let lastHash = "";
+let lastHash = typeof location !== "undefined" ? location.hash : "";
+if (typeof window !== "undefined") {
+  window.addEventListener("hashchange", () => { lastHash = location.hash; });
+}
 
 export function pushHash(state, selectedId = null, replace = false) {
   const next = encodeHash(state, selectedId);
-  if (next === lastHash || next === location.hash) return;
+  if (next === location.hash) { lastHash = next; return; }
   lastHash = next;
   const url = next || location.pathname + location.search;
   try {
