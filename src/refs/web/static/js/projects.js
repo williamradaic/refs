@@ -18,7 +18,7 @@ const COLORS = HUES.flatMap((hue) => SHADES.map((shade) =>
 const MANY = 4;            // more icons than this after the first name become "+2"
 
 
-export const projectInfo = (name) => state.collectionInfo?.[name] ?? {};
+const projectInfo = (name) => state.collectionInfo?.[name] ?? {};
 const topOf = (name) => name.split("/")[0];
 const parentOf = (name) => name.slice(0, Math.max(0, name.lastIndexOf("/")));      // "" for a project
 // A name nothing knows gets the gray cap. Before the sidebar has loaded nothing

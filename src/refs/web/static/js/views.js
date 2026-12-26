@@ -133,7 +133,7 @@ async function reviewClick(event) {
   else if (el.dataset.triAccept) await triageAcceptTicked();
   else if (el.dataset.triRenameAll) await triageRename(triageRows().filter((r) => r.tkind === "rename"));
   else if (el.dataset.triSkip) triageSkip();
-  else if (el.dataset.dl) { takeDownloads(el.dataset.dl); return; }
+  else if (el.dataset.dl) { takeDownloads(); return; }
   else if (el.dataset.inbox) { takeInbox(); return; }
   else if (el.dataset.folderOther) { state.folderOther = !state.folderOther; search(); return; }
   else if (el.dataset.folderDo) { el.dataset.folderDo === "take" ? takeFolder() : chooseImportFolder(); return; }

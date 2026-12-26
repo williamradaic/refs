@@ -6,7 +6,6 @@ import { $, esc, get, say, sayBad } from "./api.js";
 import { APP } from "./brand.js";
 import { dayShort } from "./columns.js";
 import { screen } from "./empty.js";
-import { openFolderPicker } from "./pickers.js";
 import { trashFromDownloads } from "./questions.js";
 import { barHtml, listToken, search } from "./list.js";
 import { loadSidebar } from "./sidebar.js";
@@ -71,7 +70,7 @@ export async function showDownloads(token) {
   const shown = state.dlOthers ? [...papers, ...others] : papers, can = shown.filter((i) => takeable.has(i.name)).length;
   let html = `<div class="listtop">${barHtml("<h1>Downloads</h1>", papers.length === 1 ? "1 paper" : `${papers.length} papers`,
     (others.length ? `<button class="btn" data-dl-others="1">${state.dlOthers ? "Hide" : "Show"} ${others.length} other PDF${others.length === 1 ? "" : "s"}</button>` : "")
-    + tickAll(can) + takeButton(`data-dl="dump"`))}</div>`;
+    + tickAll(can) + takeButton(`data-dl="take"`))}</div>`;
   html += blockedHtml(data.blocked ? [data.blocked] : [], data.program, { retry: false });
   if (papers.length) html += pickTopic("Papers", papers.length) + papers.map((i) => line(i)).join("");
   else if (!data.blocked) html += screen({ title: "No new papers in Downloads", text: "Papers you download show up here, ready to take in." });
@@ -89,7 +88,7 @@ function drawDownloadsDetail() {
   $("detail").innerHTML = `<div class="takein"><h1>Take in from Downloads</h1>
     <p>PDFs saved in ${esc(data.where)}, newest first. Tick the ones to bring into ${APP}. Each is then read like any new paper (${aiCost()} a PDF).</p>
     <section><h2 class="heading">Into</h2>
-      <dl class="facts"><dt>Folder</dt><dd>${esc(data.dump)} <button class="link" data-dl="folder">Another…</button></dd></dl>
+      <dl class="facts"><dt>Folder</dt><dd>${esc(data.dump)}</dd></dl>
       <input class="field" name="dlinto" aria-label="Projects to put them in" value="${esc(state.dlInto ?? "")}"
         placeholder="Projects: #bets #thesis" spellcheck="false" autocomplete="off"></section>
     <section><h2 class="heading">How</h2>
@@ -120,25 +119,14 @@ export function dlCount() {
   if (tick) { tick.dataset.pick = n < all ? "all" : "none"; tick.textContent = n < all ? "Tick all" : "Untick all"; }
 }
 
-export async function takeDownloads(where) {
+export async function takeDownloads() {
   const names = [...state.picked];
   if (!names.length) { say("Tick the PDFs to take in first."); return; }
-  if (where === "folder") {
-    const copy = state.dlMode === "copy";
-    openFolderPicker({ title: `${copy ? "Copy" : "Move"} ${names.length === 1 ? "this PDF" : `${names.length} PDFs`} to folder`,
-      ok: copy ? "Copy" : "Move", hint: copy ? "Downloads keeps its own copy." : `${APP} then reads each one like any new paper.`,
-      onPick: ({ folder, create }) => { sendDownloads(names, folder, create); } });
-    return;
-  }
-  sendDownloads(names, null, false);
-}
-
-async function sendDownloads(names, folder, create) {
   const copying = state.dlMode === "copy";
   say(`${copying ? "Copying" : "Moving"} ${names.length} PDFs …`, 0);
   const response = await fetch("/api/downloads/take", { method: "POST",
     headers: { "Content-Type": "application/json", "X-Refs": "1" },
-    body: JSON.stringify({ names, folder, create, mode: state.dlMode, queue: state.dlQueue,
+    body: JSON.stringify({ names, mode: state.dlMode, queue: state.dlQueue,
                            collections: chosenProjects(state.dlInto) }) });
   const result = await response.json();
   if (!response.ok) { sayBad(result.detail ?? "Could not take them in."); return; }

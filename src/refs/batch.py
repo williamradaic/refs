@@ -34,6 +34,9 @@ ID_TITLE_FLOOR = 75
 
 _ENTRY_START = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,", re.I)
 _FIELD_NAME = re.compile(r"\s*([A-Za-z][A-Za-z0-9_-]*)\s*=\s*")
+# "Week 3" alone, and "Week 3: Auctions" (the number, for the order of the headings).
+_BARE_HEADING_RE = re.compile(r"^#{0,4}\s*((?:week|lecture|module|topic|part|section)\s+(\d+))[:.]?$", re.I)
+_HEADING_NUMBER_RE = re.compile(r"^#{0,4}\s*(?:week|lecture|module|topic|part|section)\s+(\d+)", re.I)
 _HEADING_RE = re.compile(
     r"^(?:#{1,4}\s+(?:(?:week|lecture|module|topic|part|section)\s+\d*[:.\s-]+)?|"
     r"(?:week|lecture|module|topic|part|section)\s+\d*[:.\s-]+)(.+)$",
@@ -314,11 +317,17 @@ def parse_input(text: str, *, use_llm: Config | None = None) -> list[dict]:
     items: list[dict] = []
     unparsed_lines: list[str] = []
     current_topic: str | None = None
+    current_number: int | None = None
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
             continue
+        if bare_heading := _BARE_HEADING_RE.match(line):
+            current_topic, current_number = bare_heading[1].capitalize(), int(bare_heading[2])
+            continue
         if (hm := _HEADING_RE.match(line)) and not _YEAR_RE.search(line):
+            number = _HEADING_NUMBER_RE.match(line)
+            current_number = int(number[1]) if number else None
             current_topic = hm.group(1).strip(" :-")
             continue
         # Strip leading markdown bullets for URL/DOI detection.
@@ -335,6 +344,7 @@ def parse_input(text: str, *, use_llm: Config | None = None) -> list[dict]:
                 "url": target.pdf_url or target.page_url,
                 "pdf_urls": list(target.pdf_urls),
                 "topic": current_topic,
+                "topic_number": current_number,
             })
             continue
         if m := _PLAIN_CITE_RE.match(line):
@@ -350,6 +360,7 @@ def parse_input(text: str, *, use_llm: Config | None = None) -> list[dict]:
                 "ids": {},
                 "url": None,
                 "topic": current_topic,
+                "topic_number": current_number,
             })
             continue
         unparsed_lines.append(line)
@@ -398,7 +409,7 @@ def _match_existing(record: dict, by_doi: dict, by_title_author: dict, by_title:
 
 
 def _existing_item(idx: int, wid: str, work: dict, fallback_title: str | None,
-                   topic_slug: str | None, url: str | None, key: str | None) -> dict:
+                   heading: dict, url: str | None, key: str | None) -> dict:
     meta = work.get("meta") or {}
     known = {work.get("citekey"), *(work.get("aliases") or []), *(work.get("bib_keys") or {})}
     return {
@@ -412,7 +423,7 @@ def _existing_item(idx: int, wid: str, work: dict, fallback_title: str | None,
         "authors": [a["family"] for a in meta.get("authors") or [] if a.get("family")],
         "year": meta.get("year"),
         "venue": venues.label(meta),
-        "topic": topic_slug,
+        **heading,
         "collections": collection.explicit(work),
         "pdf_urls": [],
         "record": None,
@@ -442,6 +453,8 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
         url = entry.get("url")
         topic = entry.get("topic")
         topic_slug = collection.topic_part(topic) if topic else None
+        heading = {"topic": topic_slug, "topic_label": topic if topic_slug else None,
+                   "topic_number": entry.get("topic_number")}
         key = entry.get("key")                  # its citation key in your file
         # The same, for a paper refs has under another name (and no other paper has as its key).
         other = key if key and key.lower() not in taken else None
@@ -479,7 +492,7 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
                     existing_id = None
 
         if existing_id is not None:
-            out.append(_existing_item(idx, existing_id, all_works[existing_id], raw_rec["title"], topic_slug, url, other))
+            out.append(_existing_item(idx, existing_id, all_works[existing_id], raw_rec["title"], heading, url, other))
             counts["existing"] += 1
             continue
 
@@ -550,7 +563,7 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
             # Re-check against existing works after resolution (e.g. a URL resolved to a paper we own).
             if (existing_id := _match_existing(final_rec, by_doi, by_title_author, by_title)) is not None:
                 out.append(_existing_item(idx, existing_id, all_works[existing_id], final_rec.get("title"),
-                                          topic_slug, url, other))
+                                          heading, url, other))
                 counts["existing"] += 1
                 continue
 
@@ -573,7 +586,7 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
                 "year": final_rec.get("year"),
                 "venue": final_rec.get("venue"),
                 "doi": final_rec.get("doi"),
-                "topic": topic_slug,
+                **heading,
                 "pdf_urls": pdf_urls,
                 "record": final_rec,
                 "source_url": source_url,
@@ -589,7 +602,7 @@ def preview(cfg: Config, conn: sqlite3.Connection, entries: list[dict],
                 "authors": [],
                 "year": None,
                 "venue": None,
-                "topic": topic_slug,
+                **heading,
                 "pdf_urls": pdf_urls,
                 "record": None,
                 "source_url": url,
@@ -704,6 +717,13 @@ def commit(cfg: Config, conn: sqlite3.Connection, items: list[dict], *,
     # Update collections.json timestamps once for all target collections.
     if used_cols:
         registry = collection.load(cfg)
+        if base_col:                     # the list's headings, in its order
+            parts: dict[str, dict] = {}
+            for item in items:
+                if (topic := item.get("topic")) and f"{base_col}/{topic}" in used_cols:
+                    parts.setdefault(topic, {"name": topic, "label": item.get("topic_label") or topic,
+                                             "number": item.get("topic_number")})
+            collection.place_parts(registry, base_col, list(parts.values()))
         for col_name in used_cols:
             collection._touch(registry, col_name)
         collection.save(cfg, registry)

@@ -1,10 +1,8 @@
-// Choosing where something goes: the folder a PDF moves or is copied to, and the
-// project a paper is added to. Both are the same window: a field that
-// filters, a list below it, and Enter.
+// Choosing the project a paper is added to: a field that filters, a list below
+// it, and Enter.
 
 import { esc, get, post } from "./api.js";
 import { ask, NOT_ANSWERING } from "./ask.js";
-import { APP } from "./brand.js";
 import { renderDetail } from "./detail.js";
 import { button, cancelButton, chooser, openForm } from "./forms.js";
 import { goTo } from "./go.js";
@@ -13,116 +11,9 @@ import { say, sayBad } from "./messages.js";
 import { projectIcon } from "./projects.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
-import { undoBatch } from "./triage.js";
 import { count, fileName } from "./words.js";
 
 const selectedId = () => state.items[state.selected]?.id ?? null;
-
-// --- folders -----------------------------------------------------------------------------
-
-const FOLDER = `<svg class="folder" aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none"
-  stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"><path d="M1.8 12.7V3.3h4.1l1.6 1.8h6.7v7.6z"/></svg>`;
-
-// Folders matching what is typed: every word anywhere in the path. A path with
-// a slash that is no folder yet can be made (the server checks where).
-export function folderRows(folders, pdfs, typed) {
-  const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
-  const path = typed.trim().replace(/^\/+|\/+$/g, "");
-  const fresh = typed.includes("/") && path && !/\s/.test(path) && !folders.includes(path)
-    && !path.split("/").some((part) => !part || part.startsWith("."));
-  // A first folder that every choice shares ("phd/") says nothing: leave it out.
-  const first = folders[0]?.split("/")[0];
-  const cut = first && folders.every((f) => f.startsWith(`${first}/`)) ? first.length + 1 : 0;
-  const rows = folders.filter((f) => words.every((w) => f.toLowerCase().includes(w))).slice(0, 60)
-    .map((f) => ({ value: { folder: f, create: false },
-      html: `${FOLDER}<span class="mono name">${esc(f.slice(cut))}</span><span class="dim n">${count(pdfs[f] ?? 0, "PDF")}</span>` }));
-  const make = { value: { folder: path, create: true }, kind: "new",
-    html: `<span class="plus" aria-hidden="true">+</span><span class="mono name">${esc(path)}</span><span class="dim n">new folder</span>` };
-  return fresh ? [make, ...rows] : rows;
-}
-
-// `hint` is html. `onPick({ folder, create })` does the work, and returns what went wrong, if anything did.
-export async function openFolderPicker({ title, ok, hint, onPick }) {
-  let folders = [], pdfs = {}, loading = true;
-  let list = null;
-  const pick = async (it) => {
-    const chosen = list.value();
-    if (!chosen) { it.fail("Choose a folder first."); return; }
-    it.busy(true);
-    const wrong = await Promise.resolve(onPick(chosen)).catch(() => NOT_ANSWERING);
-    it.busy(false);
-    if (wrong) it.fail(wrong); else it.close(chosen);
-  };
-  const it = openForm({
-    title, width: 480, className: "picker",
-    body: `<input class="field mono" autofocus autocomplete="off" spellcheck="false" aria-label="Find a folder" placeholder="Type to find a folder">
-      <div class="choices"></div><p class="hint">${hint}</p>`,
-    lead: `<span class="keyhint"><kbd>tab</kbd> new folder inside</span>`,
-    foot: cancelButton + button(ok, { main: true, key: "⏎" }),
-    onSubmit: pick,
-  });
-  const input = it.find("input");
-  list = chooser({
-    input, box: it.find(".choices"),
-    rows: (typed) => folderRows(folders, pdfs, typed),
-    empty: (typed) => (loading ? "Loading your folders …"
-      : typed.includes("/") ? `${APP} cannot make that folder: a name cannot have spaces or start with a dot.`
-      : `${typed.trim() ? "No folder has these words." : "There are no folders to choose from yet besides the one new papers go into."} For a new one, type its path with a /.`),
-  });
-  // Double-click: this one. Tab: a new folder inside the one that is selected.
-  it.find(".choices").addEventListener("dblclick", () => pick(it));
-  input.addEventListener("keydown", (event) => {
-    if (event.key !== "Tab" || event.shiftKey || !list.value() || list.value().create) return;
-    event.preventDefault();
-    input.value = `${list.value().folder}/`;
-    list.top();
-  });
-  list.draw();
-  try { ({ folders, pdfs = {} } = await get("/api/folders")); }
-  catch { it.fail(NOT_ANSWERING); }
-  loading = false;
-  list.draw();
-  return it.closed;
-}
-
-// Move PDFs to a folder, or copy them there: menu, key and selection alike.
-export function openMoveTo(paths, mode = "move") {
-  if (!paths.length) { say("There is no PDF to move: this paper has none yet.", 6000, { tone: "warn" }); return null; }
-  const copy = mode === "copy", what = paths.length > 1 ? count(paths.length, "PDF") + " " : "";
-  return openFolderPicker({
-    title: `${copy ? "Copy" : "Move"} ${what}to folder`,
-    ok: copy ? "Copy" : "Move",
-    hint: copy ? "The PDF stays where it is too, and <kbd>u</kbd> moves the copy to the Trash."
-      : paths.length > 1 ? "The PDFs move on your Mac, and <kbd>u</kbd> puts them back." : "The PDF moves on your Mac, and <kbd>u</kbd> puts it back.",
-    onPick: ({ folder, create }) => fileTo(paths, folder, mode, create),
-  });
-}
-
-// Returns what went wrong when nothing was moved, for the window to say.
-export async function fileTo(paths, folder, mode = "move", create = false) {
-  const copy = mode === "copy";
-  const result = await post("/api/file-many", { paths, folder, mode, create });
-  if (result.detail) return result.detail;
-  const { done, refused } = result;
-  if (!done.length) return `Nothing was ${copy ? "copied" : "moved"}: ${refused[0]?.why ?? `${APP} does not say why`}.`;
-  // Papers in the selection that moved now live at their new path (a later copy needs it).
-  if (!copy) {
-    const moved = new Map(done.map((d) => [d.from, d.to]));
-    for (const item of state.marked.values()) {
-      for (const loc of item.locations) if (moved.has(loc.path)) loc.path = moved.get(loc.path);
-    }
-  }
-  state.lastFiled = done.length;
-  const what = done.length === 1 ? fileName(done[0].to) : count(done.length, "PDF");
-  const left = refused.length ? ` ${refused.length} stayed where they were: ${refused[0].why}.` : "";
-  say(`${copy ? "Copied" : "Moved"} ${what} to ${result.folder}.${left}`, 12000, {
-    tone: refused.length ? "warn" : "ok",
-    actions: [{ label: "Undo", key: "u", run: () => undoBatch(state.lastFiled) }],
-  });
-  loadSidebar();
-  search(selectedId());
-  return null;
-}
 
 // --- projects ------------------------------------------------------------------
 

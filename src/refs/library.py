@@ -39,12 +39,6 @@ def copy_of(cfg: Config, paths: list[str]) -> str | None:
     return next((p for p in sorted(paths) if holds(cfg, p)), None)
 
 
-def first_by_library(cfg: Config, locations: list[dict]) -> list[dict]:
-    """Locations with the library copy first (the one to open, cite and point
-    agents to), the others after it in their own order."""
-    return sorted(locations, key=lambda loc: not holds(cfg, loc["path"]))
-
-
 def paths_of(conn: sqlite3.Connection, work_id: str, *, appendices: bool = False) -> list[str]:
     """Every path on disk of a paper (all versions), and with `appendices`
     those of its appendices too."""
@@ -58,21 +52,11 @@ class Refused(Exception):
     """A placement refs will not make; the message says why."""
 
 
-def name_for(cfg: Config, rel: str, work: dict | None, taken: set[str]) -> str:
-    """The name a PDF gets in the library folder: canonical when its record
-    can be trusted, else its own; never one in `taken`."""
-    current = PurePosixPath(rel).name
-    wanted = (rename.proposed_name(work, current) if work else None) or current
-    is_wp = bool(((work or {}).get("meta") or {}).get("is_working_paper"))
-    return rename.disambiguate(wanted, taken, is_wp)
-
-
 def place(cfg: Config, conn: sqlite3.Connection, rel: str, work: dict | None, *,
           mode: str = "move", taken: set[str] | None = None) -> str:
     """Move (or copy) one PDF into the library folder. Returns its new path.
 
-    `mode` "move" is refused for a file another tool manages (canvas-sync,
-    Overleaf, a Git repository): pass "copy" for those. `taken` holds names
+    `mode` "move" is refused for a file another tool manages (    Overleaf, a Git repository): pass "copy" for those. `taken` holds names
     already claimed in the library folder by earlier placements of a batch
     that have not happened yet; the names on disk are always avoided.
     """

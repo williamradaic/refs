@@ -36,20 +36,16 @@ to look at the page, on Linux too; `--empty` and `--setup` show the other starts
 
 | Entry | Port | What it serves |
 |---|---|---|
-| `refs-dev` | 8378 | your real library and settings, without the folder watcher |
-| `refs-sandbox` | 8379 | a fake, set-up library in `local/sandbox/` (its own settings and index), no watcher |
-| `refs-first-run` | 8380 | an unconfigured library in `local/first-run/`, with the watcher: the first-run screens |
-| `refs-demo` | 8381 | a demo library in `local/demo/` (about 20 well-known economics papers, a few notes, an Obsidian vault): the README screenshots |
+| `refs` | 8377 | your real library and settings |
+| `refs-dev` | 8378 | the same, without the folder watcher |
+| `refs-demo` | 8381 | the made-up library of `tests/demo.py` |
+| `refs-first-run` | 8380 | the same with `--setup`: the first-run screens |
 
-The sandboxes are made by hand (`local/` is ignored by Git): a `Dropbox/`
-folder with a few PDFs, and for `refs-sandbox` a `config.toml`. The servers
-use `REFS_CONFIG`, `REFS_DROPBOX_ROOT` and `REFS_INDEX_DB`, which the tests
-use too; the API key still comes from the Keychain, so avoid reading PDFs
-there unless you mean to pay for it.
-
-The README screenshots in `docs/screenshots/` are 1440×860 captures at 2× of
-`refs-demo`, taken with headless Chrome (deep links such as `#c=bets&w=<id>`
-select the view). Never capture your real library for them.
+The README screenshots in `docs/screenshots/` are 1440×860 captures at 2× of a
+made-up library, taken with headless Chrome (deep links such as `#c=bets&w=<id>`
+select the view). Never capture your real library for them. The folder holds only
+what the README shows: a pull request's screenshots are added in one commit,
+linked by that commit, and taken out in the next.
 
 ## Map of the code
 
@@ -89,7 +85,7 @@ select the view). Never capture your real library for them.
 | `cite.py` | finished references in APA, Chicago and AER style, as plain text and HTML |
 | `batch.py`, `latex.py` | the batch importer: `.bib` and `.ris` files, links, reading lists; LaTeX accents and markup to Unicode |
 | `zotero.py` | bringing in a Zotero library, once, during setup: reading its database, copying PDFs, drawing the highlights of its reader into the copies |
-| `rename.py`, `organize.py` | tidy names, file to / copy to (one or many, new folders), copies (journaled, undoable) |
+| `rename.py`, `organize.py` | tidy names, copies into a shared folder, new folders, identical files (journaled, undoable) |
 | `downloads.py` | PDFs in ~/Downloads: which look like papers (read on this Mac, free), taking them into the library, trashing copies refs has |
 | `capture.py` | quick add: reading links and identifiers, finding a PDF, the bookmarklet's key |
 | `ask.py` | the model ranks a shortlist when local search is unsure |
@@ -174,7 +170,8 @@ copy on a second Mac cannot undo a newer one's data. The index has its own
 
 ## Collections
 
-A work's collections are two lists, merged wherever they are shown:
+The code and the files say "collection" for what the page, the command and the
+docs call a project. A work's collections are two lists, merged wherever they are shown:
 
 - **explicit**, `user.collections` in the work file: what you put it in. Kept
   apart from `tags` (the model's fields and topics) and `user.tags` (free tags,
@@ -226,9 +223,7 @@ Several numbers were set on the author's library and may want revisiting on
 others: the similarity cut-offs for semantic search and for asking
 (`index.py`, `ask.py`, with the small model), the read-status thresholds
 (`reading.py`), the private-folder name patterns (`onboarding.py`), and the
-abbreviations a search expands (`query.py`, economics).
-`scripts/measure_identifiers.py` reports how many papers carry an identifier a
-registry can resolve (about a third, on the first run).
+abbreviations a search expands (`query.py`, only when the fields are economics, `subjects.economics`).
 
 ## The bookmarklet
 

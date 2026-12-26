@@ -5,7 +5,7 @@ import { $, post, say, sayBad } from "./api.js";
 import { addedToBib } from "./cite.js";
 import { drawKeys } from "./keys.js";
 import { drawBar, search } from "./list.js";
-import { collect, openAddTo, openMoveTo } from "./pickers.js";
+import { collect, openAddTo } from "./pickers.js";
 import { loadSidebar } from "./sidebar.js";
 import { state } from "./state.js";
 import { count } from "./words.js";
@@ -28,9 +28,8 @@ export function paintMarks() {
 }
 export function clearMarks() { state.marked.clear(); paintMarks(); }
 
-// The PDF a batch action moves for each paper: the copy in the quick-add folder
-// if there is one (the usual "file it from the dump"), else the one in the
-// project you are looking at, else its first.
+// The PDF an action takes for a paper: the copy in the quick-add folder if there
+// is one, else the one in the folder you are looking at, else its first.
 export function primaryPath(item) {
   const locs = item.locations ?? [];
   const inDump = (l) => l.path === state.dump || l.path.startsWith(state.dump + "/");
@@ -40,11 +39,6 @@ export function primaryPath(item) {
 export async function batchAct(name) {
   const items = [...state.marked.values()];
   if (name === "clear") { clearMarks(); return; }
-  if (name === "move" || name === "copy") {
-    const paths = items.map(primaryPath).filter(Boolean);
-    if (paths.length) openMoveTo(paths, name);
-    return;
-  }
   const ids = items.map((i) => i.work_id).filter(Boolean);
   if (name === "collect") { openAddTo(ids); return; }
   if (name === "uncollect") { collect(ids, state.collection, false); return; }

@@ -368,6 +368,22 @@ def test_batch_import_bibtex_and_syllabus(env):
     assert syl_entries[1]["ids"]["arxiv"] == "2301.01234"
 
 
+def test_a_syllabus_becomes_parts_in_its_own_order(env):
+    cfg, conn, root, vault = env
+    paper = "- Doe, J. ({}). {}. Econometrica."
+    text = "\n".join(["## Week 2: Zoning", paper.format(1999, "Where Houses Go"),
+                      "Week 10", paper.format(2001, "The Last Lecture"),
+                      "## Week 1: Auctions", paper.format(1981, "Selling Things")])
+    client = TestClient(create_app(watch=False))
+    found = client.post("/api/import/preview", headers={"X-Refs": "1"}, json={"text": text, "resolve_online": False})
+    assert found.status_code == 200
+    assert [i["topic"] for i in found.json()["items"]] == ["zoning", "week-10", "auctions"]
+    batch.commit(cfg, conn, found.json()["items"], collection_name="coursework/220a")
+    parts = {n: (e.get("order"), e.get("label")) for n, e in collection.load(cfg).items() if n.startswith("coursework/220a/")}
+    assert parts == {"coursework/220a/auctions": (1, "Auctions"), "coursework/220a/zoning": (2, "Zoning"),
+                     "coursework/220a/week-10": (10, "Week 10")}
+
+
 def test_web_api_endpoints_and_es_modules(env):
     cfg, conn, root, vault = env
     pdf = root / "refs-library" / "berry-1995-blp.pdf"
