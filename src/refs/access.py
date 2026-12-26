@@ -23,6 +23,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import host
+
 # Full Disk Access in System Settings. On a macOS that does not know the last
 # part, this opens Privacy & Security itself, so the page also names the entry.
 SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
@@ -82,8 +84,9 @@ def answers(folder: Path, seconds: float = 0.5) -> bool:
 
 
 def program() -> str:
-    """The program macOS must allow: the Python that runs refs, links resolved."""
-    return os.path.realpath(sys.executable)
+    """The program macOS must allow: the desktop app, or the Python that runs
+    refs, links resolved."""
+    return str(host.app() or os.path.realpath(sys.executable))
 
 
 def open_settings() -> None:
@@ -99,5 +102,5 @@ def advice(blocked: list[dict]) -> str:
     """How to fix it, in a sentence or two, for the terminal and doctor."""
     if any(b["by"] == "macos" for b in blocked):
         return ("allow it in System Settings > Privacy & Security > Full Disk Access: "
-                f"add {program()}, then `refs service restart`")
+                f"add {program()}, then {host.restart()}")
     return "check the folder's permissions in Finder (Get Info)"

@@ -1,0 +1,19 @@
+#!/bin/sh
+# The `refs` command inside the app: refs, run by the Python that comes with it.
+# The app starts its server with this too. Links are followed, so ~/.local/bin/refs can be one.
+me=$0
+while [ -h "$me" ]; do
+  to=$(readlink "$me")
+  case $to in /*) me=$to ;; *) me=$(dirname "$me")/$to ;; esac
+done
+resources=$(cd "$(dirname "$me")/.." && pwd -P) || exit 1
+case $resources in
+  */Contents/Resources) REFS_APP=${resources%/Contents/Resources} ;;
+  *) REFS_APP=${resources%/resources} ;;
+esac
+export REFS_APP
+# Only what is in the app: no packages of yours, nothing from the current folder,
+# and nothing written into the app (that would break its signature).
+unset PYTHONPATH PYTHONHOME
+export PYTHONSAFEPATH=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+exec "$resources/python/bin/python3" -m refs.cli "$@"

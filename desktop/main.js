@@ -3,7 +3,9 @@
 
 const { app, BrowserWindow, Menu, dialog, nativeTheme, session, shell } = require("electron");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
+const { link } = require("./link.js");
 const { placeOf } = require("./links.js");
 const server = require("./server.js");
 
@@ -11,6 +13,9 @@ const MAC = process.platform === "darwin";
 const ICON = path.join(__dirname, "icon.png");
 // REFS_DESKTOP_URL shows a server that is already running, such as tests/demo.py.
 const HOME = process.env.REFS_DESKTOP_URL || server.HOME;
+
+// Where refs writes what it says: on a Mac the login service's log, which `refs doctor` names.
+const LOG = MAC && !process.env.REFS_DESKTOP_DATA ? path.join(os.homedir(), "Library/Logs/refs.log") : null;
 
 // Not "refs": on a Mac that is the folder of refs' own index.
 app.setPath("userData", process.env.REFS_DESKTOP_DATA || path.join(app.getPath("appData"), "refs-desktop"));
@@ -26,7 +31,8 @@ const MAC_BAR = `
 `;
 
 let win = null;                          // the main window
-let running = null;                      // what server.start gave
+let serving = null;                      // the promise of server.start
+let running = null;                      // what it gave
 let quitting = false;
 
 const boundsFile = () => path.join(app.getPath("userData"), "window.json");
@@ -92,23 +98,80 @@ async function openMain() {
   shown.on("closed", () => { if (win === shown) win = null; });
 
   if (!running) await shown.loadFile("starting.html");
+  if (await serve() && !shown.isDestroyed()) await shown.loadURL(HOME).catch(() => {});
+}
+
+// Starts refs, once. It goes on without a window, following the folders. False: no refs, and the app quits.
+async function serve() {
+  serving ??= server.start({ resources: app.isPackaged ? process.resourcesPath : null, home: HOME,
+                             log: LOG ?? path.join(app.getPath("userData"), "refs.log") });
   try {
-    running ??= await server.start({ packaged: app.isPackaged, home: HOME, log: (text) => process.stdout.write(text) });
+    running = await serving;
   } catch (error) {
-    if (quitting) return;
-    dialog.showErrorBox(`${app.name} could not start`, error.message);
-    app.quit();
+    if (!quitting) {
+      quitting = true;
+      dialog.showErrorBox(`${app.name} could not start`, error.message);
+      app.quit();
+    }
+    return false;
+  }
+  return !quitting;
+}
+
+function showMain() {
+  if (!win) return openMain();
+  if (win.isMinimized()) win.restore();
+  win.focus();
+}
+
+// Opens one of the page's own windows (About, Settings) from the system's menu.
+async function inPage(file, open) {
+  await showMain();
+  await win?.webContents.executeJavaScript(`import("/static/js/${file}").then((it) => { it.${open}(); })`).catch(() => {});
+}
+
+function openAtLogin(wanted) {
+  app.setLoginItemSettings({ openAtLogin: wanted });
+  const { status } = app.getLoginItemSettings();
+  if (wanted && status === "requires-approval") {
+    dialog.showMessageBoxSync({ message: `Allow ${app.name} in System Settings`, detail: `macOS asks you to turn ${app.name} on under General, Login Items & Extensions.` });
+    shell.openExternal("x-apple.systempreferences:com.apple.LoginItems-Settings.extension").catch(() => {});
+  } else if (wanted !== app.getLoginItemSettings().openAtLogin) {
+    dialog.showErrorBox("macOS did not change this", `You can add ${app.name} yourself in System Settings, General, Login Items & Extensions.`);
+  }
+  menu();
+}
+
+function installCommand() {
+  const from = path.join(process.resourcesPath, "bin", "refs"), to = path.join(os.homedir(), ".local/bin/refs");
+  if (from.includes("/AppTranslocation/")) {     // macOS runs a downloaded app from a passing place until it is moved
+    dialog.showErrorBox("Move the app first", `Drag ${app.name} to the Applications folder, open it from there and try again.`);
     return;
   }
-  if (quitting) { await running.stop(); return; }
-  if (!shown.isDestroyed()) await shown.loadURL(HOME).catch(() => {});
+  let done;
+  try { done = link(from, to); } catch (error) { dialog.showErrorBox("The command was not installed", error.message); return; }
+  if (done === "taken") dialog.showErrorBox("There already is a refs command", `${to} was installed some other way, and was left as it is.`);
+  else dialog.showMessageBoxSync({ message: "The refs command is installed", detail: `Type refs in a new Terminal window. If it is not found, add ~/.local/bin to your PATH.` });
 }
+
+const appMenu = () => ({ label: app.name, submenu: [
+  { label: `About ${app.name}`, click: () => inPage("about.js", "openAbout") },
+  { type: "separator" },
+  { label: "Settings…", accelerator: "Cmd+,", click: () => inPage("settings.js", "openSettings") },
+  { label: "Open at Login", type: "checkbox", enabled: app.isPackaged, checked: app.isPackaged && app.getLoginItemSettings().openAtLogin,
+    click: (item) => openAtLogin(item.checked) },
+  { label: "Install the refs Command…", enabled: app.isPackaged, click: installCommand },
+  { type: "separator" },
+  { role: "services" }, { type: "separator" },
+  { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" },
+  { role: "quit" },
+] });
 
 // The page has its own menus. These are what the system expects of any app: without
 // the Edit menu, a Mac would not even copy and paste.
 function menu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(MAC ? [{ role: "appMenu" }] : []),
+    ...(MAC ? [appMenu()] : []),
     { role: "fileMenu" },                // on a Mac, Close with ⌘W, which the Window menu there lacks
     { role: "editMenu" },
     { label: "View", submenu: [
@@ -122,17 +185,16 @@ function menu() {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on("second-instance", () => {
-    if (!win) return void openMain();
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  });
+  app.on("second-instance", showMain);
   app.whenReady().then(() => {
     // The page copies citations. It needs no camera, place or anything else.
     session.defaultSession.setPermissionRequestHandler((_contents, wanted, answer) => answer(wanted === "clipboard-sanitized-write"));
     if (MAC && !app.isPackaged) app.dock.setIcon(ICON);
     menu();
-    openMain();
+    if (MAC) app.on("did-become-active", menu);  // Open at Login may have been changed in System Settings
+    // Opened by the Mac at login: refs in the background, and a window when you click the Dock.
+    if (MAC && app.getLoginItemSettings().wasOpenedAtLogin) serve();
+    else openMain();
     app.on("activate", () => { if (!win) openMain(); });
   });
   // A Mac app stays open without a window, and refs goes on following the folders.
@@ -140,8 +202,8 @@ else {
   app.on("before-quit", (event) => {
     if (quitting) return;
     quitting = true;
-    if (!running?.own) return;
-    event.preventDefault();
-    running.stop().finally(() => app.quit());
+    if (!serving) return;
+    event.preventDefault();              // also while it is still starting
+    serving.then((it) => it.stop()).catch(() => {}).finally(() => app.quit());
   });
 }

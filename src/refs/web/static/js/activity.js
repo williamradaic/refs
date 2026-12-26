@@ -6,6 +6,7 @@ import { $, clock, copyText, esc, get, post } from "./api.js";
 import { NOT_ANSWERING } from "./ask.js";
 import { APP } from "./brand.js";
 import { helper } from "./helper.js";
+import { IN_APP, RESTART } from "./host.js";
 import { renderList, search } from "./list.js";
 import { notice, say, sayBad } from "./messages.js";
 import { openSettings } from "./settings.js";
@@ -125,7 +126,7 @@ function drawPanel() {
   } else {
     put("now", !s ? `<strong class="bad">${APP} is not answering</strong>` : !s.watching ? "<strong>Not watching your folders</strong>"
       : s.pending ? "<strong>Changes seen</strong>" : "<strong>Up to date</strong>");
-    put("file", !s ? `<span>If this stays, run <code>refs service restart</code> in Terminal.</span>`
+    put("file", !s ? `<span>If this stays, ${RESTART}.</span>`
       : !s.watching ? `<span>This ${APP} was started with --no-watch, or another one (the login service) already follows them. Press <kbd>R</kbd> to look by hand.</span>`
       : s.pending ? "<span>Reading starts once the folders are quiet for a few seconds.</span>"
       : s.last_pass ? `<span>Last looked at ${esc(s.last_pass.slice(11, 16))}${
@@ -190,8 +191,8 @@ let answered = Date.now() / 1000, missed = 0;
 // Said over the list after the second miss: one alone may be a restart.
 export const offlineHtml = () => (missed < 2 ? "" : `<div class="offline" role="alert"><i aria-hidden="true"></i>
   <p><strong>${APP} is not answering.</strong> The list is from ${clock(answered)}, and changes will not be saved.
-    If this stays, run <code>refs service restart</code> in Terminal.</p>
-  <button type="button" class="btn" data-offline="copy">Copy command</button><button type="button" class="btn" data-offline="retry">Try again</button></div>`);
+    If this stays, ${RESTART}.</p>
+  ${IN_APP ? "" : `<button type="button" class="btn" data-offline="copy">Copy command</button>`}<button type="button" class="btn" data-offline="retry">Try again</button></div>`);
 document.addEventListener("click", (event) => {
   const what = event.target.closest?.("[data-offline]")?.dataset.offline;
   if (what === "copy") copyText("refs service restart", "Copied. Paste it in Terminal.");

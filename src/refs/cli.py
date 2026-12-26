@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -1299,6 +1300,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
     """Start the web interface on this computer only."""
     import uvicorn
 
+    from . import host
     from .web import peer
     from .web.app import create_app
 
@@ -1309,6 +1311,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
     print(f"refs is running at {url}  (Ctrl-C to stop)", flush=True)
     if args.open:
         subprocess.Popen(["open", url])
+    if args.with_parent:
+        host.stop_with(os.getppid())
     # Always 127.0.0.1: the server is reachable from this Mac only, never from
     # the network. (That is also why the address keeps its port number: without
     # admin rights, macOS only allows port 80 on all network interfaces.)
@@ -1561,9 +1565,12 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 def cmd_uninstall(args: argparse.Namespace) -> int:
     """Take refs off this Mac: service, index, caches, log, settings, key."""
-    from . import doctor
+    from . import doctor, host, service
 
     cfg = config.load()
+    if host.app() and service.port_in_use():             # it would write its index again
+        print(f"Quit {host.app().stem} first, then run this again.", file=sys.stderr)
+        return 1
     items = doctor.leftovers(cfg, args.keep_settings, args.keep_key)
     print("This removes from this Mac:")
     for what, path in items:
@@ -1582,7 +1589,7 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
             return 1
     for line in doctor.uninstall(cfg, args.keep_settings, args.keep_key):
         print(f"  removed {line}")
-    print("Last step, to remove the program itself: uv tool uninstall refs")
+    print(f"Last step, to remove the program itself: {host.remove()}")
     return 0
 
 
@@ -1818,6 +1825,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--open", action="store_true", help="open it in the browser")
     p.add_argument("--no-watch", action="store_true",
                    help="do not follow your folders for new and changed PDFs")
+    p.add_argument("--with-parent", action="store_true", help=argparse.SUPPRESS)      # the desktop app's
     p.set_defaults(run=cmd_serve)
 
     p = sub.add_parser("service", help="run refs in the background, starting at login")

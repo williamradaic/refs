@@ -18,7 +18,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import __version__, config, safety
+from . import __version__, config, host, safety
 
 OK, WARN, BAD = "✓", "!", "✗"
 OPENALEX_KEY = "the OpenAlex key in the Keychain"
@@ -110,7 +110,7 @@ def checks(online: bool = True) -> list[Check]:
             newer += bool(data and int(data.get("schema", 0)) > records.SCHEMA)
         if newer:
             out.append(Check(BAD, "data", f"{newer} records were written by a newer refs",
-                             "update: `uv tool upgrade refs`"))
+                             f"update: {host.update()}"))
 
         # What was damaged or in conflict, and the daily copies (safety.py).
         said = safety.messages(cfg)
@@ -192,6 +192,10 @@ def checks(online: bool = True) -> list[Check]:
                              f"running at login; http://refs.localhost:{service.PORT}"
                              + (" answers" if answering else " does NOT answer" if answering is False else ""),
                              "" if answering is not False else f"see {_home(service.LOG)}; `refs service restart`"))
+        elif answering:                      # started by hand, or by the desktop app
+            out.append(Check(OK, "service", f"http://refs.localhost:{service.PORT} answers; not started by the login service"))
+        elif where := host.app():
+            out.append(Check(WARN, "service", f"{where.stem} is not open", f"open {where.stem}"))
         else:
             out.append(Check(WARN, "service", "not running in the background",
                              "`refs service install` starts it now and at login"))
@@ -247,6 +251,7 @@ def leftovers(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[t
     items.append(("caches (search model, registry answers)", embed.CACHE_DIR.parent))
     items.append(("the log", service.LOG))
     items.append(("the daily copies of your records (the records themselves stay in the library)", safety.copies_dir(cfg).parent))
+    items += host.leftovers()
     if not keep_settings:
         path = config.config_path()
         items += [("your settings", path), ("the settings backup", path.with_name(path.name + ".bak"))]
@@ -274,6 +279,8 @@ def uninstall(cfg: config.Config, keep_settings: bool, keep_key: bool) -> list[s
             shutil.rmtree(path)                     # ~/Library/Caches/refs, refs' own
         elif path == safety.copies_dir(cfg).parent:
             shutil.rmtree(path)
+        elif path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)                     # the desktop app's window data
         else:
             path.unlink()
         done.append(f"{what}" + (f": {_home(path)}" if path is not None else ""))

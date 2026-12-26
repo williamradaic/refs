@@ -18,6 +18,8 @@ import sys
 import time
 from pathlib import Path
 
+from . import host
+
 LABEL = "com.williamradaic.refs"
 PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 LOG = Path.home() / "Library" / "Logs" / "refs.log"
@@ -69,6 +71,8 @@ def is_loaded() -> bool:
 
 
 def install() -> str:
+    if where := host.app():              # two of them would want the same port
+        return f"{where.stem} runs this refs. To start it at login, turn on Open at Login in its menu."
     if is_loaded():
         uninstall()
     elif port_in_use():
@@ -115,7 +119,8 @@ def outdated() -> bool:
 def restart() -> str:
     """Stop and start the service, e.g. to pick up changes to the code."""
     if not is_loaded():
-        return "The service is not installed. Run `refs service install`."
+        return f"The service is not installed. To restart, {host.restart()}." if host.app() \
+            else "The service is not installed. Run `refs service install`."
     if outdated():                       # launchd keeps the old settings until reloaded
         return install()
     # kickstart can hang when launchd has given up on a service that kept

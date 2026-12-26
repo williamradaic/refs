@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+from . import host
 from .config import Config
 
 LIBRARY_KINDS = {"paper", "book", "chapter"}
@@ -242,8 +243,8 @@ def write_json(path: Path, data: dict, *, new: bool = False, durable: bool = Tru
         if existing is not None:
             if int(existing.get("schema", 0)) > SCHEMA:
                 raise NewerData(f"{path.name} was written by a newer version (data version "
-                                f"{existing['schema']}, this one knows {SCHEMA}). Update with "
-                                "`uv tool upgrade refs`; nothing was overwritten.")
+                                f"{existing['schema']}, this one knows {SCHEMA}). To update, "
+                                f"{host.update()}; nothing was overwritten.")
             source = getattr(data, "source", None)
             merged = None
             if new:

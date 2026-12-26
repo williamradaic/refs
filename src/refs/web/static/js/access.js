@@ -3,6 +3,7 @@
 
 import { esc, post } from "./api.js";
 import { APP } from "./brand.js";
+import { RESTART } from "./host.js";
 import { say } from "./messages.js";
 
 // `blocked`: [{ path, by, why }]; `program`: what macOS must allow.
@@ -34,8 +35,8 @@ export function blockedHtml(blocked, program, { library = "", retry = true } = {
     <p>What is in there is not counted or listed. To allow it, open System Settings, Privacy &amp; Security, Full Disk Access,
       and add this program with + (or drag it in from Finder):</p>
     <p class="mono program">${esc(program)}</p>
-    <p class="dim">If it is already listed under Files &amp; Folders, turning the folder on there is enough. Otherwise run
-      <code>refs service restart</code> in Terminal afterwards. Full Disk Access lets that program read all your files, so take it off the list if you stop using ${APP}.</p>
+    <p class="dim">If it is already listed under Files &amp; Folders, turning the folder on there is enough. Otherwise
+      ${RESTART} afterwards. Full Disk Access lets that program read all your files, so take it off the list if you stop using ${APP}.</p>
     <div class="buttons"><button type="button" class="btn main" data-access="settings">Open System Settings</button>
       <button type="button" class="btn" data-access="program">Show the program</button>${again}</div></div>`;
 }
